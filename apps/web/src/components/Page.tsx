@@ -50,7 +50,7 @@ export function ErrorNote({ text }: { text: string }) {
 }
 
 export const inputCls =
-  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[14px] outline-none focus:border-indigo placeholder:text-ink-3";
+  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[16px] outline-none focus:border-indigo md:text-[14px] placeholder:text-ink-3";
 export const btnPrimary =
   "rounded-lg bg-indigo px-4 py-2 text-[14px] font-semibold text-white hover:bg-indigo-deep disabled:opacity-50";
 export const btnGhost = "rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-[13.5px] font-medium hover:bg-paper disabled:opacity-50";

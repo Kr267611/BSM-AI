@@ -95,8 +95,9 @@ body {
   outline-offset: 2px;
   border-radius: 6px;
 }
-/* The chat box shows focus on its outer frame, so the text area itself draws no second ring. */
-#composer:focus-visible {
+/* Text fields show focus with their own blue border (or their frame's), so they draw no second ring.
+   Checkboxes, radios, buttons and links keep the outline above. */
+:where(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus-visible {
   outline: none;
 }
 

@@ -50,7 +50,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             rows={3}
-            className="mt-1 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2 text-[14px] text-ink"
+            className="mt-1 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2 text-[16px] text-ink outline-none focus:border-indigo md:text-[14px]"
           />
         </label>
       ) : (

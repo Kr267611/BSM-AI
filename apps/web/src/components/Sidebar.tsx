@@ -80,6 +80,9 @@ function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | null>, clo
   }, [open, ref, close, onScroll]);
 }
 
+const MENU_W = 168;
+const MENU_H = 92;
+
 function ConversationList({ query }: { query: string }) {
   const [convs, setConvs] = useState<Conv[]>([]);
   const [offline, setOffline] = useState(false);
@@ -153,7 +156,7 @@ function ConversationList({ query }: { query: string }) {
                     if (e.key === "Enter") e.currentTarget.blur();
                     if (e.key === "Escape") setRenaming(null);
                   }}
-                  className="h-[31px] w-full rounded-md border border-indigo bg-night-2 px-3 text-[13.5px] text-white outline-none"
+                  className="h-9 w-full rounded-md border border-indigo bg-night-2 px-3 text-[16px] text-white outline-none md:h-[31px] md:text-[13.5px]"
                 />
               </li>
             );
@@ -175,8 +178,14 @@ function ConversationList({ query }: { query: string }) {
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   if (menuOpen) return setMenu(null);
+                  // Open below the button, or above it near the bottom edge; never past the right edge.
                   const r = e.currentTarget.getBoundingClientRect();
-                  setMenu({ id: c.id, top: r.bottom + 4, left: r.left - 4 });
+                  const below = r.bottom + 4 + MENU_H <= window.innerHeight;
+                  setMenu({
+                    id: c.id,
+                    top: below ? r.bottom + 4 : r.top - 4 - MENU_H,
+                    left: Math.max(8, Math.min(r.left - 4, window.innerWidth - MENU_W - 8)),
+                  });
                 }}
                 className={`absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-white/55 hover:bg-white/10 hover:text-white focus-visible:opacity-100 ${
                   menuOpen || on ? "opacity-100" : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100"
@@ -192,8 +201,8 @@ function ConversationList({ query }: { query: string }) {
         <div
           ref={menuRef}
           role="menu"
-          style={{ top: menu.top, left: menu.left }}
-          className="fixed z-30 w-[168px] rounded-xl border border-white/10 bg-night-2 p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+          style={{ top: menu.top, left: menu.left, width: MENU_W }}
+          className="fixed z-30 rounded-xl border border-white/10 bg-night-2 p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
         >
           <button
             role="menuitem"
@@ -370,9 +379,9 @@ export function Sidebar() {
             setQuery("");
           }}
         />
-        {MAIN.map((n) => (
-          <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />
-        ))}
+        {/* Phone + search: the keyboard takes half the screen, so drop these rows to leave room for results. */}
+        {!(phone && searching) &&
+          MAIN.map((n) => <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />)}
       </nav>
 
       {collapsed ? (
@@ -380,7 +389,7 @@ export function Sidebar() {
       ) : (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
           {searching ? (
-            <div className="mx-2.5 mb-2 flex items-center gap-2 rounded-lg border border-white/12 bg-night-2 px-2.5">
+            <div className="mx-2.5 mb-2 flex items-center gap-2 rounded-lg border border-white/12 bg-night-2 px-2.5 focus-within:border-indigo">
               <Search size={14} className="flex-none text-white/45" />
               <input
                 autoFocus
@@ -389,7 +398,7 @@ export function Sidebar() {
                 onKeyDown={(e) => e.key === "Escape" && setSearching(false)}
                 placeholder="Search chats"
                 aria-label="Search chats"
-                className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-white outline-none placeholder:text-white/35"
+                className="h-9 min-w-0 flex-1 bg-transparent text-[16px] text-white outline-none placeholder:text-white/35 md:h-8 md:text-[13.5px]"
               />
               <button aria-label="Close search" onClick={() => setSearching(false)} className="text-white/45 hover:text-white">
                 <X size={14} />
@@ -406,7 +415,7 @@ export function Sidebar() {
         </div>
       )}
 
-      <AccountMenu collapsed={collapsed} pathname={pathname} />
+      {!(phone && searching) && <AccountMenu collapsed={collapsed} pathname={pathname} />}
       </aside>
     </>
   );
