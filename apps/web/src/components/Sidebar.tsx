@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   BarChart3,
   BellRing,
@@ -13,8 +13,9 @@ import {
   Plug,
   Table2,
   Trash2,
+  LogOut,
 } from "lucide-react";
-import { api, del } from "@/lib/api";
+import { api, del, getToken, setToken } from "@/lib/api";
 
 type Conv = { id: string; title: string; updated_at: number };
 
@@ -89,6 +90,7 @@ function ConversationList() {
 
 export function Sidebar() {
   const pathname = usePathname();
+  if (pathname === "/login") return null;
   return (
     <aside className="flex w-[264px] flex-none flex-col bg-indigo-deep text-white">
       <div className="px-4 pt-5 pb-4">
@@ -142,12 +144,34 @@ export function Sidebar() {
           </Suspense>
         </div>
       </div>
+      <LogoutButton />
     </aside>
   );
 }
 
+function subscribeStorage(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
+
+function LogoutButton() {
+  const loggedIn = useSyncExternalStore(subscribeStorage, () => Boolean(getToken()), () => false);
+  if (!loggedIn) return null;
+  return (
+    <button
+      onClick={() => {
+        setToken("");
+        window.location.href = "/login";
+      }}
+      className="mx-3 mb-3 flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] text-white/60 hover:bg-white/6 hover:text-white"
+    >
+      <LogOut size={16} className="opacity-80" /> Logout
+    </button>
+  );
+}
+
 /** Mark: three warp threads crossed by a weft — a loom, drawn small. */
-function Loom() {
+export function Loom() {
   return (
     <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
       <rect width="26" height="26" rx="7" fill="#fff" />

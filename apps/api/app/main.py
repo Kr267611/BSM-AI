@@ -7,12 +7,14 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException
+import asyncio
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import catalog, orchestrator, seed, store, tools
+from . import auth, catalog, orchestrator, seed, store, tools
 from .config import COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
 
 
@@ -24,6 +26,16 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="BSM AI Business Agent", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    if not auth.request_allowed(request.url.path, request.method, request.headers.get("authorization")):
+        return JSONResponse({"detail": "Login chahiye"}, status_code=401)
+    return await call_next(request)
+
+
+# Added last so it wraps the login check: 401 replies still carry CORS headers.
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 
@@ -36,7 +48,22 @@ def _new_id() -> str:
 @app.get("/api/health")
 def health():
     live = [m for m in catalog.all_models() if m["has_key"] and m["provider"] != "demo"]
-    return {"ok": True, "company": COMPANY_NAME, "demo_mode": not live, "live_models": [m["label"] for m in live]}
+    return {"ok": True, "company": COMPANY_NAME, "demo_mode": not live, "auth_required": auth.enabled()}
+
+
+class LoginIn(BaseModel):
+    password: str
+
+
+@app.post("/api/login")
+async def login(body: LoginIn):
+    if not auth.enabled():
+        return {"token": "", "expires": 0}
+    if not auth.check_password(body.password):
+        await asyncio.sleep(1)  # slow down guessing
+        raise HTTPException(401, "Password galat hai")
+    token, exp = auth.make_token()
+    return {"token": token, "expires": exp}
 
 
 # ---- chat -----------------------------------------------------------------

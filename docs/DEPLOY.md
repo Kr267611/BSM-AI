@@ -1,0 +1,54 @@
+# Deploy: company ke Render + Vercel account pe
+
+Backend (agent) **Render** pe, frontend **Vercel** pe. Dono company ke account mein banao, aur GitHub repo `Kr267611/BSM-AI` dono se jodo. Iske baad `main` branch pe har push apne aap deploy hota hai.
+
+Order zaroori hai: pehle Render (backend ka URL chahiye), phir Vercel, phir Render mein Vercel ka URL.
+
+## 1. Render (backend)
+
+1. Company ke account se https://dashboard.render.com mein login karo.
+2. **New → Blueprint**, GitHub repo `BSM-AI` chuno. Render repo ki `render.yaml` padh ke service `bsm-ai-api` banayega:
+   - Starter plan, Singapore region, 1 GB disk `/var/data` pe (chats, kharche ka hisaab aur memory yahin rehte hain).
+3. Render ye values maangega. Yahin bharo, kabhi GitHub mein nahi:
+
+   | Naam | Kya daalna hai |
+   |---|---|
+   | `APP_PASSWORD` | Login ka password (lamba rakho, sirf team ko do) |
+   | `CORS_ORIGINS` | Abhi `https://example.com` daal do; step 3 mein Vercel ka URL daalenge |
+   | `ANTHROPIC_API_KEY` | Claude Console se (Opus 5.5 main model) |
+   | `XAI_API_KEY` | xAI console se (Grok) |
+
+   `APP_SECRET` Render khud bana deta hai.
+4. Deploy hone do. Service ka URL milega, jaise `https://bsm-ai-api.onrender.com`. Browser mein `.../api/health` kholo: `"ok": true` aur `"auth_required": true` dikhna chahiye.
+
+## 2. Vercel (frontend)
+
+1. Company ke account se https://vercel.com mein login karo.
+2. **Add New → Project**, GitHub repo `BSM-AI` import karo.
+3. **Root Directory**: `apps/web` (zaroori). Framework Next.js apne aap aayega.
+4. **Environment Variables** mein:
+   - `NEXT_PUBLIC_API_URL` = Render ka URL (step 1.4), bina aakhri `/` ke.
+5. Deploy karo. URL milega, jaise `https://bsm-ai.vercel.app`.
+
+Note: Vercel ka free Hobby plan sirf personal kaam ke liye hai; company ke liye Pro plan lena hoga.
+
+## 3. Dono ko jodo
+
+1. Render → `bsm-ai-api` → **Environment** → `CORS_ORIGINS` = Vercel ka URL (jaise `https://bsm-ai.vercel.app`). Custom domain bhi ho to comma se dono: `https://bsm-ai.vercel.app,https://ai.bhaskarsilk.com`.
+2. Save karo; Render dobara deploy karega.
+3. Vercel URL kholo, login screen aayegi, `APP_PASSWORD` daalo.
+
+## Check list
+
+- [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
+- [ ] Ek sawaal puchho; steps mein model "Claude Opus 5.5" dikhe, "Demo" nahi.
+- [ ] Usage & budget page pe kharcha aata hai.
+- [ ] Render restart ke baad bhi purani chats dikhti hain (disk sahi juda hai).
+
+## Dhyan rakho
+
+- **Data:** warehouse abhi sample data hai. Asli ERP data aane tak ye demo hi hai.
+- **WhatsApp:** abhi sach mein message nahi jaata, sirf outbox table mein save hota hai.
+- **Ek hi instance:** approvals ka intezaar server ki memory mein hota hai, isliye Render pe instances 1 hi rakho (auto-scaling band).
+- **Password badalna:** Render mein `APP_PASSWORD` badlo. Purane login tab tak chalte rahenge jab tak token expire nahi hota (7 din). Sabko turant bahar karna ho to `APP_SECRET` bhi badal do.
+- **Kharcha:** Render Starter + disk aur Vercel Pro, LLM ke ₹2 lakh se alag hai. Current price dono ki site pe dekh lo.

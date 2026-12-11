@@ -1,12 +1,41 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+// ---- login token ---------------------------------------------------------------
+
+const TOKEN_KEY = "bsm:token";
+
+export function getToken(): string {
+  return typeof window === "undefined" ? "" : (localStorage.getItem(TOKEN_KEY) ?? "");
+}
+
+export function setToken(token: string) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+function authHeaders(): Record<string, string> {
+  const t = getToken();
+  return t ? { authorization: `Bearer ${t}` } : {};
+}
+
+/** On a 401, drop the saved token and send the person to the login screen. */
+function handleUnauthorized(res: Response) {
+  if (res.status !== 401 || typeof window === "undefined") return;
+  setToken("");
+  if (window.location.pathname !== "/login") {
+    const next = encodeURIComponent(window.location.pathname + window.location.search);
+    window.location.href = `/login?next=${next}`;
+  }
+}
+
 export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    headers: { "content-type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
     cache: "no-store",
   });
   if (!res.ok) {
+    handleUnauthorized(res);
     let detail = `${res.status}`;
     try {
       const body = await res.json();
@@ -75,10 +104,11 @@ export async function streamChat(
 ) {
   const res = await fetch(`${API_URL}/api/chat`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...authHeaders() },
     body: JSON.stringify(body),
     signal,
   });
+  handleUnauthorized(res);
   if (!res.ok || !res.body) throw new Error(`Server ne jawab nahi diya (${res.status})`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

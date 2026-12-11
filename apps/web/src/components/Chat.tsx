@@ -18,7 +18,7 @@ const SUGGESTIONS = [
   "Purchase policy mein approval limit kya hai?",
 ];
 
-type Health = { demo_mode: boolean; live_models: string[] };
+type Health = { demo_mode: boolean; auth_required: boolean };
 type StoredMessage = { id: string; role: "user" | "assistant"; content: string; meta: { steps?: AgentEvent[]; summary?: RunSummary } };
 
 export function Chat() {

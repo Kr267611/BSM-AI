@@ -53,6 +53,10 @@ Bina API key ke app **Demo mode** mein chalta hai: sample data pe asli SQL chalt
 
 Backend restart karo; Models page pe "Key mili" dikhega.
 
+## Deploy
+
+Company ke Render (backend) + Vercel (frontend) account pe: [docs/DEPLOY.md](docs/DEPLOY.md). Server pe `APP_PASSWORD` zaroor set karo, warna login band rehta hai.
+
 ## Abhi kya asli hai, kya demo
 
 | Hissa | Halat |
@@ -62,7 +66,8 @@ Backend restart karo; Models page pe "Key mili" dikhega.
 | Documents search | Keyword search, sample docs pe (aage pgvector hybrid search) |
 | WhatsApp / Sheets write | Demo: outbox table mein save hota hai, bhejta nahi |
 | Reports / Business Watch | "Abhi chalao" se chalte hain; cron scheduler baaki |
-| Login, company-wise data, row-level security | Baaki |
+| Login | Ek shared password (`APP_PASSWORD`) |
+| Alag-alag user, roles, row-level security | Baaki |
 
 ## Aage (plan ke 12 hafte ke hisaab se)
 

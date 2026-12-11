@@ -1,0 +1,38 @@
+# Render Blueprint for the backend (FastAPI agent).
+# Render dashboard -> New -> Blueprint -> pick this GitHub repo.
+# Values marked "sync: false" are asked for once in the dashboard; they never live in git.
+services:
+  - type: web
+    name: bsm-ai-api
+    runtime: python
+    region: singapore
+    plan: starter            # a persistent disk needs a paid plan
+    rootDir: apps/api
+    buildCommand: pip install uv && uv sync --frozen
+    startCommand: uv run --frozen uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    disk:
+      name: bsm-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATA_DIR
+        value: /var/data
+      - key: APP_PASSWORD
+        sync: false
+      - key: APP_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false            # the Vercel URL, e.g. https://bsm-ai.vercel.app
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: XAI_API_KEY
+        sync: false
+      - key: COMPANY_NAME
+        value: BHASKAR SILK MILLS
+      - key: MONTHLY_BUDGET_INR
+        value: "16000"
+      - key: TOTAL_BUDGET_INR
+        value: "200000"
