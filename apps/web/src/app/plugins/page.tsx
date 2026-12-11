@@ -207,7 +207,7 @@ function DrivePanel({ onChange }: { onChange: () => void }) {
       <div className="border-t border-line px-5 py-4">
         <h3 className="text-[14px] font-semibold">Sheets jo SQL table banti hain</h3>
         {d.sheets.length === 0 ? (
-          <p className="mt-1 text-[13.5px] text-ink-3">Abhi koi nahi. FMS sheet neeche se jodo, phir FMS Bot usse jawab dega.</p>
+          <p className="mt-1 text-[13.5px] text-ink-3">Abhi koi nahi. FMS sheet neeche se jodo, phir AI usse jawab dega.</p>
         ) : (
           <ul className="mt-2 divide-y divide-line">
             {d.sheets.map((s) => (

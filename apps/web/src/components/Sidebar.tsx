@@ -2,34 +2,36 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   BarChart3,
   BellRing,
   BookOpen,
   Brain,
-  ChevronDown,
+  ChevronsUpDown,
   Cpu,
-  MessageSquarePlus,
+  LogOut,
+  PanelLeft,
   Plug,
-  Settings,
+  Plus,
+  Search,
   Table2,
   Trash2,
-  LogOut,
+  X,
 } from "lucide-react";
-import { api, del, getToken, setToken, DEFAULT_BOT, type Bot } from "@/lib/api";
-import { useBots } from "@/lib/useBots";
+import { api, del, getToken, setToken, type Bot } from "@/lib/api";
 
 type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
+type Icon = typeof Plug;
 
-/** Always visible, like Claude's sidebar: the things people use every day. */
-const MAIN = [
+/** Rows under "Naya sawaal": the things people use every day. */
+const MAIN: { href: string; label: string; icon: Icon }[] = [
   { href: "/plugins", label: "Connectors", icon: Plug },
   { href: "/skills", label: "Skills", icon: BookOpen },
 ];
 
-/** Admin pages, folded under Settings. */
-const SETTINGS = [
+/** Admin pages, in the account menu at the bottom (like Settings in Claude). */
+const SETTINGS: { href: string; label: string; icon: Icon }[] = [
   { href: "/artifacts", label: "Saved tables", icon: Table2 },
   { href: "/reports", label: "Reports & alerts", icon: BellRing },
   { href: "/memory", label: "Memory", icon: Brain },
@@ -38,6 +40,8 @@ const SETTINGS = [
 ];
 
 export const CONVERSATIONS_CHANGED = "bsm:conversations";
+const COLLAPSE_KEY = "bsm:sidebar-collapsed";
+const COLLAPSE_EVENT = "bsm:sidebar";
 
 /** A bot's mark: its colour, its first letter. */
 export function BotMark({ bot, size = 20 }: { bot: Pick<Bot, "name" | "color">; size?: number }) {
@@ -52,8 +56,7 @@ export function BotMark({ bot, size = 20 }: { bot: Pick<Bot, "name" | "color">; 
   );
 }
 
-function ConversationList() {
-  const bots = useBots();
+function ConversationList({ query }: { query: string }) {
   const [convs, setConvs] = useState<Conv[]>([]);
   const [offline, setOffline] = useState(false);
   const params = useSearchParams();
@@ -76,27 +79,24 @@ function ConversationList() {
   }, [load]);
 
   if (offline)
-    return (
-      <p className="px-3 py-2 text-[13px] leading-snug text-white/55">
-        Server se connect nahi hua. Thodi der baad page refresh karo.
-      </p>
-    );
-  if (!convs.length) return <p className="px-3 py-2 text-[13px] text-white/50">Abhi koi chat nahi.</p>;
+    return <p className="px-3 py-2 text-[13px] leading-snug text-white/55">Server se connect nahi hua. Thodi der baad page refresh karo.</p>;
+  const q = query.trim().toLowerCase();
+  const shown = q ? convs.filter((c) => c.title.toLowerCase().includes(q)) : convs;
+  if (!convs.length) return <p className="px-3 py-2 text-[13px] text-white/45">Abhi koi chat nahi.</p>;
+  if (!shown.length) return <p className="px-3 py-2 text-[13px] text-white/45">“{query}” se koi chat nahi mili.</p>;
 
   return (
-    <ul className="space-y-0.5">
-      {convs.map((c) => {
-        const bot = c.bot_id && c.bot_id !== DEFAULT_BOT ? bots.find((b) => b.id === c.bot_id) : undefined;
-        return (
+    <ul className="space-y-px">
+      {shown.map((c) => (
         <li key={c.id} className="group relative">
           <Link
             href={`/?c=${c.id}`}
-            title={bot ? `${bot.name}: ${c.title}` : c.title}
-            className={`flex items-center gap-2 rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
-              active === c.id ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/6 hover:text-white"
+            title={c.title}
+            className={`block truncate rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
+              active === c.id ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/6 hover:text-white"
             }`}
           >
-            <span className="truncate">{c.title}</span>
+            {c.title}
           </Link>
           <button
             aria-label={`Delete chat: ${c.title}`}
@@ -109,98 +109,150 @@ function ConversationList() {
             <Trash2 size={14} />
           </button>
         </li>
-        );
-      })}
+      ))}
     </ul>
   );
 }
 
-function NavLink({ href, label, icon: Icon, on }: { href: string; label: string; icon: typeof Plug; on: boolean }) {
-  return (
-    <Link
-      href={href}
-      aria-current={on ? "page" : undefined}
-      className={`relative flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
-        on
-          ? "bg-white/8 text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-indigo"
-          : "text-white/65 hover:bg-white/6 hover:text-white"
-      }`}
-    >
-      <Icon size={16} className={on ? "text-[#6f9cf0]" : "opacity-75"} />
-      {label}
-    </Link>
+/** One sidebar row: icon + label; in the collapsed rail only the icon shows. */
+function Row({
+  icon: Icon,
+  label,
+  href,
+  onClick,
+  on = false,
+  collapsed,
+  accent = false,
+}: {
+  icon: Icon;
+  label: string;
+  href?: string;
+  onClick?: () => void;
+  on?: boolean;
+  collapsed: boolean;
+  accent?: boolean;
+}) {
+  const cls = `flex h-9 w-full items-center gap-3 rounded-lg text-[14px] ${collapsed ? "justify-center px-0" : "px-2.5"} ${
+    on ? "bg-white/10 text-white" : "text-white/80 hover:bg-white/6 hover:text-white"
+  }`;
+  const icon = accent ? (
+    <span className="grid size-6 flex-none place-items-center rounded-full bg-indigo text-white">
+      <Icon size={15} strokeWidth={2.4} />
+    </span>
+  ) : (
+    <span className="grid size-6 flex-none place-items-center">
+      <Icon size={17} className={on ? "text-[#7ea6f2]" : "opacity-80"} />
+    </span>
   );
+  const body = (
+    <>
+      {icon}
+      {!collapsed && <span className={`truncate ${accent ? "font-semibold text-white" : ""}`}>{label}</span>}
+    </>
+  );
+  return href ? (
+    <Link href={href} aria-current={on ? "page" : undefined} title={collapsed ? label : undefined} className={cls}>
+      {body}
+    </Link>
+  ) : (
+    <button onClick={onClick} title={collapsed ? label : undefined} className={cls}>
+      {body}
+    </button>
+  );
+}
+
+function subscribeCollapse(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(COLLAPSE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(COLLAPSE_EVENT, onChange);
+  };
+}
+
+function setCollapsed(v: boolean) {
+  localStorage.setItem(COLLAPSE_KEY, v ? "1" : "");
+  window.dispatchEvent(new Event(COLLAPSE_EVENT));
 }
 
 export function Sidebar() {
   const pathname = usePathname();
-  const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
-  const [open, setOpen] = useState(inSettings);
+  const collapsed = useSyncExternalStore(subscribeCollapse, () => localStorage.getItem(COLLAPSE_KEY) === "1", () => false);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
   if (pathname === "/login") return null;
+
   return (
-    <aside className="flex w-[264px] flex-none flex-col border-r border-white/5 bg-night text-white">
-      <div className="px-4 pt-5 pb-4">
-        <Link href="/" className="flex items-center gap-2.5">
+    <aside
+      className={`flex flex-none flex-col border-r border-white/5 bg-night text-white transition-[width] duration-150 ${
+        collapsed ? "w-[60px]" : "w-[264px]"
+      }`}
+    >
+      <div className={`flex items-center pt-3.5 pb-3 ${collapsed ? "flex-col gap-2 px-2" : "gap-2 px-3"}`}>
+        <Link href="/" className="flex min-w-0 items-center gap-2.5 rounded-lg p-1" title="BSM AI">
           <Loom />
-          <span className="text-[17px] font-semibold tracking-tight">BSM AI</span>
+          {!collapsed && <span className="text-[16px] font-semibold tracking-tight">BSM AI</span>}
         </Link>
-        <p className="mt-3 rounded-lg border border-white/8 bg-night-2 px-3 py-2 text-[12px] leading-tight text-white/50">
-          Company
-          <span className="mt-0.5 block text-[13.5px] font-semibold text-white/95">Bhaskar Silk Mills</span>
-        </p>
-      </div>
-
-      <div className="px-3">
-        <Link
-          href="/"
-          className="flex items-center gap-2 rounded-lg bg-indigo px-3 py-2 text-[14px] font-semibold text-white shadow-[0_1px_0_rgba(255,255,255,0.12)_inset] hover:bg-indigo-deep"
+        <button
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={collapsed ? "Sidebar kholo" : "Sidebar band karo"}
+          title={collapsed ? "Sidebar kholo" : "Sidebar band karo"}
+          className={`grid size-8 place-items-center rounded-lg text-white/60 hover:bg-white/8 hover:text-white ${collapsed ? "" : "ml-auto"}`}
         >
-          <MessageSquarePlus size={16} /> Naya sawaal
-        </Link>
+          <PanelLeft size={17} />
+        </button>
       </div>
 
-      <nav className="mt-3 px-3" aria-label="Main">
-        <ul className="space-y-0.5">
-          {MAIN.map((n) => (
-            <li key={n.href}>
-              <NavLink {...n} on={pathname.startsWith(n.href)} />
-            </li>
-          ))}
-        </ul>
+      <nav className={`space-y-0.5 ${collapsed ? "px-2" : "px-2.5"}`} aria-label="Main">
+        <Row icon={Plus} label="Naya sawaal" href="/" collapsed={collapsed} accent />
+        <Row
+          icon={Search}
+          label="Search"
+          collapsed={collapsed}
+          on={searching}
+          onClick={() => {
+            if (collapsed) setCollapsed(false);
+            setSearching((s) => !s);
+            setQuery("");
+          }}
+        />
+        {MAIN.map((n) => (
+          <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />
+        ))}
       </nav>
 
-      <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-white/8 pt-3">
-        <p className="px-6 pb-1.5 text-[12px] font-medium text-white/40">Chats</p>
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-          <Suspense>
-            <ConversationList />
-          </Suspense>
+      {collapsed ? (
+        <div className="flex-1" />
+      ) : (
+        <div className="mt-4 flex min-h-0 flex-1 flex-col">
+          {searching ? (
+            <div className="mx-2.5 mb-2 flex items-center gap-2 rounded-lg border border-white/12 bg-night-2 px-2.5">
+              <Search size={14} className="flex-none text-white/45" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setSearching(false)}
+                placeholder="Chats mein dhoondo"
+                aria-label="Chats mein dhoondo"
+                className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-white outline-none placeholder:text-white/35"
+              />
+              <button aria-label="Search band karo" onClick={() => setSearching(false)} className="text-white/45 hover:text-white">
+                <X size={14} />
+              </button>
+            </div>
+          ) : (
+            <p className="px-5 pb-1.5 text-[12px] font-medium text-white/40">Recents</p>
+          )}
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+            <Suspense>
+              <ConversationList query={searching ? query : ""} />
+            </Suspense>
+          </div>
         </div>
-      </div>
+      )}
 
-      <div className="border-t border-white/8 px-3 pt-2 pb-1">
-        <button
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          className={`flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] hover:bg-white/6 hover:text-white ${
-            inSettings ? "text-white" : "text-white/65"
-          }`}
-        >
-          <Settings size={16} className="opacity-75" />
-          Settings
-          <ChevronDown size={15} className={`ml-auto opacity-60 transition-transform ${open ? "rotate-180" : ""}`} />
-        </button>
-        {open && (
-          <ul className="mt-0.5 space-y-0.5 pl-3">
-            {SETTINGS.map((n) => (
-              <li key={n.href}>
-                <NavLink {...n} on={pathname.startsWith(n.href)} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <LogoutButton />
+      <AccountMenu collapsed={collapsed} pathname={pathname} />
     </aside>
   );
 }
@@ -210,26 +262,99 @@ function subscribeStorage(onChange: () => void) {
   return () => window.removeEventListener("storage", onChange);
 }
 
-function LogoutButton() {
+/** Bottom row: the company, like the account row in Claude. Opens Settings pages and Logout. */
+function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: string }) {
   const loggedIn = useSyncExternalStore(subscribeStorage, () => Boolean(getToken()), () => false);
-  if (!loggedIn) return null;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+
   return (
-    <button
-      onClick={() => {
-        setToken("");
-        window.location.href = "/login";
-      }}
-      className="mx-3 mb-3 flex w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] text-white/50 hover:bg-white/6 hover:text-white"
-    >
-      <LogOut size={16} className="opacity-80" /> Logout
-    </button>
+    <div ref={box} className={`relative border-t border-white/8 py-2.5 ${collapsed ? "px-2" : "px-2.5"}`}>
+      {open && (
+        <div
+          role="menu"
+          className={`absolute bottom-full z-20 mb-1 w-[236px] rounded-xl border border-white/10 bg-night-2 p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] ${
+            collapsed ? "left-2" : "left-2.5"
+          }`}
+        >
+          <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-white/40">Settings</p>
+          {SETTINGS.map(({ href, label, icon: Icon }) => {
+            const on = pathname.startsWith(href);
+            return (
+              <Link
+                key={href}
+                href={href}
+                role="menuitem"
+                onClick={() => setOpen(false)}
+                className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] ${
+                  on ? "bg-white/10 text-white" : "text-white/80 hover:bg-white/6 hover:text-white"
+                }`}
+              >
+                <Icon size={16} className={on ? "text-[#7ea6f2]" : "opacity-75"} />
+                {label}
+              </Link>
+            );
+          })}
+          {loggedIn && (
+            <>
+              <div className="my-1.5 border-t border-white/8" />
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setToken("");
+                  window.location.href = "/login";
+                }}
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] text-white/80 hover:bg-white/6 hover:text-white"
+              >
+                <LogOut size={16} className="opacity-75" /> Logout
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={collapsed ? "Bhaskar Silk Mills: Settings" : undefined}
+        className={`flex w-full items-center gap-2.5 rounded-lg py-1.5 text-left hover:bg-white/6 ${collapsed ? "justify-center px-0" : "px-2"} ${
+          open || inSettings ? "bg-white/8" : ""
+        }`}
+      >
+        <span className="grid size-7 flex-none place-items-center rounded-full bg-indigo text-[13px] font-semibold text-white">B</span>
+        {!collapsed && (
+          <>
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-[13.5px] font-semibold text-white">Bhaskar Silk Mills</span>
+              <span className="block text-[12px] text-white/45">Settings aur logout</span>
+            </span>
+            <ChevronsUpDown size={15} className="flex-none text-white/45" />
+          </>
+        )}
+      </button>
+    </div>
   );
 }
 
 /** Mark: three warp threads crossed by a weft — a loom, drawn small. */
 export function Loom() {
   return (
-    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden className="flex-none">
       <rect width="26" height="26" rx="7" fill="#fff" />
       {[8, 13, 18].map((x) => (
         <line key={x} x1={x} y1="5" x2={x} y2="21" stroke="#030407" strokeWidth="2" strokeLinecap="round" />
