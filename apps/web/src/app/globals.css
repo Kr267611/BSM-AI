@@ -34,6 +34,29 @@
   --p-demo: #8a90a6;
 }
 
+/* The app is dark only: <html data-theme="dark"> switches these on. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0b0d12;
+  --surface: #13161d;
+  --ink: #e7eaf1;
+  --ink-2: #b3bbca;
+  --ink-3: #868fa3;
+  --line: #242936;
+  --line-strong: #343b4d;
+  --indigo: #3a7bef;
+  --indigo-soft: #17233d;
+  --indigo-deep: #2c66d4;
+  --night: #030407;
+  --night-2: #12151c;
+  --ok: #3cc1a4;
+  --ok-soft: #0f2c27;
+  --attn: #eaa24c;
+  --attn-soft: #30230f;
+  --bad: #ef7d6e;
+  --bad-soft: #351816;
+}
+
 @theme inline {
   --color-paper: var(--paper);
   --color-surface: var(--surface);
@@ -80,6 +103,48 @@ body {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Light rising from the bottom of the chat screen. Three layers:
+   a fixed horizon, a wide wash that breathes, and a bright core that drifts.
+   While the AI is answering (.is-busy) the core pulses faster. */
+.bsm-glow {
+  overflow: hidden;
+  background: linear-gradient(to top, rgba(20, 50, 140, 0.35), transparent 60%);
+  transition: opacity 400ms ease;
+}
+.bsm-glow::before,
+.bsm-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  will-change: transform, opacity;
+}
+.bsm-glow::before {
+  background: radial-gradient(150% 80% at 50% 100%, rgba(29, 78, 216, 0.55), rgba(23, 58, 160, 0.22) 50%, transparent 82%);
+  transform-origin: 50% 100%;
+  animation: bsm-breathe 9s ease-in-out infinite alternate;
+}
+.bsm-glow::after {
+  background: radial-gradient(45% 38% at 50% 100%, rgba(110, 160, 255, 0.42), transparent 75%);
+  transform-origin: 50% 100%;
+  animation: bsm-drift 14s ease-in-out infinite alternate;
+}
+.bsm-glow.is-busy::after {
+  animation: bsm-busy 1.8s ease-in-out infinite alternate;
+}
+@keyframes bsm-breathe {
+  from { opacity: 0.8; transform: scaleY(0.94); }
+  to { opacity: 1; transform: scaleY(1.06); }
+}
+@keyframes bsm-drift {
+  0% { opacity: 0.75; transform: translateX(-14%) scale(1); }
+  50% { opacity: 1; transform: translateX(4%) scale(1.12); }
+  100% { opacity: 0.85; transform: translateX(14%) scale(1); }
+}
+@keyframes bsm-busy {
+  from { opacity: 0.65; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1.25); }
 }
 
 /* Answer text (markdown) */
@@ -200,4 +265,12 @@ td.text-right,
 .scroll-thin::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border-radius: 8px;
+}
+
+/* Phones: keep table cells on one line and let the table scroll sideways. */
+@media (max-width: 767px) {
+  .prose-bsm th,
+  .prose-bsm td {
+    white-space: nowrap;
+  }
 }

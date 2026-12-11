@@ -13,6 +13,21 @@ export function setToken(token: string) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+const NAME_KEY = "bsm:name";
+export const NAME_CHANGED = "bsm:name";
+
+/** The name typed at login, used for the greeting and passed to the agent. */
+export function getUserName(): string {
+  return typeof window === "undefined" ? "" : (localStorage.getItem(NAME_KEY) ?? "");
+}
+
+export function setUserName(name: string) {
+  const n = name.trim().slice(0, 30);
+  if (n) localStorage.setItem(NAME_KEY, n);
+  else localStorage.removeItem(NAME_KEY);
+  window.dispatchEvent(new Event(NAME_CHANGED));
+}
+
 function authHeaders(): Record<string, string> {
   const t = getToken();
   return t ? { authorization: `Bearer ${t}` } : {};
@@ -113,7 +128,7 @@ export type RunSummary = Extract<AgentEvent, { type: "done" }>;
 
 /** POST /api/chat and read the Server-Sent Events stream. */
 export async function streamChat(
-  body: { message: string; conversation_id?: string | null; model: string; bot?: string | null },
+  body: { message: string; conversation_id?: string | null; model: string; bot?: string | null; user_name?: string },
   onEvent: (ev: AgentEvent) => void,
   signal?: AbortSignal,
 ) {
@@ -124,7 +139,7 @@ export async function streamChat(
     signal,
   });
   handleUnauthorized(res);
-  if (!res.ok || !res.body) throw new Error(`Server ne jawab nahi diya (${res.status})`);
+  if (!res.ok || !res.body) throw new Error(`The server did not respond (${res.status})`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -156,10 +171,10 @@ export function compact(n: number) {
 
 export function timeAgo(ts: number) {
   const s = Date.now() / 1000 - ts;
-  if (s < 60) return "abhi";
-  if (s < 3600) return `${Math.floor(s / 60)} min pehle`;
-  if (s < 86400) return `${Math.floor(s / 3600)} ghante pehle`;
-  return `${Math.floor(s / 86400)} din pehle`;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} days ago`;
 }
 
 export const PROVIDER_COLOR: Record<Provider, string> = {

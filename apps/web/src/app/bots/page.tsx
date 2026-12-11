@@ -53,11 +53,11 @@ export default function BotsPage() {
   return (
     <Page
       title="Bots"
-      intro="Har bot ek kaam ke liye: apne instructions, apne plugins aur apna model. Bot sirf wahi tools dekhta hai jo uske plugins mein hain, aur likhne wala har kaam phir bhi aapke approval se hota hai."
+      intro="Each bot has one job, with its own instructions, connectors and model. A bot only sees the tools of its connectors, and anything that writes still needs your approval."
       actions={
         !editing && (
           <button className={btnPrimary} onClick={() => setEditing({ ...EMPTY })}>
-            Naya bot
+            New bot
           </button>
         )
       }
@@ -77,17 +77,17 @@ export default function BotsPage() {
                 <h2 className="text-[15px] font-semibold">{b.name}</h2>
                 <p className="mt-0.5 max-w-[62ch] text-[14px] text-ink-2">{b.description}</p>
                 <p className="mt-2 text-[12.5px] text-ink-3">
-                  {b.plugins === null ? "Sab chalu plugins" : `Plugins: ${b.plugins.map((p) => plugins.find((x) => x.id === p)?.name ?? p).join(", ")}`}
+                  {b.plugins === null ? "All enabled connectors" : `Connectors: ${b.plugins.map((p) => plugins.find((x) => x.id === p)?.name ?? p).join(", ")}`}
                   {". "}
                   Model: {b.model === "auto" ? "Auto" : (models.find((m) => m.id === b.model)?.label ?? b.model)}
                 </p>
               </div>
               <div className="flex items-center gap-2 pt-0.5">
                 <Link href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`} className={btnGhost}>
-                  Chat kholo
+                  Open chat
                 </Link>
                 <button className={btnGhost} onClick={() => setEditing({ ...b })}>
-                  Badlo
+                  Edit
                 </button>
               </div>
             </li>
@@ -126,8 +126,8 @@ function BotForm(props: {
     >
       <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
         <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-          Naam
-          <input className={inputCls} value={d.name} onChange={(e) => set("name", e.target.value)} placeholder="jaise Purchase Bot" required maxLength={40} />
+          Name
+          <input className={inputCls} value={d.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Purchase Bot" required maxLength={40} />
         </label>
         <fieldset className="grid gap-1.5 text-[13px] font-medium text-ink-2">
           <legend className="mb-1.5">Rang</legend>
@@ -136,7 +136,7 @@ function BotForm(props: {
               <button
                 key={c}
                 type="button"
-                aria-label={`Rang ${c}`}
+                aria-label={`Colour ${c}`}
                 aria-pressed={d.color === c}
                 onClick={() => set("color", c)}
                 className={`size-8 rounded-md ${d.color === c ? "ring-2 ring-indigo ring-offset-2" : ""}`}
@@ -147,18 +147,18 @@ function BotForm(props: {
         </fieldset>
       </div>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Ek line mein kaam
-        <input className={inputCls} value={d.description} onChange={(e) => set("description", e.target.value)} placeholder="jaise PO routes, quotation aur rate-list check" maxLength={200} />
+        Job in one line
+        <input className={inputCls} value={d.description} onChange={(e) => set("description", e.target.value)} placeholder="e.g. PO routes, quotation and rate-list checks" maxLength={200} />
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Instructions (bot ko kaise kaam karna hai)
-        <textarea className={`${inputCls} min-h-[160px] font-normal`} value={d.instructions} onChange={(e) => set("instructions", e.target.value)} placeholder="Tum Purchase Bot ho. Har PO ka route batao..." />
+        Instructions (how the bot should work)
+        <textarea className={`${inputCls} min-h-[160px] font-normal`} value={d.instructions} onChange={(e) => set("instructions", e.target.value)} placeholder="You are the Purchase Bot. For every PO, state its route..." />
       </label>
       <fieldset className="text-[13px] font-medium text-ink-2">
-        <legend className="mb-2">Plugins (bot kya use kar sakta hai)</legend>
+        <legend className="mb-2">Connectors (what the bot can use)</legend>
         <label className="mb-2 flex items-center gap-2 font-normal text-ink">
           <input type="checkbox" checked={all} onChange={(e) => set("plugins", e.target.checked ? null : props.plugins.map((p) => p.id))} />
-          Sab chalu plugins
+          All enabled connectors
         </label>
         {!all && (
           <div className="flex flex-wrap gap-x-5 gap-y-2">
@@ -175,7 +175,7 @@ function BotForm(props: {
         <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
           Model
           <select className={inputCls} value={d.model} onChange={(e) => set("model", e.target.value)}>
-            <option value="auto">Auto (sawaal ke hisaab se)</option>
+            <option value="auto">Auto (picked per question)</option>
             {props.models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
@@ -184,20 +184,20 @@ function BotForm(props: {
           </select>
         </label>
         <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-          Shuru ke sawaal (har line ek)
+          Starter questions (one per line)
           <textarea className={`${inputCls} min-h-[84px] font-normal`} value={starters} onChange={(e) => setStarters(e.target.value)} />
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className={btnPrimary}>
-          Save karo
+          Save
         </button>
         <button type="button" className={btnGhost} onClick={props.onCancel}>
-          Rehne do
+          Cancel
         </button>
         {props.onDelete && (
           <button type="button" className="ml-auto text-[13.5px] font-medium text-bad hover:underline" onClick={props.onDelete}>
-            Bot hatao
+            Delete bot
           </button>
         )}
       </div>

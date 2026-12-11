@@ -87,7 +87,7 @@ async def login(body: LoginIn):
         return {"token": "", "expires": 0}
     if not auth.check_password(body.password):
         await asyncio.sleep(1)  # slow down guessing
-        raise HTTPException(401, "Password galat hai")
+        raise HTTPException(401, "Wrong password")
     token, exp = auth.make_token()
     return {"token": token, "expires": exp}
 
@@ -99,13 +99,14 @@ class ChatIn(BaseModel):
     conversation_id: str | None = None
     model: str = "auto"
     bot: str | None = None
+    user_name: str | None = None
 
 
 @app.post("/api/chat")
 async def chat(body: ChatIn):
     text = body.message.strip()
     if not text:
-        raise HTTPException(400, "Message khaali hai")
+        raise HTTPException(400, "Message is empty")
     conv_id, bot_id = store.ensure_conversation(body.conversation_id, text, body.bot)
     store.add_message(conv_id, "user", text)
 
@@ -114,7 +115,7 @@ async def chat(body: ChatIn):
         answer, done = "", {}
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
-            async for ev in orchestrator.run(conv_id, text, body.model, bot_id):
+            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, orchestrator.clean_name(body.user_name)):
                 if ev["type"] == "answer":
                     answer = ev["text"]
                 elif ev["type"] == "done":
@@ -147,9 +148,9 @@ class ApprovalIn(BaseModel):
 @app.post("/api/approvals/{approval_id}")
 def approve(approval_id: str, body: ApprovalIn):
     if body.decision not in {"approve", "reject"}:
-        raise HTTPException(400, "decision 'approve' ya 'reject' hona chahiye")
+        raise HTTPException(400, "decision must be 'approve' or 'reject'")
     if not orchestrator.resolve_approval(approval_id, body.decision, body.input):
-        raise HTTPException(404, "Ye approval ab pending nahi hai")
+        raise HTTPException(404, "This approval is no longer pending")
     return {"ok": True}
 
 
@@ -165,6 +166,19 @@ def conversation(conv_id: str):
         m["meta"] = json.loads(m["meta"] or "{}")
     conv = store.rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))
     return {"id": conv_id, "bot": (conv[0]["bot_id"] if conv else None) or store.DEFAULT_BOT, "messages": msgs}
+
+
+class ConvPatch(BaseModel):
+    title: str
+
+
+@app.patch("/api/conversations/{conv_id}")
+def rename_conversation(conv_id: str, body: ConvPatch):
+    title = " ".join(body.title.split())[:120]
+    if not title:
+        raise HTTPException(400, "Title is empty")
+    store.execute("UPDATE conversations SET title=%s WHERE id=%s", (title, conv_id))
+    return {"ok": True}
 
 
 @app.delete("/api/conversations/{conv_id}")
@@ -214,7 +228,7 @@ class ModelToggle(BaseModel):
 @app.put("/api/models/{model_id}")
 def toggle_model(model_id: str, body: ModelToggle):
     if not catalog.find(model_id):
-        raise HTTPException(404, "Model nahi mila")
+        raise HTTPException(404, "Model not found")
     disabled = set(store.disabled_models())
     (disabled.discard if body.enabled else disabled.add)(model_id)
     store.set_setting("disabled_models", sorted(disabled))
@@ -283,7 +297,7 @@ def memory():
 @app.post("/api/memory")
 def add_memory(body: TextIn):
     if not body.text.strip():
-        raise HTTPException(400, "Text khaali hai")
+        raise HTTPException(400, "Text is empty")
     store.execute("INSERT INTO memory VALUES (%s,%s,%s)", (_new_id(), body.text.strip(), time.time()))
     return {"ok": True}
 
@@ -377,7 +391,7 @@ def delete_report(rid: str):
 async def run_report(rid: str):
     r = store.rows("SELECT * FROM reports WHERE id=%s", (rid,))
     if not r:
-        raise HTTPException(404, "Report nahi mili")
+        raise HTTPException(404, "Report not found")
     conv_id, _ = store.ensure_conversation(None, f"[Report] {r[0]['name']}")
     answer, summary = "", {}
     async for ev in orchestrator.run(conv_id, r[0]["question"], "auto"):
@@ -407,7 +421,7 @@ def watches():
 @app.post("/api/watches")
 def add_watch(body: WatchIn):
     if body.op not in {">", "<", ">=", "<="}:
-        raise HTTPException(400, "op >, <, >= ya <= hona chahiye")
+        raise HTTPException(400, "op must be >, <, >= or <=")
     store.execute("INSERT INTO watches VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                   (_new_id(), body.name, body.sql, body.op, body.threshold, body.channel, 1, None, None))
     return {"ok": True}
@@ -454,9 +468,9 @@ def plugins():
 def toggle_plugin(pid: str, body: ModelToggle):
     p = store.rows("SELECT status FROM plugins WHERE id=%s", (pid,))
     if not p:
-        raise HTTPException(404, "Plugin nahi mila")
+        raise HTTPException(404, "Connector not found")
     if body.enabled and p[0]["status"] == "not_connected":
-        raise HTTPException(400, "Pehle plugin connect karo (abhi ye connector bana nahi hai)")
+        raise HTTPException(400, "This connector is not built yet")
     store.execute("UPDATE plugins SET enabled=%s WHERE id=%s", (int(body.enabled), pid))
     return {"ok": True}
 
@@ -464,7 +478,7 @@ def toggle_plugin(pid: str, body: ModelToggle):
 @app.post("/api/plugins/{pid}/reconnect")
 def reconnect_plugin(pid: str):
     if not pid.startswith("mcp_") or not mcp_hub.request_reconnect(pid[4:]):
-        raise HTTPException(404, "Ye MCP server chalu nahi hai")
+        raise HTTPException(404, "This MCP server is not running")
     return {"ok": True}
 
 
@@ -479,7 +493,7 @@ class McpServerIn(BaseModel):
 @app.post("/api/mcp/servers")
 async def add_mcp_server(body: McpServerIn):
     if not body.name.strip():
-        raise HTTPException(400, "Naam chahiye")
+        raise HTTPException(400, "Name is required")
     try:
         s = await mcp_hub.add_server(body.name, body.url, body.token)
     except ValueError as e:
@@ -490,7 +504,7 @@ async def add_mcp_server(body: McpServerIn):
 @app.delete("/api/mcp/servers/{sid}")
 async def delete_mcp_server(sid: str):
     if not await mcp_hub.remove_server(sid):
-        raise HTTPException(404, "Server nahi mila (built-in server hataya nahi ja sakta)")
+        raise HTTPException(404, "Server not found (built-in servers cannot be removed)")
     return {"ok": True}
 
 
@@ -534,7 +548,7 @@ class SheetSyncIn(BaseModel):
 @app.post("/api/drive/sheets")
 async def add_sheet_sync(body: SheetSyncIn):
     if not drive_sync.connected():
-        raise HTTPException(400, "Google Drive juda nahi hai")
+        raise HTTPException(400, "Google Drive is not connected")
     try:
         cfg = drive_sync.add_config(body.spreadsheet_id, body.tab, body.name, body.header_row)
     except ValueError as e:
@@ -545,7 +559,7 @@ async def add_sheet_sync(body: SheetSyncIn):
 @app.delete("/api/drive/sheets/{table}")
 def delete_sheet_sync(table: str):
     if not drive_sync.remove_config(table):
-        raise HTTPException(404, "Ye sheet sync nahi ho rahi")
+        raise HTTPException(404, "This sheet is not being synced")
     return {"ok": True}
 
 
@@ -571,11 +585,11 @@ class BotIn(BaseModel):
 
 def _check_bot(body: BotIn) -> None:
     if not body.name.strip():
-        raise HTTPException(400, "Bot ka naam chahiye")
+        raise HTTPException(400, "Bot name is required")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", body.color):
-        raise HTTPException(400, "Color #RRGGBB jaisa hona chahiye")
+        raise HTTPException(400, "Colour must look like #RRGGBB")
     if body.model != "auto" and not catalog.find(body.model):
-        raise HTTPException(400, "Model nahi mila")
+        raise HTTPException(400, "Model not found")
 
 
 @app.get("/api/bots")
@@ -598,7 +612,7 @@ def add_bot(body: BotIn):
 def update_bot(bid: str, body: BotIn):
     _check_bot(body)
     if not store.rows("SELECT 1 FROM bots WHERE id=%s", (bid,)):
-        raise HTTPException(404, "Bot nahi mila")
+        raise HTTPException(404, "Bot not found")
     store.execute("UPDATE bots SET name=%s, description=%s, color=%s, instructions=%s, plugins=%s, model=%s, starters=%s "
                   "WHERE id=%s",
                   (body.name.strip()[:40], body.description.strip()[:200], body.color, body.instructions.strip(),
@@ -611,9 +625,9 @@ def update_bot(bid: str, body: BotIn):
 def delete_bot(bid: str):
     r = store.rows("SELECT builtin FROM bots WHERE id=%s", (bid,))
     if not r:
-        raise HTTPException(404, "Bot nahi mila")
+        raise HTTPException(404, "Bot not found")
     if r[0]["builtin"]:
-        raise HTTPException(400, "Built-in bot hataya nahi ja sakta (edit kar sakte ho)")
+        raise HTTPException(400, "Built-in bots cannot be deleted (you can edit them)")
     store.execute("DELETE FROM bots WHERE id=%s", (bid,))
     return {"ok": True}
 
@@ -627,11 +641,11 @@ class SkillIn(BaseModel):
 
 def _check_skill(body: SkillIn) -> None:
     if not body.name.strip() or not body.content.strip():
-        raise HTTPException(400, "Skill ka naam aur tareeka (text) dono chahiye")
+        raise HTTPException(400, "A skill needs both a name and its method (text)")
     if not body.description.strip():
-        raise HTTPException(400, "Ek line mein likho ki skill kab use karni hai: agent isi se tay karta hai")
+        raise HTTPException(400, "Add one line on when to use the skill: the AI decides from it")
     if len(body.content) > 40_000:
-        raise HTTPException(400, "Skill bahut lambi hai (40,000 characters tak)")
+        raise HTTPException(400, "Skill is too long (up to 40,000 characters)")
 
 
 def _skill_id(name: str) -> str:
@@ -661,7 +675,7 @@ def add_skill(body: SkillIn):
 def update_skill(sid: str, body: SkillIn):
     _check_skill(body)
     if not store.get_skill(sid):
-        raise HTTPException(404, "Skill nahi mili")
+        raise HTTPException(404, "Skill not found")
     store.execute("UPDATE skills SET name=%s, description=%s, content=%s, bots=%s, edited=1, updated_at=%s WHERE id=%s",
                   (body.name.strip()[:60], body.description.strip()[:300], body.content.strip(),
                    None if body.bots is None else json.dumps(body.bots), time.time(), sid))
@@ -672,7 +686,7 @@ def update_skill(sid: str, body: SkillIn):
 def reset_skill(sid: str):
     sk = store.get_skill(sid)
     if not sk or not sk["builtin"]:
-        raise HTTPException(404, "Built-in skill nahi mili")
+        raise HTTPException(404, "Built-in skill not found")
     return store.reset_skill(sid)
 
 
@@ -680,9 +694,9 @@ def reset_skill(sid: str):
 def delete_skill(sid: str):
     sk = store.get_skill(sid)
     if not sk:
-        raise HTTPException(404, "Skill nahi mili")
+        raise HTTPException(404, "Skill not found")
     if sk["builtin"]:
-        raise HTTPException(400, "Built-in skill hatayi nahi ja sakti (badal sakte ho, ya wapas original kar sakte ho)")
+        raise HTTPException(400, "Built-in skills cannot be deleted (edit or restore them instead)")
     store.execute("DELETE FROM skills WHERE id=%s", (sid,))
     return {"ok": True}
 

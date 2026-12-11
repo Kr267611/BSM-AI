@@ -51,11 +51,11 @@ export default function SkillsPage() {
   return (
     <Page
       title="Skills"
-      intro="Skill matlab kisi kaam ka likha hua tareeka, jaise naye staff ko diya SOP. Agent ko har skill ka naam aur ek line dikhti hai; sawaal us kaam ka ho to wo poora tareeka padh ke usi hisaab se chalta hai. Claude, Grok ya Gemini, koi bhi model ho, sab ko ye milta hai."
+      intro="A skill is a written way of doing a job, like an SOP for new staff. The AI sees each skill's name and one line; when a question matches, it reads the full method and follows it. Every model gets the skills, whether Claude, Grok or Gemini."
       actions={
         !editing && (
           <button className={btnPrimary} onClick={() => setEditing({ ...EMPTY })}>
-            Nayi skill
+            New skill
           </button>
         )
       }
@@ -78,28 +78,28 @@ export default function SkillsPage() {
                   </h2>
                   <p className="mt-0.5 max-w-[70ch] text-[14px] text-ink-2">{s.description}</p>
                   <p className="mt-2 text-[12.5px] text-ink-3">
-                    {s.bots === null ? "Sab bots" : `Bots: ${s.bots.join(", ")}`}. {s.builtin ? (s.edited ? "Built-in, app mein badli hui" : "Built-in") : "App mein bani"}
+                    {s.bots === null ? "All bots" : `Bots: ${s.bots.join(", ")}`}. {s.builtin ? (s.edited ? "Built-in, edited in the app" : "Built-in") : "Made in the app"}
                     , {timeAgo(s.updated_at)} update.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button className={btnGhost} onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id}>
-                    {open === s.id ? "Band karo" : "Padho"}
+                    {open === s.id ? "Close" : "Read"}
                   </button>
                   <button className={btnGhost} onClick={() => setEditing({ id: s.id, name: s.name, description: s.description, content: s.content, bots: s.bots })}>
-                    Badlo
+                    Edit
                   </button>
                   {s.builtin && s.edited && (
                     <button
                       className={btnGhost}
-                      onClick={() => confirm("App mein kiye badlav hata ke original skill wapas laayein?") && run(() => post(`/api/skills/${s.id}/reset`))}
+                      onClick={() => confirm("Discard the edits made in the app and restore the original skill?") && run(() => post(`/api/skills/${s.id}/reset`))}
                     >
-                      Original wapas
+                      Restore original
                     </button>
                   )}
                   {!s.builtin && (
                     <button className={btnGhost} onClick={() => confirm(`'${s.name}' skill hata dein?`) && run(() => del(`/api/skills/${s.id}`))}>
-                      Hatao
+                      Remove
                     </button>
                   )}
                 </div>
@@ -112,7 +112,7 @@ export default function SkillsPage() {
             </li>
           ),
         )}
-        {skills.length === 0 && <li className="px-5 py-4 text-[14px] text-ink-3">Abhi koi skill nahi.</li>}
+        {skills.length === 0 && <li className="px-5 py-4 text-[14px] text-ink-3">No skills yet.</li>}
       </ul>
     </Page>
   );
@@ -138,29 +138,29 @@ function SkillForm({ draft, onSave, onCancel }: { draft: Draft; onSave: (d: Draf
       }}
     >
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Naam
-        <input className={inputCls} value={d.name} onChange={(e) => set("name", e.target.value)} required maxLength={60} placeholder="jaise PO route check" />
+        Name
+        <input className={inputCls} value={d.name} onChange={(e) => set("name", e.target.value)} required maxLength={60} placeholder="e.g. PO route check" />
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Kab use karni hai (ek line, agent isi se tay karta hai)
+        When to use it (one line; the AI decides from this)
         <input
           className={inputCls}
           value={d.description}
           onChange={(e) => set("description", e.target.value)}
           required
           maxLength={300}
-          placeholder="jaise PO, quotation ya rate-list ka koi sawaal ho to pehle ye padho"
+          placeholder="e.g. read this first for any PO, quotation or rate-list question"
         />
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Tareeka (steps, niyam, examples; Markdown chalega)
+        Method (steps, rules, examples; Markdown works)
         <textarea className={`${inputCls} min-h-[320px] font-normal`} value={d.content} onChange={(e) => set("content", e.target.value)} required />
       </label>
       <fieldset className="text-[13px] font-medium text-ink-2">
         <legend className="mb-2">Kaunse bots use karein</legend>
         <label className="mb-2 flex items-center gap-2 font-normal text-ink">
           <input type="checkbox" checked={all} onChange={(e) => set("bots", e.target.checked ? null : [])} />
-          Sab bots
+          All bots
         </label>
         {!all && (
           <div className="flex flex-wrap gap-x-5 gap-y-2">
@@ -175,10 +175,10 @@ function SkillForm({ draft, onSave, onCancel }: { draft: Draft; onSave: (d: Draf
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className={btnPrimary}>
-          Save karo
+          Save
         </button>
         <button type="button" className={btnGhost} onClick={onCancel}>
-          Rehne do
+          Cancel
         </button>
       </div>
     </form>

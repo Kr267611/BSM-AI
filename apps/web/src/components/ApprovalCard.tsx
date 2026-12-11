@@ -18,18 +18,18 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
       const edited = approval.tool === "wa_send" ? { ...approval.input, message } : undefined;
       await post(`/api/approvals/${approval.approval_id}`, { decision, input: edited });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Approval nahi bheja ja saka");
+      setError(e instanceof Error ? e.message : "Could not send the approval");
       setBusy(null);
     }
   }
 
   return (
     <section
-      aria-label="Approval chahiye"
+      aria-label="Approval needed"
       className="mt-3 max-w-[640px] rounded-xl border border-attn/40 bg-attn-soft px-4 py-3.5"
     >
       <h3 className="flex items-center gap-2 text-[14px] font-semibold text-attn">
-        <ShieldAlert size={16} /> Approval chahiye
+        <ShieldAlert size={16} /> Approval needed
       </h3>
       <p className="mt-1 text-[14px] text-ink">{approval.summary}</p>
 
@@ -45,7 +45,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
 
       {approval.tool === "wa_send" ? (
         <label className="mt-3 block text-[12.5px] text-ink-2">
-          Message (bhejne se pehle badal sakte ho)
+          Message (you can edit it before sending)
           <textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -67,7 +67,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
           disabled={busy !== null}
           className="rounded-lg bg-indigo px-4 py-1.5 text-[14px] font-semibold text-white hover:bg-indigo-deep disabled:opacity-60"
         >
-          {busy === "approve" ? "Bhej raha hoon…" : "Approve karke bhejo"}
+          {busy === "approve" ? "Sending…" : "Approve and send"}
         </button>
         <button
           onClick={() => decide("reject")}

@@ -26,43 +26,43 @@ def _models() -> list[dict]:
         {
             "id": "claude-opus-5-5", "provider": "anthropic", "label": "Claude Opus 5.5", "tier": "main",
             "input_usd": 4.0, "output_usd": 20.0, "cache_read_usd": 0.20,
-            "about": "Main model: data, documents, actions aur mushkil analysis",
+            "about": "Main model: data, documents, actions and hard analysis",
         },
         {
             "id": "claude-sonnet-5-5", "provider": "anthropic", "label": "Claude Sonnet 5.5", "tier": "main",
             "input_usd": 2.0, "output_usd": 10.0, "cache_read_usd": 0.10,
-            "about": "Opus ka sasta backup, roz ke sawaalon ke liye",
+            "about": "Cheaper backup to Opus for everyday questions",
         },
         {
             "id": "claude-haiku-5-5", "provider": "anthropic", "label": "Claude Haiku 5.5", "tier": "fast",
             "input_usd": 0.10, "output_usd": 0.50, "cache_read_usd": 0.01,
-            "about": "Routing, chhote sawaal, sasta aur tez",
+            "about": "Routing and short questions; cheap and fast",
         },
         {
             "id": os.getenv("OPENAI_MAIN_MODEL", "gpt-5"), "provider": "openai", "label": "OpenAI GPT", "tier": "main",
             "input_usd": _env_price("OPENAI_MAIN_PRICE_IN", 1.25), "output_usd": _env_price("OPENAI_MAIN_PRICE_OUT", 10),
-            "cache_read_usd": None, "about": "Doosri company ka model, jawab compare karne ke liye",
+            "cache_read_usd": None, "about": "Another company's model, to compare answers",
         },
         {
             "id": os.getenv("GROK_MODEL", "grok-4.7"), "provider": "xai", "label": "xAI Grok", "tier": "main",
             "input_usd": _env_price("GROK_PRICE_IN", 2.0), "output_usd": _env_price("GROK_PRICE_OUT", 6.0),
             "cache_read_usd": _env_price("GROK_PRICE_CACHED", 0.50),
-            "about": "xAI ka flagship model, jawab compare karne ke liye",
+            "about": "xAI's flagship model, to compare answers",
         },
         {
             "id": os.getenv("GEMINI_MAIN_MODEL", "gemini-2.5-pro"), "provider": "gemini", "label": "Gemini Pro", "tier": "main",
             "input_usd": _env_price("GEMINI_MAIN_PRICE_IN", 1.25), "output_usd": _env_price("GEMINI_MAIN_PRICE_OUT", 10),
-            "cache_read_usd": None, "about": "Google ka model; BigQuery/Vertex raaste ke saath fit",
+            "cache_read_usd": None, "about": "Google's model; fits the BigQuery/Vertex route",
         },
         {
             "id": os.getenv("GEMINI_FAST_MODEL", "gemini-2.5-flash"), "provider": "gemini", "label": "Gemini Flash", "tier": "fast",
             "input_usd": _env_price("GEMINI_FAST_PRICE_IN", 0.30), "output_usd": _env_price("GEMINI_FAST_PRICE_OUT", 2.50),
-            "cache_read_usd": None, "about": "Google ka sasta, tez model",
+            "cache_read_usd": None, "about": "Google's cheap, fast model",
         },
         {
-            "id": "demo", "provider": "demo", "label": "Demo (bina API key)", "tier": "any",
+            "id": "demo", "provider": "demo", "label": "Demo (no API key)", "tier": "any",
             "input_usd": 0.0, "output_usd": 0.0, "cache_read_usd": 0.0,
-            "about": "Sample data pe scripted jawab. UI aur flow test karne ke liye",
+            "about": "Scripted answers on sample data, for testing the app",
         },
     ]
 

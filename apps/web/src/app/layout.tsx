@@ -11,12 +11,13 @@ const schibsted = Schibsted_Grotesk({
 
 export const metadata: Metadata = {
   title: "BSM AI — Business Agent",
-  description: "Bhaskar Silk Mills ka AI business agent: ERP, FMS aur documents se seedha jawab.",
+  description: "AI business agent for Bhaskar Silk Mills: answers straight from ERP, FMS sheets and documents.",
 };
+
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={schibsted.variable}>
+    <html lang="en" data-theme="dark" className={schibsted.variable}>
       <body className="h-dvh overflow-hidden">
         <div className="flex h-full">
           <Sidebar />

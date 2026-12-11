@@ -52,11 +52,11 @@ export default function ReportsPage() {
   return (
     <Page
       title="Reports & alerts"
-      intro="Saved sawaal schedule pe chalte hain aur jawab WhatsApp ya email pe jaata hai. Business Watch numbers pe nazar rakhta hai aur limit cross hote hi alert bhejta hai. Scheduled run kabhi khud kuch nahi bhejta jisme approval chahiye."
+      intro="Saved questions run on a schedule and the answer goes out on WhatsApp or email. Business Watch keeps an eye on numbers and alerts you when a limit is crossed. A scheduled run never sends anything that needs approval on its own."
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
-      <Section title="Scheduled reports" note="Abhi 'Abhi chalao' se test karo. Cron scheduler (Render worker / n8n) Phase 4 mein judega.">
+      <Section title="Scheduled reports" note="Use 'Run now' to test. The automatic scheduler comes in a later phase.">
         <ul className="space-y-3">
           {reports.map((r) => (
             <li key={r.id} className="rounded-xl border border-line bg-surface px-5 py-4">
@@ -66,14 +66,14 @@ export default function ReportsPage() {
                   <p className="mt-0.5 text-[14px] text-ink-2">“{r.question}”</p>
                   <p className="mt-1.5 text-[12.5px] text-ink-3">
                     {r.schedule}, {r.channel}
-                    {r.last_run ? `, last run ${timeAgo(r.last_run)}` : ", abhi tak nahi chala"}
+                    {r.last_run ? `, last run ${timeAgo(r.last_run)}` : ", not run yet"}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button className={`${btnGhost} flex items-center gap-1.5`} onClick={() => run(r.id)} disabled={running !== null}>
-                    <Play size={13} /> {running === r.id ? "Chal raha hai…" : "Abhi chalao"}
+                    <Play size={13} /> {running === r.id ? "Running…" : "Run now"}
                   </button>
-                  <Toggle on={!!r.enabled} label={`${r.name} chalu`} onChange={async (v) => { await patch(`/api/reports/${r.id}`, { enabled: v }); load(); }} />
+                  <Toggle on={!!r.enabled} label={`${r.name} on`} onChange={async (v) => { await patch(`/api/reports/${r.id}`, { enabled: v }); load(); }} />
                   <button aria-label={`Delete ${r.name}`} className="rounded p-1.5 text-ink-3 hover:bg-paper hover:text-bad" onClick={async () => { await del(`/api/reports/${r.id}`); load(); }}>
                     <Trash2 size={15} />
                   </button>
@@ -81,7 +81,7 @@ export default function ReportsPage() {
               </div>
               {r.last_result && (
                 <details className="mt-3 rounded-lg bg-paper px-4 py-2.5">
-                  <summary className="cursor-pointer text-[13px] font-medium text-indigo">Pichhla result dekho</summary>
+                  <summary className="cursor-pointer text-[13px] font-medium text-indigo">See last result</summary>
                   <div className="mt-2"><Markdown text={r.last_result} /></div>
                 </details>
               )}
@@ -90,30 +90,30 @@ export default function ReportsPage() {
         </ul>
 
         <form onSubmit={add} className="mt-5 grid gap-3 rounded-xl border border-dashed border-line-strong p-5 sm:grid-cols-2">
-          <h3 className="text-[14px] font-semibold sm:col-span-2">Nayi report</h3>
-          <input className={inputCls} placeholder="Naam, jaise “Roz ka dispatch status”" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <input className={inputCls} placeholder="Schedule, jaise Daily 09:00" value={form.schedule} onChange={(e) => setForm({ ...form, schedule: e.target.value })} />
-          <input className={`${inputCls} sm:col-span-2`} placeholder="Sawaal, jaise “aaj kitne orders dispatch hue?”" value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} />
+          <h3 className="text-[14px] font-semibold sm:col-span-2">New report</h3>
+          <input className={inputCls} placeholder="Name, e.g. “Daily dispatch status”" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input className={inputCls} placeholder="Schedule, e.g. Daily 09:00" value={form.schedule} onChange={(e) => setForm({ ...form, schedule: e.target.value })} />
+          <input className={`${inputCls} sm:col-span-2`} placeholder="Question, e.g. “how many orders were dispatched today?”" value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} />
           <select className={inputCls} value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
             <option>WhatsApp (owner)</option>
             <option>WhatsApp (HOD group)</option>
             <option>Email (accounts)</option>
           </select>
-          <button className={btnPrimary} type="submit">Report save karo</button>
+          <button className={btnPrimary} type="submit">Save report</button>
         </form>
       </Section>
 
-      <Section title="Business Watch" note="Har check ek read-only SQL chalata hai aur number ko limit se milata hai.">
+      <Section title="Business Watch" note="Each check runs a read-only SQL query and compares the number with its limit.">
         <div className="mb-3">
-          <button className={btnGhost} onClick={check} disabled={checking}>{checking ? "Check ho raha hai…" : "Abhi check karo"}</button>
+          <button className={btnGhost} onClick={check} disabled={checking}>{checking ? "Checking…" : "Check now"}</button>
         </div>
-        <div className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <table className="w-full text-[14px]">
             <thead>
               <tr className="border-b border-line text-left text-[13px] text-ink-2">
                 <th className="px-4 py-2.5 font-semibold">Watch</th>
                 <th className="px-4 py-2.5 font-semibold">Limit</th>
-                <th className="px-4 py-2.5 text-right font-semibold">Abhi</th>
+                <th className="px-4 py-2.5 text-right font-semibold">Now</th>
                 <th className="px-4 py-2.5 font-semibold">Halat</th>
                 <th className="px-4 py-2.5 font-semibold">Alert kahan</th>
               </tr>
@@ -132,11 +132,11 @@ export default function ReportsPage() {
                     <td className="px-4 py-3 text-right">{v === null ? "—" : v.toLocaleString("en-IN")}</td>
                     <td className="px-4 py-3">
                       {v === null ? (
-                        <span className="text-ink-3">Check nahi hua</span>
+                        <span className="text-ink-3">Not checked</span>
                       ) : hit ? (
                         <span className="whitespace-nowrap rounded-full bg-bad-soft px-2.5 py-0.5 text-[12.5px] font-medium text-bad">▲ Limit cross</span>
                       ) : (
-                        <span className="whitespace-nowrap rounded-full bg-ok-soft px-2.5 py-0.5 text-[12.5px] text-ok">✓ Theek</span>
+                        <span className="whitespace-nowrap rounded-full bg-ok-soft px-2.5 py-0.5 text-[12.5px] text-ok">✓ OK</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-ink-2">{w.channel}</td>

@@ -1,15 +1,20 @@
+import { MenuButton } from "./Sidebar";
+
 export function Page({ title, intro, actions, children }: { title: string; intro?: string; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="scroll-thin h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1080px] px-8 pt-9 pb-16">
+      <div className="mx-auto max-w-[1080px] px-4 pt-3 pb-16 md:px-8 md:pt-9">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.015em]">{title}</h1>
+            <div className="flex items-center gap-2">
+              <MenuButton />
+              <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em] md:text-[28px]">{title}</h1>
+            </div>
             {intro && <p className="mt-2 max-w-[68ch] text-[15px] leading-relaxed text-ink-2">{intro}</p>}
           </div>
           {actions}
         </header>
-        <div className="mt-8">{children}</div>
+        <div className="mt-6 md:mt-8">{children}</div>
       </div>
     </div>
   );

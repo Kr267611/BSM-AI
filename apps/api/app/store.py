@@ -49,21 +49,21 @@ APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries"
               "skills"}
 
 PLUGINS = [
-    ("warehouse", "ERP warehouse (SQL)", "Decent ERP ka synced data: PO, invoices, parties. Sirf read.", "Data",
+    ("warehouse", "ERP warehouse (SQL)", "Synced data from Decent ERP: POs, invoices, parties. Read only.", "Data",
      "connected", 1, ["sql_list_tables", "sql_describe", "sql_query"], []),
-    ("docs", "Documents (RAG)", "SOPs, policies, contracts. Har jawab source ke saath.", "Data",
+    ("docs", "Documents (RAG)", "SOPs, policies, contracts. Every answer shows its source.", "Data",
      "connected", 1, ["docs_search"], []),
-    ("whatsapp", "WhatsApp Business", "Reminders, alerts aur approvals phone pe. Bhejne se pehle approval.", "Messaging",
+    ("whatsapp", "WhatsApp Business", "Reminders, alerts and approvals on the phone. Asks before sending.", "Messaging",
      "demo", 1, ["wa_send"], ["wa_send"]),
-    ("database", "Database", "Postgres / MySQL / MongoDB: FMS-BSM, VMS, inventory app.", "Data",
+    ("database", "Database", "Postgres / MySQL / MongoDB: FMS-BSM, visitor management, inventory app.", "Data",
      "not_connected", 0, [], []),
-    ("file_export", "File / Export folder", "CSV/Excel export folder (Tally jaise software).", "Data",
+    ("file_export", "File / Export folder", "CSV/Excel export folder (software such as Tally).", "Data",
      "not_connected", 0, [], []),
-    ("rest_api", "REST API", "OpenAPI spec se tools apne aap ban jaate hain.", "Developer",
+    ("rest_api", "REST API", "Tools are built automatically from an OpenAPI spec.", "Developer",
      "not_connected", 0, [], []),
-    ("email", "Email (Gmail)", "Email draft aur bhejna, approval ke saath.", "Messaging",
+    ("email", "Email (Gmail)", "Draft and send email, with approval.", "Messaging",
      "not_connected", 0, [], []),
-    ("n8n", "n8n workflows", "Pehle se bane n8n workflows, har workflow ek tool.", "Developer",
+    ("n8n", "n8n workflows", "Existing n8n workflows, each one a tool.", "Developer",
      "not_connected", 0, [], []),
 ]
 
@@ -96,7 +96,7 @@ def init() -> None:
         con.execute(SCHEMA)
         for p in PLUGINS:
             con.execute(
-                "INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
+                "INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description",
                 (p[0], p[1], p[2], p[3], p[4], p[5], json.dumps(p[6]), json.dumps(p[7]), "{}"),
             )
         con.execute("DELETE FROM plugins WHERE id = 'google_sheets'")  # replaced by the Google Drive MCP server

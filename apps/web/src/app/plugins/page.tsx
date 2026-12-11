@@ -41,9 +41,9 @@ type DriveStatus = {
 type DriveFile = { id: string; name: string; type: string; path: string };
 
 const STATUS: Record<Plugin["status"], { label: string; cls: string }> = {
-  connected: { label: "Juda hua", cls: "bg-ok-soft text-ok" },
+  connected: { label: "Connected", cls: "bg-ok-soft text-ok" },
   demo: { label: "Sample data", cls: "bg-attn-soft text-attn" },
-  not_connected: { label: "Abhi nahi juda", cls: "bg-paper text-ink-3" },
+  not_connected: { label: "Not connected", cls: "bg-paper text-ink-3" },
   error: { label: "Error", cls: "bg-bad-soft text-bad" },
 };
 
@@ -71,15 +71,15 @@ export default function PluginsPage() {
   return (
     <Page
       title="Connectors"
-      intro="Connector se AI aapke software aur files padh sakta hai. Google Sheets aur Drive yahan se judte hain. Jo connector band hai, AI use nahi dekhta. Kuch bhi likhne ya bhejne se pehle AI aapka approval leta hai."
+      intro="Connectors let the AI read your software and files. Google Sheets and Drive connect here. The AI cannot see a connector that is turned off, and it asks for your approval before it writes or sends anything."
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
-      <Section title="Google Sheets & Drive" note="Shared 'BSM AI' folder ki sheets (jaise FMS) AI padh sakta hai, aur docs aur PDF search mein aate hain.">
+      <Section title="Google Sheets & Drive" note="The AI can read sheets (such as FMS) in the shared 'BSM AI' folder, and Docs and PDFs show up in search.">
         <DrivePanel onChange={load} />
       </Section>
 
-      <Section title="Saare connectors">
+      <Section title="All connectors">
         <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
           {plugins.map((p) => (
             <li key={p.id} className="flex flex-wrap items-start gap-4 px-5 py-4">
@@ -108,7 +108,7 @@ export default function PluginsPage() {
               <div className="flex items-center gap-3 pt-1">
                 {p.mcp && p.mcp.mode !== "off" && (
                   <button className={btnGhost} onClick={() => run(() => post(`/api/plugins/${p.id}/reconnect`))}>
-                    Dobara jodo
+                    Reconnect
                   </button>
                 )}
                 {p.mcp && !p.mcp.builtin && (
@@ -116,13 +116,13 @@ export default function PluginsPage() {
                     className={btnGhost}
                     onClick={() => confirm(`'${p.name}' MCP server hata dein?`) && run(() => del(`/api/mcp/servers/${p.id.slice(4)}`))}
                   >
-                    Hatao
+                    Remove
                   </button>
                 )}
                 {p.status === "not_connected" ? (
-                  <span className="text-[13px] text-ink-3">{p.mcp ? "Setup baaki" : "Roadmap mein"}</span>
+                  <span className="text-[13px] text-ink-3">{p.mcp ? "Needs setup" : "Coming later"}</span>
                 ) : (
-                  <Toggle on={!!p.enabled} onChange={(v) => run(() => patch(`/api/plugins/${p.id}`, { enabled: v }))} label={`${p.name} chalu`} />
+                  <Toggle on={!!p.enabled} onChange={(v) => run(() => patch(`/api/plugins/${p.id}`, { enabled: v }))} label={`${p.name} on`} />
                 )}
               </div>
             </li>
@@ -131,8 +131,8 @@ export default function PluginsPage() {
       </Section>
 
       <Section
-        title="Naya connector jodo"
-        note="Koi bhi software jiska MCP server ho (HTTPS URL). Uske read-only tools seedha chalenge; baaki har tool approval card ke baad. Token sirf server pe rehta hai."
+        title="Add a connector"
+        note="Any software with an MCP server (HTTPS URL). Its read-only tools run directly; every other tool waits for an approval card. The token stays on the server."
       >
         <AddServer onAdded={load} onError={setError} />
       </Section>
@@ -169,11 +169,11 @@ function DrivePanel({ onChange }: { onChange: () => void }) {
   if (d.mode === "off")
     return (
       <div className="rounded-xl border border-line bg-surface px-5 py-4 text-[14px] leading-relaxed text-ink-2">
-        <p className="font-semibold text-ink">Google Drive abhi juda nahi hai.</p>
+        <p className="font-semibold text-ink">Google Drive is not connected yet.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>Google Cloud mein ek service account banao aur uski JSON key download karo (Drive API aur Sheets API on karke).</li>
-          <li>Drive mein &quot;BSM AI&quot; folder banao aur use service account ke email ke saath share karo (Editor, agar sheet mein likhwana hai).</li>
-          <li>Render mein GOOGLE_SERVICE_ACCOUNT_JSON (poori key) aur GDRIVE_FOLDER_ID (folder ke URL ka aakhri hissa) daalo.</li>
+          <li>In Google Cloud, create a service account and download its JSON key (with the Drive and Sheets APIs enabled).</li>
+          <li>Create a &quot;BSM AI&quot; folder in Drive and share it with the service account email (Editor, if the AI should write to sheets).</li>
+          <li>In Render, set GOOGLE_SERVICE_ACCOUNT_JSON (the whole key) and GDRIVE_FOLDER_ID (the last part of the folder URL).</li>
         </ol>
         <p className="mt-2 text-ink-3">Poore steps: docs/DEPLOY.md, &quot;Google Drive jodna&quot;.</p>
       </div>
@@ -185,29 +185,29 @@ function DrivePanel({ onChange }: { onChange: () => void }) {
       <div className="flex flex-wrap items-start justify-between gap-4 px-5 py-4">
         <div className="text-[14px] text-ink-2">
           <p className="font-semibold text-ink">
-            {d.connected ? (d.mode === "sample" ? "Sample folder juda hai (Google key nahi, test data)" : "Google Drive juda hai") : `Juda nahi: ${d.error || d.status}`}
+            {d.connected ? (d.mode === "sample" ? "Sample folder connected (no Google key, test data)" : "Google Drive connected") : `Not connected: ${d.error || d.status}`}
           </p>
           {d.share_with && (
             <p className="mt-1">
-              Folder isse share karo: <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">{d.share_with}</code>
+              Share the folder with: <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">{d.share_with}</code>
             </p>
           )}
           <p className="mt-1 text-ink-3">
             {last
-              ? `Aakhri sync ${timeAgo(last.at)}: ${last.docs?.error ? last.docs.error : `${last.docs?.files ?? 0} documents (${last.docs?.updated ?? 0} naye/badle)`}. Har ${d.sync_minutes} minute mein apne aap.`
-              : "Abhi sync nahi hua."}
+              ? `Last sync ${timeAgo(last.at)}: ${last.docs?.error ? last.docs.error : `${last.docs?.files ?? 0} documents (${last.docs?.updated ?? 0} new or changed)`}. Syncs every ${d.sync_minutes} minutes.`
+              : "Not synced yet."}
           </p>
           {last?.docs?.errors && last.docs.errors.length > 0 && <p className="mt-1 text-bad">{last.docs.errors.join("; ")}</p>}
         </div>
         <button className={btnGhost} disabled={busy || !d.connected} onClick={() => act(() => post("/api/drive/sync"))}>
-          {busy ? "Sync ho raha hai..." : "Abhi sync karo"}
+          {busy ? "Syncing..." : "Sync now"}
         </button>
       </div>
 
       <div className="border-t border-line px-5 py-4">
-        <h3 className="text-[14px] font-semibold">Sheets jo SQL table banti hain</h3>
+        <h3 className="text-[14px] font-semibold">Connected sheets</h3>
         {d.sheets.length === 0 ? (
-          <p className="mt-1 text-[13.5px] text-ink-3">Abhi koi nahi. FMS sheet neeche se jodo, phir AI usse jawab dega.</p>
+          <p className="mt-1 text-[13.5px] text-ink-3">None yet. Add your FMS sheet below and the AI will answer from it.</p>
         ) : (
           <ul className="mt-2 divide-y divide-line">
             {d.sheets.map((s) => (
@@ -233,9 +233,9 @@ function DrivePanel({ onChange }: { onChange: () => void }) {
                 </div>
                 <button
                   className="flex-none text-[13px] font-medium text-bad hover:underline"
-                  onClick={() => confirm(`${s.table} ka sync band karein? Table hat jaayegi, sheet nahi.`) && act(() => del(`/api/drive/sheets/${s.table}`))}
+                  onClick={() => confirm(`Stop syncing ${s.table}? The AI's copy is removed; your Google Sheet is not touched.`) && act(() => del(`/api/drive/sheets/${s.table}`))}
                 >
-                  Hatao
+                  Remove
                 </button>
               </li>
             ))}
@@ -284,7 +284,7 @@ function AddSheet({ onAdd, busy }: { onAdd: (b: { spreadsheet_id: string; tab: s
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
         Sheet
         <select className={inputCls} value={sheet} onChange={(e) => pick(e.target.value)} required>
-          <option value="">Chuno...</option>
+          <option value="">Choose...</option>
           {files.map((f) => (
             <option key={f.id} value={f.id}>
               {f.path}
@@ -303,7 +303,7 @@ function AddSheet({ onAdd, busy }: { onAdd: (b: { spreadsheet_id: string; tab: s
         </select>
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Table naam
+        Table name
         <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="fms" />
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
@@ -311,12 +311,12 @@ function AddSheet({ onAdd, busy }: { onAdd: (b: { spreadsheet_id: string; tab: s
         <input className={inputCls} type="number" min={1} value={headerRow} onChange={(e) => setHeaderRow(Number(e.target.value) || 1)} />
       </label>
       <button type="submit" className={btnPrimary} disabled={busy || !sheet || !tab}>
-        Sheet jodo
+        Add sheet
       </button>
       {header.length > 0 && (
         <p className="text-[12.5px] text-ink-3 sm:col-span-5">
-          Is tab ki pehli row: {header.slice(0, 12).join(", ")}
-          {header.length > 12 ? "..." : ""}. Agar headers kisi aur row mein hain to &quot;Header row&quot; badlo.
+          First row of this tab: {header.slice(0, 12).join(", ")}
+          {header.length > 12 ? "..." : ""}. If the headers are on another row, change &quot;Header row&quot;.
         </p>
       )}
     </form>
@@ -340,7 +340,7 @@ function AddServer({ onAdded, onError }: { onAdded: () => void; onError: (m: str
         onError("");
         try {
           const r = await post<{ status: string; error: string; tools: number }>("/api/mcp/servers", { name, url, token });
-          setResult(r.status === "connected" ? `Jud gaya: ${r.tools} tools mile.` : `Save hua, par abhi juda nahi: ${r.error || r.status}`);
+          setResult(r.status === "connected" ? `Connected: ${r.tools} tools found.` : `Saved, but not connected yet: ${r.error || r.status}`);
           setName("");
           setUrl("");
           setToken("");
@@ -353,19 +353,19 @@ function AddServer({ onAdded, onError }: { onAdded: () => void; onError: (m: str
       }}
     >
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Naam
-        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="jaise Inventory app" />
+        Name
+        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="e.g. Inventory app" />
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
         MCP URL
         <input className={inputCls} value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="https://.../mcp" />
       </label>
       <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Token (agar chahiye)
+        Token (if needed)
         <input className={inputCls} type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
       </label>
       <button type="submit" className={btnPrimary} disabled={busy}>
-        {busy ? "Jod raha hai..." : "Jodo"}
+        {busy ? "Connecting..." : "Connect"}
       </button>
       {result && <p className="text-[13px] text-ink-2 sm:col-span-4">{result}</p>}
     </form>

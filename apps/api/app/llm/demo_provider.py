@@ -89,6 +89,21 @@ def _plan(question: str, system: str = "", tool_names: set[str] = frozenset()) -
     return "chat", []
 
 
+def _chat_reply(question: str) -> str:
+    """Demo mode has no real model: answer small talk politely, in the user's script, and say what works."""
+    hindi = any("\u0900" <= ch <= "\u097f" for ch in question)
+    w = _words(question)
+    english = bool(w) and not hindi and not (w & {"kya", "hai", "ho", "kaise", "kaisa", "haal", "mujhe", "batao", "karo", "kitne", "kaun"})
+    if hindi:
+        return ("नमस्ते! मैं BSM AI हूँ। अभी **डेमो मोड** चल रहा है, इसलिए मैं सिर्फ़ कंपनी डेटा के कुछ सवाल समझ पाता हूँ, "
+                "जैसे FMS के pending tasks, PO, outstanding या policy। असली AI मॉडल जुड़ते ही हर सवाल का जवाब दूँगा।")
+    if english:
+        return ("Hello! I'm BSM AI. Right now I'm in **demo mode**, so I can only handle a few company-data questions, "
+                "such as pending FMS tasks, POs, outstanding payments or policies. Once a real AI model is connected I'll answer anything.")
+    return ("Hello! Main BSM AI hoon. Abhi **Demo mode** chal raha hai, isliye main sirf company data ke kuch sawaal samajh paata hoon, "
+            "jaise FMS ke pending tasks, PO, outstanding ya policy. Asli AI model judte hi har sawaal ka jawab dunga.")
+
+
 def _table(result: dict, max_rows: int = 15) -> str:
     cols = result.get("columns") or []
     rows = result.get("rows") or []
@@ -186,12 +201,4 @@ class DemoProvider:
                 return "Ye baat company documents mein nahi mili."
             lines = [f"- {h['text']} *(source: {h['source']}{', ' + h['section'] if h['section'] else ''})*" for h in hits[:3]]
             return "Documents mein ye mila:\n\n" + "\n".join(lines)
-        return (
-            "Main BSM ka business agent hoon (abhi **Demo mode** mein, kyunki koi API key set nahi hai). "
-            "Ye sawaal try karo:\n\n"
-            "- PO lines ko quotation, rate-list aur direct PO routes mein baant ke dikhao\n"
-            "- FMS mein kaunse tasks pending hain?\n"
-            "- 90 din se zyada outstanding wali parties\n"
-            "- Purchase policy mein approval limit kya hai?\n\n"
-            "Asli model chalane ke liye `apps/api/.env` mein ANTHROPIC_API_KEY (ya OpenAI/Gemini key) daalo."
-        )
+        return _chat_reply(question)

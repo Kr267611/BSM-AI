@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Sparkles } from "lucide-react";
 import { PROVIDER_COLOR, type ModelInfo } from "@/lib/api";
 
-const TIER_LABEL: Record<string, string> = { fast: "Tez + sasta", main: "Main", power: "Sabse samajhdar", any: "Test" };
+const TIER_LABEL: Record<string, string> = { fast: "Fast + cheap", main: "Main", power: "Most capable", any: "Test" };
 
 export function ProviderDot({ provider }: { provider: ModelInfo["provider"] }) {
   return <span className="inline-block size-2.5 flex-none rounded-full" style={{ background: PROVIDER_COLOR[provider] }} aria-hidden />;
@@ -48,14 +48,14 @@ export function ModelPicker({
         className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-line bg-surface px-3 py-1.5 text-[13.5px] font-medium hover:border-line-strong"
       >
         {value === "auto" ? <Sparkles size={14} className="text-indigo" /> : current && <ProviderDot provider={current.provider} />}
-        {value === "auto" ? "Auto model" : current?.label ?? value}
+        <span className="max-w-[110px] truncate sm:max-w-none">{value === "auto" ? "Auto model" : current?.label ?? value}</span>
         <ChevronDown size={14} className="text-ink-3" />
       </button>
 
       {open && (
         <div
           role="listbox"
-          className="absolute right-0 z-30 mt-1.5 w-[330px] rounded-xl border border-line bg-surface p-1.5 shadow-[0_12px_32px_-12px_rgba(21,26,45,0.28)]"
+          className="absolute right-0 z-30 mt-1.5 w-[min(330px,calc(100vw-24px))] rounded-xl border border-line bg-surface p-1.5 shadow-[0_12px_32px_-12px_rgba(21,26,45,0.28)]"
         >
           <Option
             selected={value === "auto"}
@@ -64,7 +64,7 @@ export function ModelPicker({
               setOpen(false);
             }}
             title="Auto"
-            subtitle="Router har sawaal ke hisaab se model chunta hai: sasta jahan chal jaaye, bada jahan zaroori."
+            subtitle="The router picks a model per question: cheap where it is enough, big where it matters."
             icon={<Sparkles size={14} className="text-indigo" />}
           />
           <div className="my-1 border-t border-line" />
@@ -79,7 +79,7 @@ export function ModelPicker({
               }}
               title={m.label}
               badge={TIER_LABEL[m.tier]}
-              subtitle={!m.has_key ? "API key set nahi" : !m.enabled ? "Models page pe band hai" : m.about}
+              subtitle={!m.has_key ? "API key not set" : !m.enabled ? "Turned off on the Models page" : m.about}
               icon={<ProviderDot provider={m.provider} />}
             />
           ))}

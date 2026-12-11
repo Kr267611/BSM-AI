@@ -6,11 +6,11 @@ import { ProviderDot } from "@/components/ModelPicker";
 import { ErrorNote, Page, Section, Toggle } from "@/components/Page";
 
 const INTENTS: { key: string; label: string; example: string }[] = [
-  { key: "chat", label: "Normal baat-cheet", example: "“Namaste”, “tum kya kar sakte ho?”" },
-  { key: "data", label: "Data ke sawaal (SQL)", example: "“is mahine kitne PO direct gaye?”" },
-  { key: "docs", label: "Documents ke sawaal", example: "“purchase policy mein approval limit?”" },
-  { key: "action", label: "Kuch bhejna / likhna", example: "“late doers ko reminder bhejo”" },
-  { key: "complex", label: "Mushkil analysis", example: "“PO pricing verify karo, compare karo”" },
+  { key: "chat", label: "General chat", example: "“Hello”, “what can you do?”" },
+  { key: "data", label: "Data questions (SQL)", example: "“how many POs went direct this month?”" },
+  { key: "docs", label: "Document questions", example: "“approval limit in the purchase policy?”" },
+  { key: "action", label: "Send / write something", example: "“send a reminder to late doers”" },
+  { key: "complex", label: "Complex analysis", example: "“verify and compare PO pricing”" },
 ];
 const TIERS = [
   { key: "fast", label: "Fast" },
@@ -47,19 +47,19 @@ export default function ModelsPage() {
   return (
     <Page
       title="Models & routing"
-      intro="Har sawaal pehle router ke paas jaata hai. Router dekhta hai sawaal kis type ka hai, aur us type ke tier ka pehla chalu model jawab deta hai. Sasta model jahan chal jaaye, bada model sirf mushkil kaam pe."
+      intro="Every question goes to the router first. It decides the question type, and the first enabled model in that tier answers. Cheap models where they are enough, the big model only for hard work."
     >
-      {error && <ErrorNote text={`Models load nahi hue: ${error}`} />}
+      {error && <ErrorNote text={`Could not load models: ${error}`} />}
       {data && (
         <>
-          <Section title="Kis sawaal pe kaunsa tier" note="Badlav turant lagu hota hai. Chat screen pe model khud chunne se ye rule us chat ke liye skip ho jaata hai.">
-            <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <Section title="Which tier answers which question" note="Changes apply immediately. Picking a model on the chat screen skips this rule for that chat.">
+            <div className="overflow-x-auto rounded-xl border border-line bg-surface">
               <table className="w-full text-[14px]">
                 <thead>
                   <tr className="border-b border-line text-left text-[13px] text-ink-2">
-                    <th className="px-4 py-2.5 font-semibold">Sawaal ka type</th>
+                    <th className="px-4 py-2.5 font-semibold">Question type</th>
                     <th className="px-4 py-2.5 font-semibold">Tier</th>
-                    <th className="px-4 py-2.5 font-semibold">Abhi jawab dega</th>
+                    <th className="px-4 py-2.5 font-semibold">Answers now</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -73,7 +73,7 @@ export default function ModelsPage() {
                           <span className="block text-[12.5px] text-ink-3">{it.example}</span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="inline-flex rounded-lg border border-line bg-paper p-0.5" role="radiogroup" aria-label={`${it.label} ka tier`}>
+                          <div className="inline-flex rounded-lg border border-line bg-paper p-0.5" role="radiogroup" aria-label={`Tier for ${it.label}`}>
                             {TIERS.map((t) => (
                               <button
                                 key={t.key}
@@ -93,7 +93,7 @@ export default function ModelsPage() {
                               <ProviderDot provider={m.provider} /> {m.label}
                             </span>
                           ) : (
-                            <span className="text-ink-3">Demo (koi key nahi)</span>
+                            <span className="text-ink-3">Demo (no key)</span>
                           )}
                         </td>
                       </tr>
@@ -105,8 +105,8 @@ export default function ModelsPage() {
           </Section>
 
           <Section
-            title="Saare models"
-            note={`Keys apps/api/.env mein daalo. Price USD per 1M tokens, rupaye ₹${data.usd_inr}/$ se. OpenAI/Gemini ke model ID aur price .env se aate hain; badalte rehte hain, isliye provider ki site pe check karke bharo.`}
+            title="All models"
+            note={`API keys go in the server settings (Render). Prices are USD per 1M tokens, shown in rupees at ₹${data.usd_inr}/$. Model IDs and prices change often, so check the provider's site.`}
           >
             <div className="overflow-x-auto rounded-xl border border-line bg-surface">
               <table className="w-full text-[14px]">
@@ -115,9 +115,9 @@ export default function ModelsPage() {
                     <th className="px-4 py-2.5 font-semibold">Model</th>
                     <th className="px-4 py-2.5 font-semibold">Tier</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Input / Output</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">30 din</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">30 days</th>
                     <th className="px-4 py-2.5 font-semibold">Status</th>
-                    <th className="px-4 py-2.5 font-semibold">Chalu</th>
+                    <th className="px-4 py-2.5 font-semibold">On</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -141,13 +141,13 @@ export default function ModelsPage() {
                       </td>
                       <td className="px-4 py-3">
                         {m.has_key ? (
-                          <span className="rounded-full bg-ok-soft px-2.5 py-0.5 text-[12.5px] text-ok">Key mili</span>
+                          <span className="rounded-full bg-ok-soft px-2.5 py-0.5 text-[12.5px] text-ok">Key set</span>
                         ) : (
-                          <span className="rounded-full bg-paper px-2.5 py-0.5 text-[12.5px] text-ink-3">Key nahi</span>
+                          <span className="rounded-full bg-paper px-2.5 py-0.5 text-[12.5px] text-ink-3">No key</span>
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <Toggle on={m.enabled} onChange={(v) => toggle(m.id, v)} label={`${m.label} chalu`} />
+                        <Toggle on={m.enabled} onChange={(v) => toggle(m.id, v)} label={`${m.label} on`} />
                       </td>
                     </tr>
                   ))}

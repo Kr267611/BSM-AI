@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import {
   BarChart3,
   BellRing,
@@ -11,7 +11,10 @@ import {
   ChevronsUpDown,
   Cpu,
   LogOut,
+  Menu,
+  MoreHorizontal,
   PanelLeft,
+  Pencil,
   Plug,
   Plus,
   Search,
@@ -19,12 +22,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, del, getToken, setToken, type Bot } from "@/lib/api";
+import { api, del, getToken, patch, setToken, type Bot } from "@/lib/api";
 
 type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
 type Icon = typeof Plug;
 
-/** Rows under "Naya sawaal": the things people use every day. */
+/** Rows under "New chat": the things people use every day. */
 const MAIN: { href: string; label: string; icon: Icon }[] = [
   { href: "/plugins", label: "Connectors", icon: Plug },
   { href: "/skills", label: "Skills", icon: BookOpen },
@@ -56,9 +59,34 @@ export function BotMark({ bot, size = 20 }: { bot: Pick<Bot, "name" | "color">; 
   );
 }
 
+/** Closes a popover on outside click, Escape, scroll or resize. */
+function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | null>, close: () => void, onScroll = false) {
+  useEffect(() => {
+    if (!open) return;
+    const click = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && close();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", click);
+    document.addEventListener("keydown", key);
+    if (onScroll) {
+      window.addEventListener("resize", close);
+      document.addEventListener("scroll", close, true);
+    }
+    return () => {
+      document.removeEventListener("mousedown", click);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+      document.removeEventListener("scroll", close, true);
+    };
+  }, [open, ref, close, onScroll]);
+}
+
 function ConversationList({ query }: { query: string }) {
   const [convs, setConvs] = useState<Conv[]>([]);
   const [offline, setOffline] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; top: number; left: number } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
   const params = useSearchParams();
   const pathname = usePathname();
   const active = pathname === "/" ? params.get("c") : null;
@@ -78,39 +106,115 @@ function ConversationList({ query }: { query: string }) {
     return () => window.removeEventListener(CONVERSATIONS_CHANGED, load);
   }, [load]);
 
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useDismiss(menu !== null, menuRef, closeMenu, true);
+
+  async function rename(c: Conv, title: string) {
+    setRenaming(null);
+    const t = title.trim();
+    if (!t || t === c.title) return;
+    setConvs((all) => all.map((x) => (x.id === c.id ? { ...x, title: t } : x)));
+    await patch(`/api/conversations/${c.id}`, { title: t }).catch(load);
+  }
+
+  async function remove(c: Conv) {
+    setMenu(null);
+    if (!confirm(`Delete “${c.title}”? This cannot be undone.`)) return;
+    await del(`/api/conversations/${c.id}`);
+    if (active === c.id) router.push("/");
+    load();
+  }
+
   if (offline)
-    return <p className="px-3 py-2 text-[13px] leading-snug text-white/55">Server se connect nahi hua. Thodi der baad page refresh karo.</p>;
+    return <p className="px-3 py-2 text-[13px] leading-snug text-white/55">Could not connect to the server. Refresh in a moment.</p>;
   const q = query.trim().toLowerCase();
   const shown = q ? convs.filter((c) => c.title.toLowerCase().includes(q)) : convs;
-  if (!convs.length) return <p className="px-3 py-2 text-[13px] text-white/45">Abhi koi chat nahi.</p>;
-  if (!shown.length) return <p className="px-3 py-2 text-[13px] text-white/45">“{query}” se koi chat nahi mili.</p>;
+  if (!convs.length) return <p className="px-3 py-2 text-[13px] text-white/45">No chats yet.</p>;
+  if (!shown.length) return <p className="px-3 py-2 text-[13px] text-white/45">No chats match “{query}”.</p>;
+  const menuConv = menu && convs.find((c) => c.id === menu.id);
 
   return (
-    <ul className="space-y-px">
-      {shown.map((c) => (
-        <li key={c.id} className="group relative">
-          <Link
-            href={`/?c=${c.id}`}
-            title={c.title}
-            className={`block truncate rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
-              active === c.id ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/6 hover:text-white"
-            }`}
-          >
-            {c.title}
-          </Link>
+    <>
+      <ul className="space-y-px">
+        {shown.map((c) => {
+          const on = active === c.id;
+          const menuOpen = menu?.id === c.id;
+          if (renaming === c.id)
+            return (
+              <li key={c.id}>
+                <input
+                  autoFocus
+                  defaultValue={c.title}
+                  aria-label="Chat name"
+                  maxLength={120}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onBlur={(e) => rename(c, e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                    if (e.key === "Escape") setRenaming(null);
+                  }}
+                  className="h-[31px] w-full rounded-md border border-indigo bg-night-2 px-3 text-[13.5px] text-white outline-none"
+                />
+              </li>
+            );
+          return (
+            <li key={c.id} className="group relative">
+              <Link
+                href={`/?c=${c.id}`}
+                title={c.title}
+                className={`block truncate rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
+                  on || menuOpen ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/6 hover:text-white"
+                }`}
+              >
+                {c.title}
+              </Link>
+              <button
+                aria-label={`More options for ${c.title}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  if (menuOpen) return setMenu(null);
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setMenu({ id: c.id, top: r.bottom + 4, left: r.left - 4 });
+                }}
+                className={`absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-white/55 hover:bg-white/10 hover:text-white focus-visible:opacity-100 ${
+                  menuOpen || on ? "opacity-100" : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100"
+                }`}
+              >
+                <MoreHorizontal size={15} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {menu && menuConv && (
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ top: menu.top, left: menu.left }}
+          className="fixed z-30 w-[168px] rounded-xl border border-white/10 bg-night-2 p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+        >
           <button
-            aria-label={`Delete chat: ${c.title}`}
-            onClick={async () => {
-              await del(`/api/conversations/${c.id}`);
-              load();
+            role="menuitem"
+            onClick={() => {
+              setRenaming(menuConv.id);
+              setMenu(null);
             }}
-            className="absolute top-1/2 right-1.5 hidden -translate-y-1/2 rounded p-1 text-white/50 group-hover:block hover:text-white focus-visible:block"
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] text-white/85 hover:bg-white/8 hover:text-white"
           >
-            <Trash2 size={14} />
+            <Pencil size={15} className="opacity-75" /> Rename
           </button>
-        </li>
-      ))}
-    </ul>
+          <button
+            role="menuitem"
+            onClick={() => remove(menuConv)}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] text-[#f08a7c] hover:bg-[#f08a7c]/10"
+          >
+            <Trash2 size={15} /> Delete
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -175,36 +279,86 @@ function setCollapsed(v: boolean) {
   window.dispatchEvent(new Event(COLLAPSE_EVENT));
 }
 
+/* Phones: the sidebar becomes a drawer that slides in over the page. */
+const DRAWER_EVENT = "bsm:drawer";
+let drawerOpen = false;
+
+function setDrawer(v: boolean) {
+  drawerOpen = v;
+  window.dispatchEvent(new Event(DRAWER_EVENT));
+}
+
+function subscribeDrawer(onChange: () => void) {
+  window.addEventListener(DRAWER_EVENT, onChange);
+  return () => window.removeEventListener(DRAWER_EVENT, onChange);
+}
+
+const PHONE = "(max-width: 767px)";
+
+function subscribePhone(onChange: () => void) {
+  const mq = matchMedia(PHONE);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+/** Opens the sidebar drawer. Shown only on phones, at the left of each page header. */
+export function MenuButton() {
+  return (
+    <button
+      onClick={() => setDrawer(true)}
+      aria-label="Open menu"
+      className="-ml-1.5 grid size-9 flex-none place-items-center rounded-lg text-ink-2 hover:bg-line hover:text-ink md:hidden"
+    >
+      <Menu size={20} />
+    </button>
+  );
+}
+
 export function Sidebar() {
   const pathname = usePathname();
-  const collapsed = useSyncExternalStore(subscribeCollapse, () => localStorage.getItem(COLLAPSE_KEY) === "1", () => false);
+  const phone = useSyncExternalStore(subscribePhone, () => matchMedia(PHONE).matches, () => false);
+  const open = useSyncExternalStore(subscribeDrawer, () => drawerOpen, () => false);
+  const stored = useSyncExternalStore(subscribeCollapse, () => localStorage.getItem(COLLAPSE_KEY) === "1", () => false);
+  const collapsed = stored && !phone;
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [open]);
   if (pathname === "/login") return null;
 
   return (
-    <aside
-      className={`flex flex-none flex-col border-r border-white/5 bg-night text-white transition-[width] duration-150 ${
-        collapsed ? "w-[60px]" : "w-[264px]"
-      }`}
-    >
+    <>
+      {open && <div aria-hidden onClick={() => setDrawer(false)} className="fixed inset-0 z-40 bg-black/60 md:hidden" />}
+      <aside
+        onClick={(e) => {
+          // On a phone, picking any link closes the drawer.
+          if ((e.target as HTMLElement).closest("a")) setDrawer(false);
+        }}
+        className={`fixed inset-y-0 left-0 z-50 flex w-[min(84vw,300px)] flex-none flex-col border-r border-white/5 bg-night text-white transition-transform duration-200 md:static md:translate-x-0 md:transition-[width] md:duration-150 ${
+          open ? "translate-x-0" : "-translate-x-full"
+        } ${collapsed ? "md:w-[60px]" : "md:w-[264px]"}`}
+      >
       <div className={`flex items-center pt-3.5 pb-3 ${collapsed ? "flex-col gap-2 px-2" : "gap-2 px-3"}`}>
         <Link href="/" className="flex min-w-0 items-center gap-2.5 rounded-lg p-1" title="BSM AI">
-          <Loom />
+          <Logo />
           {!collapsed && <span className="text-[16px] font-semibold tracking-tight">BSM AI</span>}
         </Link>
         <button
-          onClick={() => setCollapsed(!collapsed)}
-          aria-label={collapsed ? "Sidebar kholo" : "Sidebar band karo"}
-          title={collapsed ? "Sidebar kholo" : "Sidebar band karo"}
+          onClick={() => (phone ? setDrawer(false) : setCollapsed(!collapsed))}
+          aria-label={phone ? "Close menu" : collapsed ? "Open sidebar" : "Close sidebar"}
+          title={phone ? undefined : collapsed ? "Open sidebar" : "Close sidebar"}
           className={`grid size-8 place-items-center rounded-lg text-white/60 hover:bg-white/8 hover:text-white ${collapsed ? "" : "ml-auto"}`}
         >
-          <PanelLeft size={17} />
+          {phone ? <X size={19} /> : <PanelLeft size={17} />}
         </button>
       </div>
 
       <nav className={`space-y-0.5 ${collapsed ? "px-2" : "px-2.5"}`} aria-label="Main">
-        <Row icon={Plus} label="Naya sawaal" href="/" collapsed={collapsed} accent />
+        <Row icon={Plus} label="New chat" href="/" collapsed={collapsed} accent />
         <Row
           icon={Search}
           label="Search"
@@ -233,11 +387,11 @@ export function Sidebar() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Escape" && setSearching(false)}
-                placeholder="Chats mein dhoondo"
-                aria-label="Chats mein dhoondo"
+                placeholder="Search chats"
+                aria-label="Search chats"
                 className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-white outline-none placeholder:text-white/35"
               />
-              <button aria-label="Search band karo" onClick={() => setSearching(false)} className="text-white/45 hover:text-white">
+              <button aria-label="Close search" onClick={() => setSearching(false)} className="text-white/45 hover:text-white">
                 <X size={14} />
               </button>
             </div>
@@ -253,7 +407,8 @@ export function Sidebar() {
       )}
 
       <AccountMenu collapsed={collapsed} pathname={pathname} />
-    </aside>
+      </aside>
+    </>
   );
 }
 
@@ -269,19 +424,8 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
   const box = useRef<HTMLDivElement>(null);
   const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
 
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, box, close);
 
   return (
     <div ref={box} className={`relative border-t border-white/8 py-2.5 ${collapsed ? "px-2" : "px-2.5"}`}>
@@ -321,7 +465,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
                 }}
                 className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] text-white/80 hover:bg-white/6 hover:text-white"
               >
-                <LogOut size={16} className="opacity-75" /> Logout
+                <LogOut size={16} className="opacity-75" /> Log out
               </button>
             </>
           )}
@@ -341,7 +485,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
           <>
             <span className="min-w-0 flex-1 leading-tight">
               <span className="block truncate text-[13.5px] font-semibold text-white">Bhaskar Silk Mills</span>
-              <span className="block text-[12px] text-white/45">Settings aur logout</span>
+              <span className="block text-[12px] text-white/45">Settings and log out</span>
             </span>
             <ChevronsUpDown size={15} className="flex-none text-white/45" />
           </>
@@ -351,15 +495,20 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
   );
 }
 
-/** Mark: three warp threads crossed by a weft — a loom, drawn small. */
-export function Loom() {
+/** Mark: a cobalt orb with one silk thread running across it, the AI and the mill in one shape. */
+export function Logo({ size = 26 }: { size?: number }) {
+  const id = useId();
   return (
-    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden className="flex-none">
-      <rect width="26" height="26" rx="7" fill="#fff" />
-      {[8, 13, 18].map((x) => (
-        <line key={x} x1={x} y1="5" x2={x} y2="21" stroke="#030407" strokeWidth="2" strokeLinecap="round" />
-      ))}
-      <path d="M5 13 Q8 10 10.5 13 T15.5 13 T21 13" stroke="#1558c9" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden className="flex-none">
+      <defs>
+        <radialGradient id={id} cx="0.35" cy="0.3" r="0.8">
+          <stop offset="0" stopColor="#6fa2ff" />
+          <stop offset="0.55" stopColor="#1d5fd6" />
+          <stop offset="1" stopColor="#0d3a94" />
+        </radialGradient>
+      </defs>
+      <circle cx="14" cy="14" r="10.5" fill={`url(#${id})`} />
+      <path d="M2 17.5 C6.5 9, 11 21, 15.5 13.5 S23 8, 26 11.5" fill="none" stroke="#fff" strokeWidth="2.1" strokeLinecap="round" />
     </svg>
   );
 }

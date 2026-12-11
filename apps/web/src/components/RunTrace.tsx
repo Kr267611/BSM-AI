@@ -7,22 +7,22 @@ import type { LlmStep, StepItem, ToolStep, Turn } from "@/lib/turns";
 import { DataTable } from "./DataTable";
 
 const TOOL_LABEL: Record<string, { label: (i: Record<string, unknown>) => string; icon: typeof Database }> = {
-  sql_list_tables: { label: () => "Warehouse ki tables dekhi", icon: Database },
-  sql_describe: { label: (i) => `Columns dekhe: ${String(i.table ?? "")}`, icon: Table },
-  sql_query: { label: () => "SQL query chalayi", icon: Database },
-  docs_search: { label: (i) => `Documents mein dhoondha: “${String(i.query ?? "").slice(0, 60)}”`, icon: FileSearch },
+  sql_list_tables: { label: () => "Looked at the warehouse tables", icon: Database },
+  sql_describe: { label: (i) => `Looked at columns: ${String(i.table ?? "")}`, icon: Table },
+  sql_query: { label: () => "Ran an SQL query", icon: Database },
+  docs_search: { label: (i) => `Searched documents: “${String(i.query ?? "").slice(0, 60)}”`, icon: FileSearch },
   wa_send: { label: () => "WhatsApp message", icon: MessageCircle },
-  skill_read: { label: (i) => `Skill padhi: ${String(i.skill ?? "")}`, icon: BookOpen },
-  gdrive__drive_list: { label: () => "Google Drive folder ki files dekhi", icon: FolderOpen },
-  gdrive__drive_search: { label: (i) => `Drive mein dhoondha: “${String(i.query ?? "").slice(0, 60)}”`, icon: FolderOpen },
-  gdrive__drive_read_file: { label: () => "Drive file padhi", icon: FileText },
-  gdrive__sheet_info: { label: () => "Google Sheet ke tabs dekhe", icon: Sheet },
-  gdrive__sheet_read: { label: (i) => `Google Sheet padhi${i.tab ? `: ${String(i.tab)}` : ""}`, icon: Sheet },
-  gdrive__sheet_update_cells: { label: (i) => `Google Sheet mein likha: ${String(i.range ?? "")}`, icon: Sheet },
-  gdrive__sheet_append_row: { label: (i) => `Google Sheet mein nayi row: ${String(i.tab ?? "")}`, icon: Sheet },
+  skill_read: { label: (i) => `Read skill: ${String(i.skill ?? "")}`, icon: BookOpen },
+  gdrive__drive_list: { label: () => "Listed files in the Google Drive folder", icon: FolderOpen },
+  gdrive__drive_search: { label: (i) => `Searched Drive: “${String(i.query ?? "").slice(0, 60)}”`, icon: FolderOpen },
+  gdrive__drive_read_file: { label: () => "Read a Drive file", icon: FileText },
+  gdrive__sheet_info: { label: () => "Looked at the Google Sheet tabs", icon: Sheet },
+  gdrive__sheet_read: { label: (i) => `Read Google Sheet${i.tab ? `: ${String(i.tab)}` : ""}`, icon: Sheet },
+  gdrive__sheet_update_cells: { label: (i) => `Wrote to Google Sheet: ${String(i.range ?? "")}`, icon: Sheet },
+  gdrive__sheet_append_row: { label: (i) => `Added a row to Google Sheet: ${String(i.tab ?? "")}`, icon: Sheet },
 };
 
-/** Label for a tool step: known tools get Hinglish text, other MCP tools show "server: tool". */
+/** Label for a tool step: known tools get a readable label, other MCP tools show "server: tool". */
 function toolMeta(name: string) {
   const known = TOOL_LABEL[name];
   if (known) return known;
@@ -45,13 +45,13 @@ export function RunSummaryBar({ turn, open, onToggle }: { turn: Turn; open: bool
       )}
       {running ? (
         <span className="rounded-full bg-indigo-soft px-2.5 py-0.5 text-indigo">
-          Kaam chal raha hai{turn.thinkingStep ? `, step ${turn.thinkingStep}` : ""}
+          Working{turn.thinkingStep ? `, step ${turn.thinkingStep}` : ""}
         </span>
       ) : s ? (
         <>
-          <Seg>{s.seconds}s mein</Seg>
+          <Seg>{s.seconds}s</Seg>
           <Seg>{s.steps} steps</Seg>
-          <Seg>{s.rows_read.toLocaleString("en-IN")} rows padhi</Seg>
+          <Seg>{s.rows_read.toLocaleString("en-IN")} rows read</Seg>
           <Seg>{inr(s.cost_inr)}</Seg>
         </>
       ) : null}
@@ -62,7 +62,7 @@ export function RunSummaryBar({ turn, open, onToggle }: { turn: Turn; open: bool
           className="flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-indigo hover:bg-indigo-soft"
         >
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          {open ? "Steps chhupao" : "Steps dikhao"}
+          {open ? "Hide steps" : "Show steps"}
         </button>
       )}
     </div>
@@ -81,7 +81,7 @@ export function StepList({ turn }: { turn: Turn }) {
         <li className="flex gap-3">
           <span className="knot" style={{ ["--knot" as string]: color }} />
           <div className="-mt-0.5 text-[13px] text-ink-2">
-            <span className="font-medium text-ink">Router:</span> sawaal “{turn.route.intent}” type ka
+            <span className="font-medium text-ink">Router:</span> question type “{turn.route.intent}”
             {turn.route.complex ? " (mushkil)" : ""}, isliye <span className="font-medium text-ink">{turn.route.model_label}</span>.
             <span className="text-ink-3"> ({turn.route.reason}{turn.route.router !== "rules" ? `, router: ${turn.route.router}` : ""})</span>
           </div>
@@ -93,7 +93,7 @@ export function StepList({ turn }: { turn: Turn }) {
       {turn.thinkingStep && (
         <li className="flex gap-3">
           <span className="knot running" style={{ ["--knot" as string]: color }} />
-          <span className="-mt-0.5 text-[13px] text-ink-3">Model soch raha hai…</span>
+          <span className="-mt-0.5 text-[13px] text-ink-3">Model is thinking…</span>
         </li>
       )}
     </ol>
@@ -109,7 +109,7 @@ function StepRow({ step, color }: { step: StepItem; color: string }) {
       <div className="-mt-0.5 text-[13px]">
         <span className="font-medium">Approval:</span> {step.summary}{" "}
         <span className={step.decision === "approve" ? "text-ok" : step.decision ? "text-bad" : "text-attn"}>
-          {step.decision === "approve" ? "approve hua" : step.decision ? "cancel hua" : "intezaar"}
+          {step.decision === "approve" ? "approved" : step.decision ? "cancelled" : "waiting"}
         </span>
       </div>
     </li>
@@ -124,14 +124,14 @@ function LlmRow({ step, color }: { step: LlmStep; color: string }) {
       <div className="-mt-0.5 min-w-0 flex-1 text-[13px]">
         <div className="text-ink-2">
           <Brain size={13} className="mr-1.5 inline align-[-2px] text-ink-3" />
-          <span className="mr-2">{step.text || "Jawab likha"}</span>
+          <span className="mr-2">{step.text || "Wrote the answer"}</span>
           <span className="mr-2 text-ink-3">
             {step.model}, {step.input_tokens.toLocaleString("en-IN")} in
             {step.cached_tokens ? ` (+${step.cached_tokens.toLocaleString("en-IN")} cached)` : ""} / {step.output_tokens.toLocaleString("en-IN")} out, {inr(step.cost_inr)}
           </span>
           {step.thinking && (
             <button onClick={() => setShow((v) => !v)} className="text-indigo hover:underline">
-              {show ? "soch chhupao" : "soch dekho"}
+              {show ? "hide thinking" : "show thinking"}
             </button>
           )}
         </div>
@@ -168,7 +168,7 @@ function ToolRow({ step, color }: { step: ToolStep; color: string }) {
           )}
           {step.status === "error" && (
             <span className="flex items-center gap-1 text-bad">
-              <AlertTriangle size={12} /> error, model ko wapas bheja
+              <AlertTriangle size={12} /> error, sent back to the model
             </span>
           )}
           {show ? <ChevronDown size={13} className="text-ink-3" /> : <ChevronRight size={13} className="text-ink-3" />}
@@ -216,7 +216,7 @@ function ToolRow({ step, color }: { step: ToolStep; color: string }) {
             )}
             {result && typeof result.skill === "string" && (
               <p className="rounded-md bg-paper px-3 py-2 text-ink-2">
-                “{String(result.name)}” ka poora tareeka padha ({String(result.text ?? "").length.toLocaleString("en-IN")} characters). Skills page pe dekh sakte ho.
+                “{String(result.name)}”: read the full method ({String(result.text ?? "").length.toLocaleString("en-IN")} characters). See it on the Skills page.
               </p>
             )}
             {result && Array.isArray(result.files) && (

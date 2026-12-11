@@ -25,11 +25,11 @@ export default function ArtifactsPage() {
   useEffect(load, [load]);
 
   return (
-    <Page title="Saved tables" intro="Chat ke jawab se save ki gayi tables. CSV download karke Excel mein kholo.">
+    <Page title="Saved tables" intro="Tables saved from chat answers. Download a CSV and open it in Excel.">
       {error && <ErrorNote text={error} />}
       {!items.length && !error && (
         <p className="rounded-xl border border-dashed border-line-strong px-5 py-8 text-[14.5px] text-ink-2">
-          Abhi koi table save nahi hai. Chat mein data wala sawaal puchho, phir jawab ke neeche “Table save karo” dabao.
+          No saved tables yet. Ask a data question in chat, then click “Save table” under the answer.
         </p>
       )}
       <ul className="space-y-6">

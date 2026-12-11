@@ -25,7 +25,7 @@ export default function MemoryPage() {
   useEffect(load, [load]);
 
   return (
-    <Page title="Memory" intro="Agent har chat ke shuru mein ye baatein padhta hai. Yahan likho kaise jawab chahiye, aur jo SQL sahi nikli use verified list mein rakho taaki agla milta-julta sawaal tez aur sahi ho.">
+    <Page title="Memory" intro="The agent reads these notes at the start of every chat. Write how you want answers, and keep correct SQL in the verified list so similar questions are faster and right.">
       {error && <ErrorNote text={error} />}
       <Section title="Meri pasand">
         <form
@@ -38,8 +38,8 @@ export default function MemoryPage() {
             load();
           }}
         >
-          <input className={inputCls} value={text} onChange={(e) => setText(e.target.value)} placeholder="Jaise “weaving ke numbers meter mein dikhao”" />
-          <button className={`${btnPrimary} whitespace-nowrap`} type="submit">Yaad rakho</button>
+          <input className={inputCls} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. “show weaving numbers in metres”" />
+          <button className={`${btnPrimary} whitespace-nowrap`} type="submit">Remember</button>
         </form>
         <ul className="mt-4 divide-y divide-line rounded-xl border border-line bg-surface">
           {memory.map((m) => (
@@ -50,11 +50,11 @@ export default function MemoryPage() {
               </button>
             </li>
           ))}
-          {!memory.length && <li className="px-5 py-3 text-[14px] text-ink-3">Kuch yaad nahi rakha.</li>}
+          {!memory.length && <li className="px-5 py-3 text-[14px] text-ink-3">Nothing saved yet.</li>}
         </ul>
       </Section>
 
-      <Section title="Verified queries" note="Chat mein jawab ke neeche “Sahi query hai, yaad rakho” dabane se query yahan aati hai.">
+      <Section title="Verified queries" note="Click “Correct query, remember it” under an answer in chat to add a query here.">
         <ul className="space-y-3">
           {verified.map((v) => (
             <li key={v.id} className="rounded-xl border border-line bg-surface px-5 py-4">
@@ -68,7 +68,7 @@ export default function MemoryPage() {
               <p className="mt-1.5 text-[12px] text-ink-3">{timeAgo(v.created_at)}</p>
             </li>
           ))}
-          {!verified.length && <li className="text-[14px] text-ink-3">Abhi koi verified query nahi.</li>}
+          {!verified.length && <li className="text-[14px] text-ink-3">No verified queries yet.</li>}
         </ul>
       </Section>
     </Page>

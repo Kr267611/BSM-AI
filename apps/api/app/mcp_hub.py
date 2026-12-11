@@ -88,11 +88,11 @@ def _gdrive() -> Server:
     env["PYTHONIOENCODING"] = "utf-8"
     return Server(
         id="gdrive", name="Google Drive",
-        description="Shared 'BSM AI' folder: Sheets (FMS), Docs aur PDF. Padhna seedha, sheet mein likhna approval ke baad.",
+        description="Shared 'BSM AI' folder: Sheets (FMS), Docs and PDFs. Reads directly; writing to a sheet needs approval.",
         kind="stdio", builtin=True, mode=mode,
         params=StdioServerParameters(command=sys.executable, args=["-m", "mcp_servers.gdrive"], env=env,
                                      cwd=str(BASE_DIR)),
-        setup_hint="Render mein GOOGLE_SERVICE_ACCOUNT_JSON aur GDRIVE_FOLDER_ID daalo (docs/DEPLOY.md, 'Google Drive jodna').",
+        setup_hint="Set GOOGLE_SERVICE_ACCOUNT_JSON and GDRIVE_FOLDER_ID in Render (see docs/DEPLOY.md).",
     )
 
 
@@ -246,7 +246,7 @@ def check_url(url: str) -> str:
         return url
     if local_ok and p.scheme == "http" and p.hostname:
         return url
-    raise ValueError("MCP server ka URL https:// se shuru hona chahiye")
+    raise ValueError("The MCP server URL must start with https://")
 
 
 async def add_server(name: str, url: str, token: str = "") -> Server:

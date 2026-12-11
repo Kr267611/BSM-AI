@@ -29,7 +29,7 @@ export function DataTable({ columns, rows, max = 50 }: { columns: string[]; rows
       </table>
       {rows.length > max && (
         <p className="px-3 py-1.5 text-[12px] text-ink-3">
-          Pehli {max} rows dikh rahi hain, kul {rows.length.toLocaleString("en-IN")}.
+          Showing the first {max} of {rows.length.toLocaleString("en-IN")} rows.
         </p>
       )}
     </div>

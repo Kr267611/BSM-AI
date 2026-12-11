@@ -113,7 +113,7 @@ def table_name(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
     slug = slug[6:] if slug.startswith("sheet_") else slug
     if not slug:
-        raise ValueError("Table ka naam chahiye, jaise 'fms'")
+        raise ValueError("Give the table a name, e.g. 'fms'")
     return f"sheet_{slug}"[:40]
 
 
@@ -284,15 +284,15 @@ async def sync_all() -> dict:
 def add_config(spreadsheet_id: str, tab: str, name: str, header_row: int = 1) -> dict:
     table = table_name(name)
     if table in {"sheet_row"}:
-        raise ValueError("Ye naam nahi chal sakta")
+        raise ValueError("That name cannot be used")
     taken = db.rows("SELECT 1 FROM information_schema.tables WHERE table_schema=%s AND table_name=%s",
                     (db.WAREHOUSE, table))
     cfgs = configs()
     if taken and table not in {c["table"] for c in cfgs}:
-        raise ValueError(f"Table '{table}' pehle se hai (ERP data). Doosra naam do.")
+        raise ValueError(f"Table '{table}' already exists (ERP data). Pick another name.")
     same = next((c for c in cfgs if c["table"] == table), None)
     if same and (same["spreadsheet_id"], same.get("tab")) != (spreadsheet_id, tab):
-        raise ValueError(f"'{table}' naam pehle se doosri sheet ke liye hai. Doosra naam do, ya pehle use hatao.")
+        raise ValueError(f"'{table}' is already used for another sheet. Pick another name, or remove that one first.")
     cfg = {"table": table, "spreadsheet_id": spreadsheet_id, "tab": tab, "header_row": max(1, int(header_row))}
     store.set_setting("sheet_syncs", [c for c in cfgs if c["table"] != table] + [cfg])
     return cfg

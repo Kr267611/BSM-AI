@@ -26,32 +26,32 @@ export default function UsagePage() {
   return (
     <Page
       title="Usage & budget"
-      intro="AI ka kharcha har model call pe gina jaata hai. 12 mahine ka LLM budget ₹2 lakh hai, yaani lagbhag ₹16,000 har mahine. Mahine ki limit cross hone pe agent naye sawaal lena band kar deta hai."
+      intro="AI cost is counted on every model call. The 12-month AI budget is ₹2 lakh, about ₹16,000 a month. Once the monthly limit is crossed, the AI stops taking new questions."
     >
-      {error && <ErrorNote text={`Usage load nahi hua: ${error}`} />}
+      {error && <ErrorNote text={`Could not load usage: ${error}`} />}
       {u && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Meter label="Is mahine" spent={u.month_spent_inr} budget={u.monthly_budget_inr} />
-            <Meter label="Poore budget mein se" spent={u.total_spent_inr} budget={u.total_budget_inr} />
+            <Meter label="This month" spent={u.month_spent_inr} budget={u.monthly_budget_inr} />
+            <Meter label="Of the total budget" spent={u.total_spent_inr} budget={u.total_budget_inr} />
             <div className="rounded-xl border border-line bg-surface px-5 py-4">
-              <p className="text-[13px] text-ink-2">Sawaal / model calls</p>
+              <p className="text-[13px] text-ink-2">Questions / model calls</p>
               <p className="mt-1 text-[28px] font-semibold tracking-tight">
                 {u.questions.toLocaleString("en-IN")} <span className="text-[16px] font-normal text-ink-3">/ {u.calls.toLocaleString("en-IN")}</span>
               </p>
               <p className="mt-1 text-[12.5px] text-ink-3">
-                Ek sawaal ka average {inr(u.questions ? u.total_spent_inr / u.questions : 0)}
+                Average per question {inr(u.questions ? u.total_spent_inr / u.questions : 0)}
               </p>
             </div>
           </div>
 
-          <Section title="Roz ka kharcha (30 din)">
+          <Section title="Daily cost (30 days)">
             <DailyBars days={u.days} />
           </Section>
 
-          <Section title="Model-wise kharcha" note="Router aur agent dono ke calls shamil hain.">
+          <Section title="Cost by model" note="Includes both router and agent calls.">
             {u.by_model.length === 0 ? (
-              <p className="text-[14px] text-ink-3">Abhi koi call nahi hua. Chat pe ek sawaal puchho.</p>
+              <p className="text-[14px] text-ink-3">No calls yet. Ask a question in chat.</p>
             ) : (
               <ModelBars rows={u.by_model} />
             )}
@@ -75,7 +75,7 @@ function Meter({ label, spent, budget }: { label: string; spent: number; budget:
         <div className="h-2 rounded-full" style={{ width: `${Math.max(pct, 0.8)}%`, background: `var(--${state})` }} />
       </div>
       <p className="mt-1.5 text-[12.5px] text-ink-3">
-        {pct.toFixed(1)}% kharch{state !== "ok" ? (state === "bad" ? ", limit ke kareeb" : ", dhyan do") : ""}
+        {pct.toFixed(1)}% used{state !== "ok" ? (state === "bad" ? ", near the limit" : ", keep an eye on it") : ""}
       </p>
     </div>
   );
@@ -115,7 +115,7 @@ function DailyBars({ days }: { days: Usage["days"] }) {
                 style={{ height: s.cost ? `${Math.max((s.cost / max) * 100, 2)}%` : 0, background: hover === i ? "var(--indigo-deep)" : "var(--indigo)" }}
               />
               {hover === i && (
-                <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2 rounded-md bg-ink px-2.5 py-1.5 text-[12px] whitespace-nowrap text-white">
+                <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2 rounded-md bg-ink px-2.5 py-1.5 text-[12px] whitespace-nowrap text-paper">
                   {s.label}: {inr(s.cost)}, {s.calls} calls
                 </div>
               )}
@@ -125,7 +125,7 @@ function DailyBars({ days }: { days: Usage["days"] }) {
       </div>
       <div className="mt-2 flex justify-between border-t border-line-strong pt-1.5 text-[11.5px] text-ink-3">
         <span>{series[0].label}</span>
-        <span>aaj</span>
+        <span>today</span>
       </div>
     </div>
   );
@@ -134,12 +134,12 @@ function DailyBars({ days }: { days: Usage["days"] }) {
 function ModelBars({ rows }: { rows: Usage["by_model"] }) {
   const max = Math.max(...rows.map((r) => r.cost_inr), 0.0001);
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface">
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
       <table className="w-full text-[14px]">
         <thead>
           <tr className="border-b border-line text-left text-[13px] text-ink-2">
             <th className="px-4 py-2.5 font-semibold">Model</th>
-            <th className="w-[40%] px-4 py-2.5 font-semibold">Kharcha</th>
+            <th className="w-[40%] px-4 py-2.5 font-semibold">Cost</th>
             <th className="px-4 py-2.5 text-right font-semibold">Calls</th>
             <th className="px-4 py-2.5 text-right font-semibold">Tokens in / out</th>
           </tr>
