@@ -8,12 +8,10 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-# On a server, point DATA_DIR at a persistent disk (e.g. /var/data on Render).
-DATA_DIR = Path(os.getenv("DATA_DIR") or BASE_DIR / "data")
-DATA_DIR.mkdir(parents=True, exist_ok=True)
 DOCS_DIR = BASE_DIR / "sample_docs"
-WAREHOUSE_DB = DATA_DIR / "warehouse.sqlite"
-APP_DB = DATA_DIR / "app.sqlite"
+# Postgres (with pgvector). Render fills this from the database; locally see README.
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+APP_TZ = os.getenv("APP_TZ", "Asia/Kolkata")
 
 
 def _f(name: str, default: float) -> float:

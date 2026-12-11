@@ -7,8 +7,9 @@ Order zaroori hai: pehle Render (backend ka URL chahiye), phir Vercel, phir Rend
 ## 1. Render (backend)
 
 1. Company ke account se https://dashboard.render.com mein login karo.
-2. **New → Blueprint**, GitHub repo `BSM-AI` chuno. Render repo ki `render.yaml` padh ke service `bsm-ai-api` banayega:
-   - Starter plan, Singapore region, 1 GB disk `/var/data` pe (chats, kharche ka hisaab aur memory yahin rehte hain).
+2. **New → Blueprint**, GitHub repo `BSM-AI` chuno. Render repo ki `render.yaml` padh ke do cheezein banayega:
+   - **`bsm-db`**: Postgres 16 database (Singapore, sabse chhota plan, 1 GB). Chats, kharche ka hisaab, memory, documents (pgvector) aur warehouse data sab isi mein. Ye internet se band hai; sirf Render ki service isse jud sakti hai.
+   - **`bsm-ai-api`**: backend (Starter plan, Singapore). Database ka URL (`DATABASE_URL`) Render khud jod deta hai.
 3. Render ye values maangega. Yahin bharo, kabhi GitHub mein nahi:
 
    | Naam | Kya daalna hai |
@@ -17,6 +18,7 @@ Order zaroori hai: pehle Render (backend ka URL chahiye), phir Vercel, phir Rend
    | `CORS_ORIGINS` | Abhi `https://example.com` daal do; step 3 mein Vercel ka URL daalenge |
    | `ANTHROPIC_API_KEY` | Claude Console se (Opus 5.5 main model) |
    | `XAI_API_KEY` | xAI console se (Grok) |
+   | `GEMINI_API_KEY` | Google AI Studio se. Documents ki "meaning wali" search (pgvector) ke liye; khaali chhodo to sirf keyword search chalegi |
 
    `APP_SECRET` Render khud bana deta hai.
 4. Deploy hone do. Service ka URL milega, jaise `https://bsm-ai-api.onrender.com`. Browser mein `.../api/health` kholo: `"ok": true` aur `"auth_required": true` dikhna chahiye.
@@ -43,7 +45,8 @@ Note: Vercel ka free Hobby plan sirf personal kaam ke liye hai; company ke liye 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
 - [ ] Ek sawaal puchho; steps mein model "Claude Opus 5.5" dikhe, "Demo" nahi.
 - [ ] Usage & budget page pe kharcha aata hai.
-- [ ] Render restart ke baad bhi purani chats dikhti hain (disk sahi juda hai).
+- [ ] Render restart ke baad bhi purani chats dikhti hain (database sahi juda hai).
+- [ ] "Purchase policy mein approval limit kya hai?" puchho; steps mein documents search ke result aayein.
 
 ## Dhyan rakho
 
@@ -51,4 +54,5 @@ Note: Vercel ka free Hobby plan sirf personal kaam ke liye hai; company ke liye 
 - **WhatsApp:** abhi sach mein message nahi jaata, sirf outbox table mein save hota hai.
 - **Ek hi instance:** approvals ka intezaar server ki memory mein hota hai, isliye Render pe instances 1 hi rakho (auto-scaling band).
 - **Password badalna:** Render mein `APP_PASSWORD` badlo. Purane login tab tak chalte rahenge jab tak token expire nahi hota (7 din). Sabko turant bahar karna ho to `APP_SECRET` bhi badal do.
-- **Kharcha:** Render Starter + disk aur Vercel Pro, LLM ke ₹2 lakh se alag hai. Current price dono ki site pe dekh lo.
+- **Backup:** Render dashboard → bsm-db mein backup/recovery ki setting dekh ke on rakho.
+- **Kharcha:** Render Starter (backend) + Postgres aur Vercel Pro, LLM ke ₹2 lakh se alag hai. Current price dono ki site pe dekh lo.

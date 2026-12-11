@@ -1,28 +1,47 @@
 """HTTP API for the web app (and later WhatsApp webhook + scheduler)."""
 
 import json
-import sqlite3
+import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import asyncio
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, orchestrator, seed, store, tools
-from .config import COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
+from . import auth, catalog, db, orchestrator, rag, seed, store, tools
+from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
+
+
+log = logging.getLogger("bsm")
+
+
+def _embed_docs() -> None:
+    try:
+        n = rag.embed_missing()
+        if n:
+            log.info("Embedded %d document chunks", n)
+    except Exception as e:  # search still works keyword-only
+        log.warning("Document embeddings skip: %s", e)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     seed.build()
     store.init()
+    rag.init()
+    db.setup_reader_role()
+    embed_task = asyncio.create_task(asyncio.to_thread(_embed_docs))
     yield
+    embed_task.cancel()
+    db.close()
 
 
 app = FastAPI(title="BSM AI Business Agent", lifespan=lifespan)
@@ -48,7 +67,8 @@ def _new_id() -> str:
 @app.get("/api/health")
 def health():
     live = [m for m in catalog.all_models() if m["has_key"] and m["provider"] != "demo"]
-    return {"ok": True, "company": COMPANY_NAME, "demo_mode": not live, "auth_required": auth.enabled()}
+    return {"ok": True, "company": COMPANY_NAME, "demo_mode": not live, "auth_required": auth.enabled(),
+            "database": "postgres"}
 
 
 class LoginIn(BaseModel):
@@ -133,7 +153,7 @@ def conversations():
 
 @app.get("/api/conversations/{conv_id}")
 def conversation(conv_id: str):
-    msgs = store.rows("SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at", (conv_id,))
+    msgs = store.rows("SELECT * FROM messages WHERE conversation_id=%s ORDER BY created_at", (conv_id,))
     for m in msgs:
         m["meta"] = json.loads(m["meta"] or "{}")
     return {"id": conv_id, "messages": msgs}
@@ -141,8 +161,8 @@ def conversation(conv_id: str):
 
 @app.delete("/api/conversations/{conv_id}")
 def delete_conversation(conv_id: str):
-    store.execute("DELETE FROM messages WHERE conversation_id=?", (conv_id,))
-    store.execute("DELETE FROM conversations WHERE id=?", (conv_id,))
+    store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv_id,))
+    store.execute("DELETE FROM conversations WHERE id=%s", (conv_id,))
     orchestrator.HISTORY.pop(conv_id, None)
     return {"ok": True}
 
@@ -154,7 +174,9 @@ class FeedbackIn(BaseModel):
 
 @app.post("/api/messages/{message_id}/feedback")
 def feedback(message_id: str, body: FeedbackIn):
-    store.execute("INSERT OR REPLACE INTO feedback VALUES (?,?,?,?)", (message_id, body.rating, body.note, time.time()))
+    store.execute("INSERT INTO feedback VALUES (%s,%s,%s,%s) ON CONFLICT (message_id) DO UPDATE "
+                  "SET rating = EXCLUDED.rating, note = EXCLUDED.note, created_at = EXCLUDED.created_at",
+                  (message_id, body.rating, body.note, time.time()))
     return {"ok": True}
 
 
@@ -166,7 +188,7 @@ def models():
     since = time.time() - 30 * 86400
     usage = {r["model"]: r for r in store.rows(
         "SELECT model, COUNT(*) AS calls, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, "
-        "SUM(cost_inr) AS cost_inr FROM usage WHERE ts >= ? GROUP BY model", (since,))}
+        "SUM(cost_inr) AS cost_inr FROM usage WHERE ts >= %s GROUP BY model", (since,))}
     out = []
     for m in catalog.all_models():
         u = usage.get(m["id"], {})
@@ -210,10 +232,9 @@ def usage():
     total = store.rows("SELECT COALESCE(SUM(cost_inr),0) AS s, COUNT(*) AS calls FROM usage")[0]
     by_model = store.rows("SELECT model, provider, COUNT(*) AS calls, SUM(cost_inr) AS cost_inr, "
                           "SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens "
-                          "FROM usage GROUP BY model ORDER BY cost_inr DESC")
+                          "FROM usage GROUP BY model, provider ORDER BY cost_inr DESC")
     by_purpose = store.rows("SELECT purpose, COUNT(*) AS calls, SUM(cost_inr) AS cost_inr FROM usage GROUP BY purpose")
-    days = store.rows("SELECT date(ts, 'unixepoch', 'localtime') AS day, SUM(cost_inr) AS cost_inr, COUNT(*) AS calls "
-                      "FROM usage WHERE ts >= ? GROUP BY day ORDER BY day", (time.time() - 30 * 86400,))
+    days = _daily(store.rows("SELECT ts, cost_inr FROM usage WHERE ts >= %s", (time.time() - 30 * 86400,)))
     questions = store.rows("SELECT COUNT(*) AS n FROM messages WHERE role='user'")[0]["n"]
     labels = {m["id"]: m["label"] for m in catalog.all_models()}
     for r in by_model:
@@ -225,6 +246,18 @@ def usage():
         "monthly_budget_inr": MONTHLY_BUDGET_INR, "total_budget_inr": TOTAL_BUDGET_INR,
         "by_model": by_model, "by_purpose": by_purpose, "days": days,
     }
+
+
+def _daily(entries: list[dict]) -> list[dict]:
+    """Group usage by local calendar day (done here: not every Postgres build ships time zone data)."""
+    tz = ZoneInfo(APP_TZ)
+    by_day: dict[str, dict] = {}
+    for e in entries:
+        day = datetime.fromtimestamp(e["ts"], tz).date().isoformat()
+        d = by_day.setdefault(day, {"day": day, "cost_inr": 0.0, "calls": 0})
+        d["cost_inr"] += e["cost_inr"] or 0
+        d["calls"] += 1
+    return [by_day[k] for k in sorted(by_day)]
 
 
 # ---- memory, verified queries, artifacts ----------------------------------
@@ -243,13 +276,13 @@ def memory():
 def add_memory(body: TextIn):
     if not body.text.strip():
         raise HTTPException(400, "Text khaali hai")
-    store.execute("INSERT INTO memory VALUES (?,?,?)", (_new_id(), body.text.strip(), time.time()))
+    store.execute("INSERT INTO memory VALUES (%s,%s,%s)", (_new_id(), body.text.strip(), time.time()))
     return {"ok": True}
 
 
 @app.delete("/api/memory/{mem_id}")
 def delete_memory(mem_id: str):
-    store.execute("DELETE FROM memory WHERE id=?", (mem_id,))
+    store.execute("DELETE FROM memory WHERE id=%s", (mem_id,))
     return {"ok": True}
 
 
@@ -260,13 +293,13 @@ class VerifiedIn(BaseModel):
 
 @app.post("/api/verified-queries")
 def add_verified(body: VerifiedIn):
-    store.execute("INSERT INTO verified_queries VALUES (?,?,?,?)", (_new_id(), body.question, body.sql, time.time()))
+    store.execute("INSERT INTO verified_queries VALUES (%s,%s,%s,%s)", (_new_id(), body.question, body.sql, time.time()))
     return {"ok": True}
 
 
 @app.delete("/api/verified-queries/{qid}")
 def delete_verified(qid: str):
-    store.execute("DELETE FROM verified_queries WHERE id=?", (qid,))
+    store.execute("DELETE FROM verified_queries WHERE id=%s", (qid,))
     return {"ok": True}
 
 
@@ -287,14 +320,14 @@ def artifacts():
 
 @app.post("/api/artifacts")
 def add_artifact(body: ArtifactIn):
-    store.execute("INSERT INTO artifacts VALUES (?,?,?,?,?,?)",
+    store.execute("INSERT INTO artifacts VALUES (%s,%s,%s,%s,%s,%s)",
                   (_new_id(), body.title, json.dumps(body.columns), json.dumps(body.rows, default=str), body.sql, time.time()))
     return {"ok": True}
 
 
 @app.delete("/api/artifacts/{aid}")
 def delete_artifact(aid: str):
-    store.execute("DELETE FROM artifacts WHERE id=?", (aid,))
+    store.execute("DELETE FROM artifacts WHERE id=%s", (aid,))
     return {"ok": True}
 
 
@@ -315,26 +348,26 @@ def reports():
 
 @app.post("/api/reports")
 def add_report(body: ReportIn):
-    store.execute("INSERT INTO reports VALUES (?,?,?,?,?,?,?,?)",
+    store.execute("INSERT INTO reports VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                   (_new_id(), body.name, body.question, body.schedule, body.channel, int(body.enabled), None, None))
     return {"ok": True}
 
 
 @app.patch("/api/reports/{rid}")
 def toggle_report(rid: str, body: ModelToggle):
-    store.execute("UPDATE reports SET enabled=? WHERE id=?", (int(body.enabled), rid))
+    store.execute("UPDATE reports SET enabled=%s WHERE id=%s", (int(body.enabled), rid))
     return {"ok": True}
 
 
 @app.delete("/api/reports/{rid}")
 def delete_report(rid: str):
-    store.execute("DELETE FROM reports WHERE id=?", (rid,))
+    store.execute("DELETE FROM reports WHERE id=%s", (rid,))
     return {"ok": True}
 
 
 @app.post("/api/reports/{rid}/run")
 async def run_report(rid: str):
-    r = store.rows("SELECT * FROM reports WHERE id=?", (rid,))
+    r = store.rows("SELECT * FROM reports WHERE id=%s", (rid,))
     if not r:
         raise HTTPException(404, "Report nahi mili")
     conv_id = store.ensure_conversation(None, f"[Report] {r[0]['name']}")
@@ -346,7 +379,7 @@ async def run_report(rid: str):
             answer = ev.get("text") or ev.get("message", "")
         elif ev["type"] == "done":
             summary = ev
-    store.execute("UPDATE reports SET last_run=?, last_result=? WHERE id=?", (time.time(), answer, rid))
+    store.execute("UPDATE reports SET last_run=%s, last_result=%s WHERE id=%s", (time.time(), answer, rid))
     return {"answer": answer, "summary": summary}
 
 
@@ -367,14 +400,14 @@ def watches():
 def add_watch(body: WatchIn):
     if body.op not in {">", "<", ">=", "<="}:
         raise HTTPException(400, "op >, <, >= ya <= hona chahiye")
-    store.execute("INSERT INTO watches VALUES (?,?,?,?,?,?,?,?,?)",
+    store.execute("INSERT INTO watches VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                   (_new_id(), body.name, body.sql, body.op, body.threshold, body.channel, 1, None, None))
     return {"ok": True}
 
 
 @app.delete("/api/watches/{wid}")
 def delete_watch(wid: str):
-    store.execute("DELETE FROM watches WHERE id=?", (wid,))
+    store.execute("DELETE FROM watches WHERE id=%s", (wid,))
     return {"ok": True}
 
 
@@ -387,9 +420,9 @@ def check_watches():
             value = float(res["rows"][0][0]) if res["rows"] else 0.0
             hit = {">": value > w["threshold"], "<": value < w["threshold"],
                    ">=": value >= w["threshold"], "<=": value <= w["threshold"]}[w["op"]]
-            store.execute("UPDATE watches SET last_value=?, last_checked=? WHERE id=?", (value, time.time(), w["id"]))
+            store.execute("UPDATE watches SET last_value=%s, last_checked=%s WHERE id=%s", (value, time.time(), w["id"]))
             out.append({"id": w["id"], "value": value, "alert": hit})
-        except (tools.ToolInputError, sqlite3.Error, ValueError, IndexError) as e:
+        except (tools.ToolInputError, psycopg.Error, ValueError, IndexError) as e:
             out.append({"id": w["id"], "error": str(e)})
     return out
 
@@ -407,12 +440,12 @@ def plugins():
 
 @app.patch("/api/plugins/{pid}")
 def toggle_plugin(pid: str, body: ModelToggle):
-    p = store.rows("SELECT status FROM plugins WHERE id=?", (pid,))
+    p = store.rows("SELECT status FROM plugins WHERE id=%s", (pid,))
     if not p:
         raise HTTPException(404, "Plugin nahi mila")
     if body.enabled and p[0]["status"] == "not_connected":
         raise HTTPException(400, "Pehle plugin connect karo (abhi ye connector bana nahi hai)")
-    store.execute("UPDATE plugins SET enabled=? WHERE id=?", (int(body.enabled), pid))
+    store.execute("UPDATE plugins SET enabled=%s WHERE id=%s", (int(body.enabled), pid))
     return {"ok": True}
 
 

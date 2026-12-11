@@ -24,13 +24,14 @@ HISTORY: dict[str, list[dict]] = {}
 PENDING: dict[str, asyncio.Future] = {}
 APPROVAL_TIMEOUT = 15 * 60
 
-DATA_DICTIONARY = """Tables (SQLite):
+DATA_DICTIONARY = """Tables (PostgreSQL, schema warehouse; plain table names work):
 - parties(party_id, name, city, type['supplier'|'customer'], salesman)
 - purchase_orders(po_no, po_date, supplier_id -> parties, status)
 - po_lines(line_id, po_no -> purchase_orders, item, qty, rate, value [INR], quotation_no, indent_no, rate_list_id)
 - invoices(invoice_no, customer_id -> parties, invoice_date, due_date, amount, paid)  outstanding = amount - paid
 - fms_tasks(task_id, order_no, process, step, doer, hod, planned_date, actual_date [NULL = not done])
-Dates are ISO text: use date('now'), julianday()."""
+Dates are DATE: aaj = CURRENT_DATE; din ka farak = CURRENT_DATE - due_date (integer).
+Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 
 
 def system_prompt() -> str:

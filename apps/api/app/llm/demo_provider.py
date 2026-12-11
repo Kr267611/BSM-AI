@@ -26,19 +26,19 @@ ORDER BY lines DESC"""
 
 PENDING_SQL = """SELECT doer, hod,
   COUNT(*) AS pending_tasks,
-  MAX(CAST(julianday('now') - julianday(planned_date) AS INTEGER)) AS max_days_late
+  MAX(CURRENT_DATE - planned_date) AS max_days_late
 FROM fms_tasks
-WHERE actual_date IS NULL AND planned_date < date('now')
+WHERE actual_date IS NULL AND planned_date < CURRENT_DATE
 GROUP BY doer, hod
 ORDER BY pending_tasks DESC"""
 
 OUTSTANDING_SQL = """SELECT p.name AS party, p.city, p.salesman,
   COUNT(*) AS invoices,
   ROUND(SUM(i.amount - i.paid) / 100000.0, 2) AS outstanding_lakh,
-  MAX(CAST(julianday('now') - julianday(i.due_date) AS INTEGER)) AS max_days_overdue
+  MAX(CURRENT_DATE - i.due_date) AS max_days_overdue
 FROM invoices i JOIN parties p ON p.party_id = i.customer_id
-WHERE i.amount > i.paid AND julianday('now') - julianday(i.due_date) > 90
-GROUP BY p.party_id
+WHERE i.amount > i.paid AND CURRENT_DATE - i.due_date > 90
+GROUP BY p.party_id, p.name, p.city, p.salesman
 ORDER BY outstanding_lakh DESC
 LIMIT 15"""
 
@@ -50,6 +50,8 @@ def _words(text: str) -> set[str]:
 def _plan(question: str) -> tuple[str, list[tuple[str, dict, str]]]:
     w = _words(question)
     wants_send = bool(w & {"whatsapp", "reminder", "bhejo", "send", "remind"})
+    if w & {"policy", "sop", "niyam", "rule", "rules", "contract", "document", "terms", "dispatch"}:
+        return "docs", [("docs_search", {"query": question}, "Company documents mein dhoondhta hoon.")]
     if w & {"po", "purchase", "quotation", "pricing", "route", "routes", "indent"}:
         return "po", [
             ("sql_list_tables", {}, "Pehle dekhta hoon warehouse mein kaunsi tables hain."),
@@ -63,8 +65,6 @@ def _plan(question: str) -> tuple[str, list[tuple[str, dict, str]]]:
         return "pending", steps
     if w & {"outstanding", "payment", "due", "overdue", "receivable", "party", "parties"}:
         return "outstanding", [("sql_query", {"sql": OUTSTANDING_SQL}, "90 din se zyada overdue invoices party-wise nikaalta hoon.")]
-    if w & {"policy", "sop", "niyam", "rule", "rules", "contract", "document", "terms", "dispatch"}:
-        return "docs", [("docs_search", {"query": question}, "Company documents mein dhoondhta hoon.")]
     return "chat", []
 
 

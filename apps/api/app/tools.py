@@ -3,21 +3,24 @@ becomes its own MCP server (warehouse, docs, whatsapp, sheets) without
 changing the agent loop.
 
 Safety is enforced here, not in the prompt:
-  - SQL is read-only (read-only connection + query_only + SELECT/WITH only + row limit)
+  - SQL is read-only (READ ONLY transaction as a role that can only read the
+    warehouse schema + statement timeout + SELECT/WITH only + row limit)
   - write tools (wa_send, sheet_append_row) are marked needs_approval; the
     orchestrator pauses for a human before running them
 """
 
 import json
 import re
-import sqlite3
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Callable
 
-from . import store
-from .config import DOCS_DIR, ROWS_TO_MODEL, SQL_ROW_LIMIT, WAREHOUSE_DB
+import psycopg
+from psycopg import sql as psql
+
+from . import db, rag, store
+from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .llm.base import ToolSpec
 
 
@@ -33,39 +36,29 @@ class ToolInputError(Exception):
     pass
 
 
-def _ro_connection() -> sqlite3.Connection:
-    con = sqlite3.connect(f"file:{WAREHOUSE_DB.as_posix()}?mode=ro", uri=True, timeout=5)
-    con.execute("PRAGMA query_only = ON")
-    return con
-
-
 def sql_list_tables(_: dict) -> dict:
-    con = _ro_connection()
-    try:
-        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        out = []
-        for n in names:
-            count = con.execute(f'SELECT COUNT(*) FROM "{n}"').fetchone()[0]
-            out.append({"table": n, "rows": count})
-        return {"tables": out}
-    finally:
-        con.close()
+    tables = db.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = %s "
+                     "AND table_type = 'BASE TABLE' ORDER BY table_name", (db.WAREHOUSE,))
+    out = []
+    for t in tables:
+        name = t["table_name"]
+        count = db.rows(psql.SQL("SELECT COUNT(*) AS n FROM {}.{}").format(
+            psql.Identifier(db.WAREHOUSE), psql.Identifier(name)))[0]["n"]
+        out.append({"table": name, "rows": count})
+    return {"tables": out}
 
 
 def sql_describe(args: dict) -> dict:
     table = str(args.get("table", ""))
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
         raise ToolInputError("table ka naam sirf letters, numbers aur _ ho sakta hai")
-    con = _ro_connection()
-    try:
-        cols = con.execute(f'PRAGMA table_info("{table}")').fetchall()
-        if not cols:
-            raise ToolInputError(f"table '{table}' nahi mili. sql_list_tables se naam dekho.")
-        sample = con.execute(f'SELECT * FROM "{table}" LIMIT 3').fetchall()
-        return {"table": table, "columns": [{"name": c[1], "type": c[2]} for c in cols],
-                "sample_rows": [list(r) for r in sample]}
-    finally:
-        con.close()
+    cols = db.rows("SELECT column_name, data_type FROM information_schema.columns "
+                   "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position", (db.WAREHOUSE, table))
+    if not cols:
+        raise ToolInputError(f"table '{table}' nahi mili. sql_list_tables se naam dekho.")
+    _, sample, _ = db.run_readonly(f'SELECT * FROM "{table}" LIMIT 3', 3)
+    return {"table": table, "columns": [{"name": c["column_name"], "type": c["data_type"]} for c in cols],
+            "sample_rows": sample}
 
 
 def sql_query(args: dict) -> dict:
@@ -74,49 +67,25 @@ def sql_query(args: dict) -> dict:
         raise ToolInputError("Sirf SELECT ya WITH query chal sakti hai (read-only).")
     if ";" in sql:
         raise ToolInputError("Ek baar mein ek hi query bhejo.")
-    con = _ro_connection()
+    started = time.perf_counter()
     try:
-        started = time.perf_counter()
-        cur = con.execute(sql)
-        cols = [d[0] for d in cur.description or []]
-        data = cur.fetchmany(SQL_ROW_LIMIT + 1)
-        truncated = len(data) > SQL_ROW_LIMIT
-        data = [list(r) for r in data[:SQL_ROW_LIMIT]]
-        return {"columns": cols, "rows": data, "row_count": len(data), "truncated": truncated,
-                "ms": round((time.perf_counter() - started) * 1000, 1), "sql": sql}
-    except sqlite3.Error as e:
-        raise ToolInputError(f"SQL error: {e}") from e
-    finally:
-        con.close()
-
-
-def _doc_chunks() -> list[dict]:
-    chunks = []
-    for path in sorted(DOCS_DIR.glob("*.md")):
-        title, section = path.stem, ""
-        for block in path.read_text(encoding="utf-8").split("\n\n"):
-            block = block.strip()
-            if block.startswith("# "):
-                title = block[2:].strip()
-            elif block.startswith("## "):
-                section = block[3:].strip()
-            elif block:
-                chunks.append({"source": title, "file": path.name, "section": section, "text": block})
-    return chunks
+        cols, data, truncated = db.run_readonly(sql, SQL_ROW_LIMIT)
+    except PermissionError as e:
+        raise ToolInputError(str(e)) from e
+    except psycopg.Error as e:
+        msg = (e.diag.message_primary if getattr(e, "diag", None) and e.diag.message_primary else str(e)).strip()
+        hint = getattr(getattr(e, "diag", None), "message_hint", None)
+        raise ToolInputError(f"SQL error: {msg}" + (f" (hint: {hint})" if hint else "")) from e
+    return {"columns": cols, "rows": data, "row_count": len(data), "truncated": truncated,
+            "ms": round((time.perf_counter() - started) * 1000, 1), "sql": sql}
 
 
 def docs_search(args: dict) -> dict:
-    """Keyword search over sample docs. Production: pgvector + full-text hybrid search + rerank."""
-    query = str(args.get("query", ""))
-    terms = {t for t in re.findall(r"[a-z0-9₹]+", query.lower()) if len(t) > 2}
-    scored = []
-    for c in _doc_chunks():
-        hay = (c["text"] + " " + c["section"] + " " + c["source"]).lower()
-        score = sum(hay.count(t) for t in terms)
-        if score:
-            scored.append((score, c))
-    scored.sort(key=lambda x: -x[0])
-    return {"query": query, "results": [c for _, c in scored[:5]]}
+    """Hybrid search over company documents: full-text + pgvector (when an embedding key is set)."""
+    query = str(args.get("query", "")).strip()
+    if not query:
+        raise ToolInputError("'query' khaali hai")
+    return rag.search(query)
 
 
 def wa_send(args: dict) -> dict:
@@ -127,7 +96,7 @@ def wa_send(args: dict) -> dict:
     if not recipients or not body:
         raise ToolInputError("'to' (list) aur 'message' dono chahiye")
     for r in recipients:
-        store.execute("INSERT INTO outbox VALUES (?,?,?,?,?,?)",
+        store.execute("INSERT INTO outbox VALUES (%s,%s,%s,%s,%s,%s)",
                       (uuid.uuid4().hex[:12], "whatsapp", str(r), body.replace("{name}", str(r)), "queued_demo", time.time()))
     return {"status": "queued", "queued": len(recipients), "mode": "demo",
             "note": "Demo mode: message outbox mein save hua, WhatsApp pe nahi gaya."}
@@ -138,7 +107,7 @@ def sheet_append_row(args: dict) -> dict:
     values = args.get("values") or []
     if not sheet or not values:
         raise ToolInputError("'sheet' aur 'values' dono chahiye")
-    store.execute("INSERT INTO outbox VALUES (?,?,?,?,?,?)",
+    store.execute("INSERT INTO outbox VALUES (%s,%s,%s,%s,%s,%s)",
                   (uuid.uuid4().hex[:12], "sheet", sheet, json.dumps(values), "queued_demo", time.time()))
     return {"status": "queued", "mode": "demo", "sheet": sheet, "values": values}
 
@@ -155,7 +124,7 @@ TOOLS: dict[str, Tool] = {
          "required": ["table"], "additionalProperties": False}), sql_describe),
     "sql_query": Tool(ToolSpec(
         "sql_query",
-        "Read-only SQLite SELECT query chalao. Totals ke liye SUM/COUNT/GROUP BY use karo, poori rows mat mangao. "
+        "Read-only PostgreSQL SELECT query chalao (warehouse schema). Totals ke liye SUM/COUNT/GROUP BY use karo, poori rows mat mangao. "
         f"Max {SQL_ROW_LIMIT} rows wapas aati hain. Error aaye to query theek karke dobara chalao.",
         {"type": "object", "properties": {"sql": {"type": "string", "description": "SELECT ya WITH query"}},
          "required": ["sql"], "additionalProperties": False}), sql_query),

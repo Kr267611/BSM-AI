@@ -13,6 +13,8 @@ apps/
     app/router.py   sawaal ka type -> tier -> model
     app/orchestrator.py  agent loop: LLM -> tools -> approval -> jawab (SSE events)
     app/tools.py    sql_list_tables, sql_describe, sql_query, docs_search, wa_send, sheet_append_row
+    app/db.py       Postgres pool + agent ke liye read-only SQL (sirf warehouse schema)
+    app/rag.py      documents: full-text + pgvector hybrid search
     app/seed.py     sample warehouse (fake BSM data) jab tak asli ERP sync nahi juda
     sample_docs/    sample SOP/policy documents
   web/   Next.js frontend
@@ -30,13 +32,21 @@ docs/MODEL-PLAN.md
 
 Zaroorat: Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 20+.
 
-Backend (port 8000):
+Database (Postgres 16 + pgvector), pehle terminal mein. Kuch install nahi karna; ye Python 3.12 pe chalta hai aur `DATABASE_URL` print karta hai:
+
+```powershell
+cd apps/api; uv run --no-project --python 3.12 --with pgserver scripts/local_postgres.py
+```
+
+Wo URL `apps/api/.env` mein `DATABASE_URL=` ke aage daalo. Phir backend (port 8000), doosre terminal mein:
 
 ```powershell
 cd apps/api; uv sync; uv run uvicorn app.main:app --port 8000 --reload
 ```
 
-Frontend (port 3000), doosre terminal mein:
+Pehli baar chalne pe backend khud tables aur sample warehouse bana deta hai.
+
+Frontend (port 3000), teesre terminal mein:
 
 ```powershell
 cd apps/web; npm install; npm run dev
@@ -62,8 +72,9 @@ Company ke Render (backend) + Vercel (frontend) account pe: [docs/DEPLOY.md](doc
 | Hissa | Halat |
 |---|---|
 | Multi-model providers + router + agent loop + approvals | Asli (key daalte hi) |
-| SQL tools (read-only) | Asli, par sample SQLite warehouse pe |
-| Documents search | Keyword search, sample docs pe (aage pgvector hybrid search) |
+| Database | Postgres + pgvector (Render); app data `public` mein, ERP data `warehouse` schema mein |
+| SQL tools (read-only) | Asli, par sample warehouse data pe |
+| Documents search | Keyword + pgvector hybrid; meaning wali search ke liye `GEMINI_API_KEY` ya `OPENAI_API_KEY` chahiye |
 | WhatsApp / Sheets write | Demo: outbox table mein save hota hai, bhejta nahi |
 | Reports / Business Watch | "Abhi chalao" se chalte hain; cron scheduler baaki |
 | Login | Ek shared password (`APP_PASSWORD`) |
@@ -71,9 +82,9 @@ Company ke Render (backend) + Vercel (frontend) account pe: [docs/DEPLOY.md](doc
 
 ## Aage (plan ke 12 hafte ke hisaab se)
 
-1. Decent ERP export → Postgres (Supabase) sync; SQLite hatao.
+1. Decent ERP export → `warehouse` schema mein sync job (sample data hatao).
 2. 50 eval sawaal + expected answers; har change pe eval script.
 3. Google Sheets (FMS) plugin + master mapping table (doer/party IDs).
 4. Orchestrator ko LangGraph pe le jaana (checkpoints, resume after approval).
 5. WhatsApp Cloud API (utility templates) + follow-up engine.
-6. Langfuse tracing, login + roles, deploy (Render + Vercel + Supabase Mumbai).
+6. Langfuse tracing, alag-alag user + roles, rate limiting.

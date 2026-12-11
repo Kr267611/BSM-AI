@@ -1,25 +1,33 @@
-# Render Blueprint for the backend (FastAPI agent).
+# Render Blueprint: backend (FastAPI agent) + Postgres (with pgvector).
 # Render dashboard -> New -> Blueprint -> pick this GitHub repo.
 # Values marked "sync: false" are asked for once in the dashboard; they never live in git.
+databases:
+  - name: bsm-db
+    # no plan given = Render's smallest paid plan (0.1c-256mb); change it in the dashboard later
+    region: singapore
+    databaseName: bsm
+    user: bsm
+    postgresMajorVersion: "16"
+    diskSizeGB: 1
+    ipAllowList: []            # only Render services can connect (no internet access)
+
 services:
   - type: web
     name: bsm-ai-api
     runtime: python
-    region: singapore
-    plan: starter            # a persistent disk needs a paid plan
+    region: singapore          # same region as the database: required for the internal URL
+    plan: starter
     rootDir: apps/api
-    buildCommand: pip install uv && uv sync --frozen
-    startCommand: uv run --frozen uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --frozen --no-dev uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
-    disk:
-      name: bsm-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.8"
-      - key: DATA_DIR
-        value: /var/data
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bsm-db
+          property: connectionString
       - key: APP_PASSWORD
         sync: false
       - key: APP_SECRET
@@ -30,6 +38,8 @@ services:
         sync: false
       - key: XAI_API_KEY
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false            # for document search embeddings (or set OPENAI_API_KEY instead)
       - key: COMPANY_NAME
         value: BHASKAR SILK MILLS
       - key: MONTHLY_BUDGET_INR
