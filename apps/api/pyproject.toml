@@ -1,0 +1,16 @@
+[project]
+name = "bsm-ai-api"
+version = "0.1.0"
+description = "BSM AI Business Agent: multi-model orchestrator API"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-dotenv>=1.0",
+    "anthropic>=1.0",
+    "openai>=1.50",
+    "google-genai>=1.20",
+]
+
+[tool.uv]
+package = false

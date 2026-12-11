@@ -1,0 +1,141 @@
+import type { AgentEvent, Provider, RunSummary, SqlResult } from "./api";
+
+export type LlmStep = {
+  kind: "llm";
+  step: number;
+  model: string;
+  thinking: string;
+  text: string;
+  cost_inr: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  notes: string[];
+};
+
+export type ToolStep = {
+  kind: "tool";
+  step: number;
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  needs_approval: boolean;
+  status: "running" | "ok" | "error";
+  result?: Record<string, unknown>;
+  rows?: number;
+  ms?: number;
+  error?: string;
+};
+
+export type ApprovalStep = {
+  kind: "approval";
+  approval_id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  summary: string;
+  decision?: string;
+};
+
+export type StepItem = LlmStep | ToolStep | ApprovalStep;
+
+export type Route = Extract<AgentEvent, { type: "route" }>;
+
+export type Turn = {
+  key: string;
+  role: "user" | "assistant";
+  text: string;
+  status: "running" | "done" | "error";
+  route?: Route;
+  steps: StepItem[];
+  summary?: RunSummary;
+  messageId?: string;
+  thinkingStep?: number; // step currently waiting on the model
+};
+
+export function newAssistantTurn(key: string): Turn {
+  return { key, role: "assistant", text: "", status: "running", steps: [] };
+}
+
+/** One reducer for both live streaming and restoring a saved chat. */
+export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
+  switch (ev.type) {
+    case "route":
+      return { ...turn, route: ev };
+    case "step_start":
+      return { ...turn, thinkingStep: ev.step };
+    case "llm":
+      return {
+        ...turn,
+        thinkingStep: undefined,
+        steps: [
+          ...turn.steps,
+          {
+            kind: "llm",
+            step: ev.step,
+            model: ev.model,
+            thinking: ev.thinking,
+            text: ev.text,
+            cost_inr: ev.cost_inr,
+            input_tokens: ev.input_tokens,
+            cached_tokens: ev.cached_tokens,
+            output_tokens: ev.output_tokens,
+            notes: ev.notes ?? [],
+          },
+        ],
+      };
+    case "tool_call":
+      return {
+        ...turn,
+        steps: [
+          ...turn.steps,
+          { kind: "tool", step: ev.step, id: ev.id, name: ev.name, input: ev.input, needs_approval: ev.needs_approval, status: "running" },
+        ],
+      };
+    case "tool_result":
+      return {
+        ...turn,
+        steps: turn.steps.map((s) =>
+          s.kind === "tool" && s.id === ev.id
+            ? { ...s, status: ev.ok ? "ok" : "error", result: ev.result, rows: ev.rows, ms: ev.ms, error: ev.error }
+            : s,
+        ),
+      };
+    case "approval_required":
+      return {
+        ...turn,
+        steps: [...turn.steps, { kind: "approval", approval_id: ev.approval_id, tool: ev.tool, input: ev.input, summary: ev.summary }],
+      };
+    case "approval_result":
+      return {
+        ...turn,
+        steps: turn.steps.map((s) => (s.kind === "approval" && s.approval_id === ev.approval_id ? { ...s, decision: ev.decision } : s)),
+      };
+    case "answer":
+      return { ...turn, text: ev.text };
+    case "error":
+      return { ...turn, text: ev.message, status: "error", thinkingStep: undefined };
+    case "done":
+      return { ...turn, summary: ev, status: turn.status === "error" ? "error" : "done", messageId: ev.message_id, thinkingStep: undefined };
+    default:
+      return turn;
+  }
+}
+
+export function lastSqlResult(turn: Turn): SqlResult | null {
+  for (let i = turn.steps.length - 1; i >= 0; i--) {
+    const s = turn.steps[i];
+    if (s.kind === "tool" && s.name === "sql_query" && s.status === "ok" && s.result && "columns" in s.result) {
+      return s.result as unknown as SqlResult;
+    }
+  }
+  return null;
+}
+
+export function pendingApproval(turn: Turn): ApprovalStep | null {
+  const a = turn.steps.find((s): s is ApprovalStep => s.kind === "approval" && !s.decision);
+  return a ?? null;
+}
+
+export function providerOf(turn: Turn): Provider {
+  return turn.route?.provider ?? "demo";
+}

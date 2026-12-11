@@ -1,0 +1,134 @@
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    let detail = `${res.status}`;
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {}
+    throw new Error(String(detail));
+  }
+  return res.json() as Promise<T>;
+}
+
+export const post = <T = unknown>(path: string, body?: unknown) =>
+  api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+export const put = <T = unknown>(path: string, body: unknown) =>
+  api<T>(path, { method: "PUT", body: JSON.stringify(body) });
+export const patch = <T = unknown>(path: string, body: unknown) =>
+  api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+export const del = <T = unknown>(path: string) => api<T>(path, { method: "DELETE" });
+
+// ---- types ------------------------------------------------------------------
+
+export type Provider = "anthropic" | "openai" | "xai" | "gemini" | "demo";
+
+export type ModelInfo = {
+  id: string;
+  provider: Provider;
+  label: string;
+  tier: "fast" | "main" | "power" | "any";
+  input_usd: number;
+  output_usd: number;
+  cache_read_usd: number | null;
+  about: string;
+  has_key: boolean;
+  enabled: boolean;
+  usage_30d: { calls: number; input_tokens: number; output_tokens: number; cost_inr: number };
+};
+
+export type ModelsResponse = {
+  models: ModelInfo[];
+  routing: Record<string, "fast" | "main" | "power">;
+  tiers: Record<string, string[]>;
+  usd_inr: number;
+};
+
+export type SqlResult = { columns: string[]; rows: unknown[][]; row_count: number; truncated?: boolean; sql?: string };
+
+export type AgentEvent =
+  | { type: "conversation"; conversation_id: string }
+  | { type: "route"; intent: string; complex: boolean; router: string; model: string; model_label: string; provider: Provider; reason: string }
+  | { type: "step_start"; step: number; model: string }
+  | { type: "llm"; step: number; model: string; thinking: string; text: string; input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: number; notes: string[] }
+  | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown>; needs_approval: boolean }
+  | { type: "tool_result"; id: string; ok: boolean; result?: Record<string, unknown>; rows?: number; ms?: number; error?: string }
+  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string }
+  | { type: "approval_result"; approval_id: string; decision: string }
+  | { type: "answer"; text: string }
+  | { type: "error"; message: string }
+  | { type: "done"; steps: number; rows_read: number; seconds: number; cost_inr: number; input_tokens: number; output_tokens: number; models: string[]; message_id: string };
+
+export type RunSummary = Extract<AgentEvent, { type: "done" }>;
+
+/** POST /api/chat and read the Server-Sent Events stream. */
+export async function streamChat(
+  body: { message: string; conversation_id?: string | null; model: string },
+  onEvent: (ev: AgentEvent) => void,
+  signal?: AbortSignal,
+) {
+  const res = await fetch(`${API_URL}/api/chat`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(`Server ne jawab nahi diya (${res.status})`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const chunk = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const line = chunk.split("\n").find((l) => l.startsWith("data: "));
+      if (line) onEvent(JSON.parse(line.slice(6)) as AgentEvent);
+    }
+  }
+}
+
+// ---- formatting ---------------------------------------------------------------
+
+export function inr(v: number, digits = 2) {
+  if (v === 0) return "₹0";
+  if (Math.abs(v) < 1) return `₹${v.toFixed(Math.max(digits, 3))}`;
+  return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: digits })}`;
+}
+
+export function compact(n: number) {
+  return n.toLocaleString("en-IN", { notation: "compact", maximumFractionDigits: 1 });
+}
+
+export function timeAgo(ts: number) {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "abhi";
+  if (s < 3600) return `${Math.floor(s / 60)} min pehle`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ghante pehle`;
+  return `${Math.floor(s / 86400)} din pehle`;
+}
+
+export const PROVIDER_COLOR: Record<Provider, string> = {
+  anthropic: "var(--p-anthropic)",
+  openai: "var(--p-openai)",
+  xai: "var(--p-xai)",
+  gemini: "var(--p-gemini)",
+  demo: "var(--p-demo)",
+};
+
+export const PROVIDER_NAME: Record<Provider, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  xai: "xAI",
+  gemini: "Google",
+  demo: "Demo",
+};
