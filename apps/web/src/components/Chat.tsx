@@ -361,7 +361,7 @@ function Composer(props: { value: string; onChange: (v: string) => void; onSend:
         <textarea
           id="composer"
           ref={ref}
-          rows={props.centered ? 2 : 1}
+          rows={1}
           value={props.value}
           onChange={(e) => props.onChange(e.target.value)}
           onKeyDown={(e) => {
@@ -371,7 +371,7 @@ function Composer(props: { value: string; onChange: (v: string) => void; onSend:
             }
           }}
           placeholder="Ask anything…"
-          className="max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none md:text-[15px] placeholder:text-ink-3"
+          className={`max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none placeholder:text-ink-3 md:text-[15px] ${props.centered ? "md:min-h-[64px]" : ""}`}
         />
         {props.running ? (
           <button onClick={props.onStop} aria-label="Stop" className="grid size-10 place-items-center rounded-xl bg-ink text-paper hover:bg-ink-2">

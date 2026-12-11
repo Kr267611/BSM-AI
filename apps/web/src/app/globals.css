@@ -95,6 +95,10 @@ body {
   outline-offset: 2px;
   border-radius: 6px;
 }
+/* The chat box shows focus on its outer frame, so the text area itself draws no second ring. */
+#composer:focus-visible {
+  outline: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,
