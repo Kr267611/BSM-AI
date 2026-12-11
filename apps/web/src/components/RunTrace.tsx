@@ -176,7 +176,7 @@ function ToolRow({ step, color }: { step: ToolStep; color: string }) {
         {show && (
           <div className="mt-2 space-y-2">
             {sql && (
-              <pre className="scroll-thin overflow-x-auto rounded-md bg-indigo-deep px-3 py-2 text-[12px] leading-relaxed text-white/90">
+              <pre className="scroll-thin overflow-x-auto rounded-md bg-night px-3 py-2 text-[12px] leading-relaxed text-white/90">
                 {sql}
               </pre>
             )}

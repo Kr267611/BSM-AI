@@ -40,7 +40,7 @@ export function BotMark({ bot, size = 20 }: { bot: Pick<Bot, "name" | "color">; 
   return (
     <span
       aria-hidden
-      className="grid flex-none place-items-center rounded-[6px] font-semibold text-indigo-deep"
+      className="grid flex-none place-items-center rounded-[6px] font-semibold text-night"
       style={{ width: size, height: size, background: bot.color, fontSize: size * 0.55 }}
     >
       {bot.name.slice(0, 1).toUpperCase()}
@@ -62,7 +62,7 @@ function BotList() {
             href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`}
             title={b.description}
             className={`flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
-              current === b.id ? "bg-white/12 text-white" : "text-white/80 hover:bg-white/6 hover:text-white"
+              current === b.id ? "bg-indigo/20 text-white ring-1 ring-indigo/50 ring-inset" : "text-white/75 hover:bg-white/6 hover:text-white"
             }`}
           >
             <BotMark bot={b} />
@@ -99,8 +99,8 @@ function ConversationList() {
 
   if (offline)
     return (
-      <p className="px-3 py-2 text-[13px] leading-snug text-white/60">
-        API se connect nahi hua. <code className="text-white/80">apps/api</code> chalu karo (port 8000).
+      <p className="px-3 py-2 text-[13px] leading-snug text-white/55">
+        Server se connect nahi hua. Thodi der baad page refresh karo.
       </p>
     );
   if (!convs.length) return <p className="px-3 py-2 text-[13px] text-white/50">Abhi koi chat nahi.</p>;
@@ -115,7 +115,7 @@ function ConversationList() {
             href={`/?c=${c.id}`}
             title={bot ? `${bot.name}: ${c.title}` : c.title}
             className={`flex items-center gap-2 rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
-              active === c.id ? "bg-white/12 text-white" : "text-white/70 hover:bg-white/6 hover:text-white"
+              active === c.id ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/6 hover:text-white"
             }`}
           >
             {bot && <span aria-hidden className="size-2 flex-none rounded-full" style={{ background: bot.color }} />}
@@ -142,22 +142,22 @@ export function Sidebar() {
   const pathname = usePathname();
   if (pathname === "/login") return null;
   return (
-    <aside className="flex w-[264px] flex-none flex-col bg-indigo-deep text-white">
+    <aside className="flex w-[264px] flex-none flex-col border-r border-white/5 bg-night text-white">
       <div className="px-4 pt-5 pb-4">
         <Link href="/" className="flex items-center gap-2.5">
           <Loom />
           <span className="text-[17px] font-semibold tracking-tight">BSM AI</span>
         </Link>
-        <p className="mt-3 rounded-md bg-white/8 px-3 py-2 text-[12.5px] leading-tight text-white/75">
+        <p className="mt-3 rounded-lg border border-white/8 bg-night-2 px-3 py-2 text-[12px] leading-tight text-white/50">
           Company
-          <span className="mt-0.5 block text-[13.5px] font-semibold text-white">Bhaskar Silk Mills</span>
+          <span className="mt-0.5 block text-[13.5px] font-semibold text-white/95">Bhaskar Silk Mills</span>
         </p>
       </div>
 
       <div className="px-3">
         <Link
           href="/"
-          className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-[14px] font-semibold text-indigo-deep hover:bg-white/90"
+          className="flex items-center gap-2 rounded-lg bg-indigo px-3 py-2 text-[14px] font-semibold text-white shadow-[0_1px_0_rgba(255,255,255,0.12)_inset] hover:bg-indigo-deep"
         >
           <MessageSquarePlus size={16} /> Naya sawaal
         </Link>
@@ -169,7 +169,7 @@ export function Sidebar() {
         </Suspense>
       </nav>
 
-      <nav className="mt-3 border-t border-white/10 px-3 pt-3" aria-label="Main">
+      <nav className="mt-3 border-t border-white/8 px-3 pt-3" aria-label="Main">
         <ul className="space-y-0.5">
           {NAV.map(({ href, label, icon: Icon }) => {
             const on = pathname.startsWith(href);
@@ -177,11 +177,14 @@ export function Sidebar() {
               <li key={href}>
                 <Link
                   href={href}
-                  className={`flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
-                    on ? "bg-white/12 text-white" : "text-white/75 hover:bg-white/6 hover:text-white"
+                  aria-current={on ? "page" : undefined}
+                  className={`relative flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
+                    on
+                      ? "bg-white/8 text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-indigo"
+                      : "text-white/65 hover:bg-white/6 hover:text-white"
                   }`}
                 >
-                  <Icon size={16} className="opacity-80" />
+                  <Icon size={16} className={on ? "text-[#6f9cf0]" : "opacity-75"} />
                   {label}
                 </Link>
               </li>
@@ -191,7 +194,7 @@ export function Sidebar() {
       </nav>
 
       <div className="mt-5 flex min-h-0 flex-1 flex-col">
-        <p className="flex items-center gap-2 px-6 pb-1.5 text-[12.5px] text-white/50">
+        <p className="flex items-center gap-2 px-6 pb-1.5 text-[12.5px] text-white/40">
           <LayoutGrid size={13} /> Pichhli chats
         </p>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-4">
@@ -219,7 +222,7 @@ function LogoutButton() {
         setToken("");
         window.location.href = "/login";
       }}
-      className="mx-3 mb-3 flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] text-white/60 hover:bg-white/6 hover:text-white"
+      className="mx-3 mb-3 flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] text-white/50 hover:bg-white/6 hover:text-white"
     >
       <LogOut size={16} className="opacity-80" /> Logout
     </button>
@@ -232,9 +235,9 @@ export function Loom() {
     <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
       <rect width="26" height="26" rx="7" fill="#fff" />
       {[8, 13, 18].map((x) => (
-        <line key={x} x1={x} y1="5" x2={x} y2="21" stroke="#182157" strokeWidth="2" strokeLinecap="round" />
+        <line key={x} x1={x} y1="5" x2={x} y2="21" stroke="#030407" strokeWidth="2" strokeLinecap="round" />
       ))}
-      <path d="M5 13 Q8 10 10.5 13 T15.5 13 T21 13" stroke="#b07d0c" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+      <path d="M5 13 Q8 10 10.5 13 T15.5 13 T21 13" stroke="#1558c9" strokeWidth="2.2" fill="none" strokeLinecap="round" />
     </svg>
   );
 }

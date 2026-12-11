@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, BadgeCheck, Copy, Square, Table2, ThumbsDown, ThumbsUp } from "lucide-react";
-import { api, post, streamChat, DEFAULT_BOT, type AgentEvent, type Bot, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { api, post, streamChat, API_URL, DEFAULT_BOT, type AgentEvent, type Bot, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
 import { applyEvent, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
 import { ModelPicker } from "./ModelPicker";
@@ -157,7 +157,9 @@ export function Chat() {
         <div className="mx-auto max-w-[860px] px-6 pt-8 pb-6">
           {offline && (
             <p className="mb-6 rounded-lg border border-bad/30 bg-bad-soft px-4 py-3 text-[14px] text-bad">
-              API (http://localhost:8000) se connect nahi hua. <code>apps/api</code> folder mein server chalu karo, phir page refresh karo.
+              {API_URL.includes("localhost")
+                ? "API (http://localhost:8000) se connect nahi hua. apps/api folder mein server chalu karo, phir page refresh karo."
+                : "Server se connect nahi ho paaya. Server kuch der khaali rehne pe so jaata hai aur jaagne mein lagbhag 1 minute lagta hai. Thodi der baad page refresh karo."}
             </p>
           )}
           {empty ? (
@@ -350,7 +352,7 @@ function Composer(props: { value: string; onChange: (v: string) => void; onSend:
               props.onSend();
             }
           }}
-          placeholder="Hinglish mein puchho, jaise “is mahine kitne PO direct gaye?”"
+          placeholder="Apna sawaal likho: English, Hindi ya Hinglish. Jaise “is mahine kitne PO direct gaye?”"
           className="max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[15px] outline-none placeholder:text-ink-3"
         />
         {props.running ? (

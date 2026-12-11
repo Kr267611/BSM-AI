@@ -2,21 +2,24 @@
 
 /*
   BSM AI — design tokens
-  Palette comes from the mill: indigo vat (primary), undyed greige paper,
-  zari gold, mordant teal, madder red. Provider colors are a validated
+  Palette: midnight black (#030407) for the sidebar, electric cobalt blue
+  (#1558C9) for every action, a cool light paper for data. Teal, amber and
+  red stay for status only. Provider colors are a validated
   categorical set (colorblind-safe, always shown with a text label).
 */
 :root {
-  --paper: #f3f4f6;
+  --paper: #f4f6fa;
   --surface: #ffffff;
-  --ink: #151a2d;
-  --ink-2: #4a5068;
-  --ink-3: #767c95;
-  --line: #dfe2ea;
-  --line-strong: #c6cbd8;
-  --indigo: #2b3a8f;
-  --indigo-soft: #e8ebf7;
-  --indigo-deep: #182157;
+  --ink: #111827;
+  --ink-2: #4b5468;
+  --ink-3: #737b8f;
+  --line: #e1e5ee;
+  --line-strong: #c7cede;
+  --indigo: #1558c9;
+  --indigo-soft: #e7effc;
+  --indigo-deep: #0f45a3;
+  --night: #030407;
+  --night-2: #0d0f14;
   --ok: #12806f;
   --ok-soft: #e3f3ef;
   --attn: #b45f06;
@@ -42,6 +45,8 @@
   --color-indigo: var(--indigo);
   --color-indigo-soft: var(--indigo-soft);
   --color-indigo-deep: var(--indigo-deep);
+  --color-night: var(--night);
+  --color-night-2: var(--night-2);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
   --color-attn: var(--attn);

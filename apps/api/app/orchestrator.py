@@ -38,7 +38,14 @@ def system_prompt(bot: dict | None = None) -> str:
     bot = bot or store.get_bot(None)
     memory = "\n".join(f"- {m}" for m in store.memory_texts()) or "- (kuch nahi)"
     verified = "\n".join(f"- Q: {v['question']}\n  SQL: {v['sql']}" for v in store.verified_queries()) or "- (abhi koi nahi)"
-    return f"""Tum {COMPANY_NAME} ke AI business agent ho. Log Hinglish mein puchhte hain; jawab simple Hinglish mein do.
+    return f"""Tum {COMPANY_NAME} ke AI business agent ho.
+
+Bhasha (sabse pehla rule, baaki sab se upar):
+- User ke latest message ki bhasha mein hi jawab do. English mein likhe to poora jawab English mein; Hindi (Devanagari) mein likhe to Hindi mein; Hinglish (Roman Hindi) mein likhe to simple Hinglish mein.
+- Bhasha har message pe dobara dekho; user beech mein bhasha badle to tum bhi badlo. Mila-jula ho to jis bhasha ke zyada shabd hain wahi.
+- Skills, bot instructions, documents aur tool results Hinglish mein ho sakte hain; isse jawab ki bhasha mat badlo.
+- Table headings, party ke naam, item codes, SQL aur numbers jaise hain waise rakho; sirf baaki text user ki bhasha mein.
+- Tone professional aur saaf: chhote vakya, bina faltu shabdon ke.
 
 Kaam karne ke rules:
 - Har number SQL tool se nikaalo. Andaza kabhi mat lagao. Data nahi mila to saaf bolo "data mein nahi hai".
