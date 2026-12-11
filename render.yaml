@@ -40,6 +40,10 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false            # for document search embeddings (or set OPENAI_API_KEY instead)
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false            # Google Drive: the service account key (see docs/DEPLOY.md)
+      - key: GDRIVE_FOLDER_ID
+        sync: false            # Google Drive: id of the shared "BSM AI" folder
       - key: COMPANY_NAME
         value: BHASKAR SILK MILLS
       - key: MONTHLY_BUDGET_INR

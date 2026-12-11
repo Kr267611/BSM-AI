@@ -47,9 +47,24 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
 
-def _plan(question: str) -> tuple[str, list[tuple[str, dict, str]]]:
+def _sheet_pending_sql(system: str) -> str | None:
+    """If a synced FMS sheet table (with planned/actual/doer columns) is listed in the prompt, query it."""
+    for table, cols in re.findall(r"^- (sheet_\w+) <- .*?Columns: (.*)$", system, re.M):
+        names = set(re.findall(r"(\w+) (?:DATE|TIMESTAMP|TEXT|NUMERIC|BOOLEAN|INTEGER) \[", cols))
+        if {"planned", "actual", "doer"} <= names:
+            hod = "hod" if "hod" in names else "'' AS hod"
+            group = "doer, hod" if "hod" in names else "doer"
+            return (f"SELECT doer, {hod},\n  COUNT(*) AS pending_tasks,\n  MAX(CURRENT_DATE - planned::date) AS max_days_late\n"
+                    f"FROM {table}\nWHERE actual IS NULL AND planned < CURRENT_DATE\nGROUP BY {group}\n"
+                    "ORDER BY pending_tasks DESC")
+    return None
+
+
+def _plan(question: str, system: str = "", tool_names: set[str] = frozenset()) -> tuple[str, list[tuple[str, dict, str]]]:
     w = _words(question)
     wants_send = bool(w & {"whatsapp", "reminder", "bhejo", "send", "remind"})
+    if w & {"drive", "folder", "files", "file"} and "gdrive__drive_list" in tool_names:
+        return "drive", [("gdrive__drive_list", {}, "Google Drive ke shared folder ki files dekhta hoon.")]
     if w & {"policy", "sop", "niyam", "rule", "rules", "contract", "document", "terms", "dispatch"}:
         return "docs", [("docs_search", {"query": question}, "Company documents mein dhoondhta hoon.")]
     if w & {"po", "purchase", "quotation", "pricing", "route", "routes", "indent"}:
@@ -59,9 +74,15 @@ def _plan(question: str) -> tuple[str, list[tuple[str, dict, str]]]:
             ("sql_query", {"sql": PO_ROUTE_SQL}, "Ab har PO line ko teen routes mein baant ke ginta hoon."),
         ]
     if w & {"pending", "fms", "late", "follow", "followup", "doer", "task", "tasks"}:
-        steps = [("sql_query", {"sql": PENDING_SQL}, "FMS mein planned date nikal gayi aur actual khali hai, wo tasks nikaalta hoon.")]
+        sheet_sql = _sheet_pending_sql(system)
+        if sheet_sql:
+            steps = [("sql_query", {"sql": sheet_sql}, "FMS Google Sheet (synced table) mein planned date nikal gayi aur actual khali hai, wo tasks nikaalta hoon.")]
+        else:
+            steps = [("sql_query", {"sql": PENDING_SQL}, "FMS mein planned date nikal gayi aur actual khali hai, wo tasks nikaalta hoon.")]
         if wants_send:
             steps.append(("wa_send", None, "Ab late doers ko WhatsApp reminder bhejne ke liye approval maangta hoon."))
+        if "- fms:" in system and "skill_read" in tool_names:
+            steps.insert(0, ("skill_read", {"skill": "fms"}, "Pehle company ki FMS skill (Rahul Jain method) padhta hoon."))
         return "pending", steps
     if w & {"outstanding", "payment", "due", "overdue", "receivable", "party", "parties"}:
         return "outstanding", [("sql_query", {"sql": OUTSTANDING_SQL}, "90 din se zyada overdue invoices party-wise nikaalta hoon.")]
@@ -88,7 +109,8 @@ class DemoProvider:
         after = messages[last_user + 1:]
         done_calls = [tc for m in after if m["role"] == "assistant" for tc in m.get("tool_calls", [])]
         results = [r for m in after if m["role"] == "tool" for r in m["results"]]
-        kind, plan = _plan(question)
+        kind, plan = _plan(question, system, {t.name for t in tools})
+        plan = [p for p in plan if p[0] in {t.name for t in tools}]
         usage = Usage(input_tokens=1800 + 400 * len(after), output_tokens=120)
 
         if len(done_calls) < len(plan):
@@ -98,7 +120,8 @@ class DemoProvider:
                 for r in results:
                     try:
                         data = json.loads(r["content"])
-                        doers = [row[0] for row in data.get("rows", [])][:5]
+                        if data.get("rows"):
+                            doers = [row[0] for row in data["rows"]][:5]
                     except (json.JSONDecodeError, KeyError, IndexError):
                         pass
                 args = {
@@ -138,8 +161,8 @@ class DemoProvider:
             rows = sql_res.get("rows", [])
             total = sum(r[2] for r in rows)
             text = f"Abhi **{total} FMS tasks** pending hain (planned date nikal gayi, actual khali). Doer-wise:\n\n" + _table(sql_res)
-            if len(parsed) > 1:
-                action = parsed[-1]
+            action = parsed[-1] if parsed and "columns" not in parsed[-1] and "skill" not in parsed[-1] else None
+            if action:
                 if action.get("status") == "cancelled":
                     text += "\nAapne WhatsApp reminder **cancel** kiya, isliye koi message nahi gaya."
                 else:
@@ -147,6 +170,13 @@ class DemoProvider:
             else:
                 text += "\nChaho to bolo \"inhe WhatsApp reminder bhejo\", main approval ke liye card dikhaunga."
             return text
+        if kind == "drive":
+            files = last.get("files", [])
+            if not files:
+                return "Shared Google Drive folder mein abhi koi file nahi mili."
+            lines = [f"| {f['name']} | {f['type']} | {f['path']} |" for f in files[:20]]
+            return (f"Shared Drive folder mein **{last.get('count', len(files))} files** hain:\n\n| File | Type | Folder path |\n|---|---|---|\n"
+                    + "\n".join(lines) + "\n\nDocs/PDF document search mein judte hain; FMS jaisi sheet Plugins page se table mein sync hoti hai.")
         if kind == "outstanding":
             return "90 din se zyada overdue parties (sabse zyada outstanding pehle):\n\n" + _table(last) + \
                 "\nSalesman column se pata chalega kisko follow-up karna hai."
@@ -154,7 +184,7 @@ class DemoProvider:
             hits = last.get("results", [])
             if not hits:
                 return "Ye baat company documents mein nahi mili."
-            lines = [f"- {h['text']} *(source: {h['source']}, {h['section']})*" for h in hits[:3]]
+            lines = [f"- {h['text']} *(source: {h['source']}{', ' + h['section'] if h['section'] else ''})*" for h in hits[:3]]
             return "Documents mein ye mila:\n\n" + "\n".join(lines)
         return (
             "Main BSM ka business agent hoon (abhi **Demo mode** mein, kyunki koi API key set nahi hai). "

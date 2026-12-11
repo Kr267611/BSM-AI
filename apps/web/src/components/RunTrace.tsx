@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, Database, FileSearch, MessageCircle, Sheet, Table, Brain } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, Database, FileSearch, FileText, FolderOpen, MessageCircle, Plug, Sheet, Table, Brain } from "lucide-react";
 import { PROVIDER_COLOR, inr } from "@/lib/api";
 import type { LlmStep, StepItem, ToolStep, Turn } from "@/lib/turns";
 import { DataTable } from "./DataTable";
@@ -12,8 +12,23 @@ const TOOL_LABEL: Record<string, { label: (i: Record<string, unknown>) => string
   sql_query: { label: () => "SQL query chalayi", icon: Database },
   docs_search: { label: (i) => `Documents mein dhoondha: “${String(i.query ?? "").slice(0, 60)}”`, icon: FileSearch },
   wa_send: { label: () => "WhatsApp message", icon: MessageCircle },
-  sheet_append_row: { label: (i) => `Sheet mein row: ${String(i.sheet ?? "")}`, icon: Sheet },
+  skill_read: { label: (i) => `Skill padhi: ${String(i.skill ?? "")}`, icon: BookOpen },
+  gdrive__drive_list: { label: () => "Google Drive folder ki files dekhi", icon: FolderOpen },
+  gdrive__drive_search: { label: (i) => `Drive mein dhoondha: “${String(i.query ?? "").slice(0, 60)}”`, icon: FolderOpen },
+  gdrive__drive_read_file: { label: () => "Drive file padhi", icon: FileText },
+  gdrive__sheet_info: { label: () => "Google Sheet ke tabs dekhe", icon: Sheet },
+  gdrive__sheet_read: { label: (i) => `Google Sheet padhi${i.tab ? `: ${String(i.tab)}` : ""}`, icon: Sheet },
+  gdrive__sheet_update_cells: { label: (i) => `Google Sheet mein likha: ${String(i.range ?? "")}`, icon: Sheet },
+  gdrive__sheet_append_row: { label: (i) => `Google Sheet mein nayi row: ${String(i.tab ?? "")}`, icon: Sheet },
 };
+
+/** Label for a tool step: known tools get Hinglish text, other MCP tools show "server: tool". */
+function toolMeta(name: string) {
+  const known = TOOL_LABEL[name];
+  if (known) return known;
+  const [server, tool] = name.split("__");
+  return tool ? { label: () => `${server}: ${tool}`, icon: Plug } : { label: () => name, icon: Database };
+}
 
 export function RunSummaryBar({ turn, open, onToggle }: { turn: Turn; open: boolean; onToggle: () => void }) {
   const s = turn.summary;
@@ -131,7 +146,7 @@ function LlmRow({ step, color }: { step: LlmStep; color: string }) {
 
 function ToolRow({ step, color }: { step: ToolStep; color: string }) {
   const [show, setShow] = useState(false);
-  const meta = TOOL_LABEL[step.name] ?? { label: () => step.name, icon: Database };
+  const meta = toolMeta(step.name);
   const Icon = meta.icon;
   const sql = typeof step.input.sql === "string" ? step.input.sql : null;
   const result = step.result as Record<string, unknown> | undefined;
@@ -182,15 +197,38 @@ function ToolRow({ step, color }: { step: ToolStep; color: string }) {
             )}
             {result && Array.isArray(result.results) && (
               <ul className="space-y-1.5">
-                {(result.results as { text: string; source: string; section: string }[]).map((r, i) => (
+                {(result.results as { text: string; source: string; section: string; link?: string }[]).map((r, i) => (
                   <li key={i} className="rounded-md bg-paper px-3 py-2 text-ink-2">
                     {r.text}
                     <span className="mt-0.5 block text-[12px] text-ink-3">
-                      {r.source} / {r.section}
+                      {r.link ? (
+                        <a href={r.link} target="_blank" rel="noreferrer" className="underline hover:text-indigo">
+                          {r.source}
+                        </a>
+                      ) : (
+                        r.source
+                      )}
+                      {r.section ? ` / ${r.section}` : ""}
                     </span>
                   </li>
                 ))}
               </ul>
+            )}
+            {result && typeof result.skill === "string" && (
+              <p className="rounded-md bg-paper px-3 py-2 text-ink-2">
+                “{String(result.name)}” ka poora tareeka padha ({String(result.text ?? "").length.toLocaleString("en-IN")} characters). Skills page pe dekh sakte ho.
+              </p>
+            )}
+            {result && Array.isArray(result.files) && (
+              <DataTable
+                columns={["file", "type", "folder path"]}
+                rows={(result.files as { name: string; type: string; path: string }[]).map((f) => [f.name, f.type, f.path])}
+              />
+            )}
+            {result && typeof result.text === "string" && !Array.isArray(result.results) && typeof result.skill !== "string" && (
+              <pre className="scroll-thin max-h-60 overflow-auto rounded-md bg-paper px-3 py-2 text-[12px] whitespace-pre-wrap text-ink-2">
+                {String(result.text).slice(0, 3000)}
+              </pre>
             )}
             {result && result.status !== undefined && !Array.isArray(result.columns) && (
               <p className="rounded-md bg-paper px-3 py-2 text-ink-2">{String(result.note ?? result.status)}</p>

@@ -1,39 +1,42 @@
-"""Tools the agent can call. Each tool is plain Python; later each group
-becomes its own MCP server (warehouse, docs, whatsapp, sheets) without
-changing the agent loop.
+"""Tools the agent can call: built-in Python tools plus every tool of the
+connected MCP servers (mcp_hub), filtered by enabled plugins and by bot.
 
 Safety is enforced here, not in the prompt:
   - SQL is read-only (READ ONLY transaction as a role that can only read the
     warehouse schema + statement timeout + SELECT/WITH only + row limit)
-  - write tools (wa_send, sheet_append_row) are marked needs_approval; the
-    orchestrator pauses for a human before running them
+  - write tools (wa_send, MCP tools not marked read-only) are marked
+    needs_approval; the orchestrator pauses for a human before running them
 """
 
+import asyncio
 import json
 import re
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Callable
+from typing import Awaitable, Callable
 
 import psycopg
 from psycopg import sql as psql
 
-from . import db, rag, store
+from . import db, mcp_hub, rag, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
+from .errors import ToolInputError
 from .llm.base import ToolSpec
 
 
 @dataclass
 class Tool:
     spec: ToolSpec
-    run: Callable[[dict], dict]
+    run: Callable[[dict], dict] | None  # sync tools run in a thread
     needs_approval: bool = False
-    plugin: str = "warehouse"
+    plugin: str | None = "warehouse"  # None = always on (no plugin switch)
+    arun: Callable[[dict], Awaitable[dict]] | None = None  # async tools (MCP)
 
-
-class ToolInputError(Exception):
-    pass
+    async def call(self, args: dict) -> dict:
+        if self.arun:
+            return await self.arun(args)
+        return await asyncio.to_thread(self.run, args)
 
 
 def sql_list_tables(_: dict) -> dict:
@@ -102,17 +105,22 @@ def wa_send(args: dict) -> dict:
             "note": "Demo mode: message outbox mein save hua, WhatsApp pe nahi gaya."}
 
 
-def sheet_append_row(args: dict) -> dict:
-    sheet = str(args.get("sheet", ""))
-    values = args.get("values") or []
-    if not sheet or not values:
-        raise ToolInputError("'sheet' aur 'values' dono chahiye")
-    store.execute("INSERT INTO outbox VALUES (%s,%s,%s,%s,%s,%s)",
-                  (uuid.uuid4().hex[:12], "sheet", sheet, json.dumps(values), "queued_demo", time.time()))
-    return {"status": "queued", "mode": "demo", "sheet": sheet, "values": values}
+def skill_read(args: dict) -> dict:
+    sid = str(args.get("skill", "")).strip()
+    sk = store.get_skill(sid)
+    if not sk:
+        names = ", ".join(s["id"] for s in store.skills()) or "koi nahi"
+        raise ToolInputError(f"Skill '{sid}' nahi mili. Maujood skills: {names}")
+    return {"skill": sk["id"], "name": sk["name"], "text": sk["content"]}
 
 
 TOOLS: dict[str, Tool] = {
+    "skill_read": Tool(ToolSpec(
+        "skill_read",
+        "Company ka likha hua kaam ka tareeka (skill) poora padho. System prompt mein 'Skills' list hai; "
+        "jab sawaal kisi skill ke kaam ka ho, jawab dene se pehle ye chalao.",
+        {"type": "object", "properties": {"skill": {"type": "string", "description": "Skill ki id, jaise fms"}},
+         "required": ["skill"], "additionalProperties": False}), skill_read, plugin=None),
     "sql_list_tables": Tool(ToolSpec(
         "sql_list_tables",
         "Warehouse (ERP + FMS ka synced data) ki saari tables aur unki row count. Naye sawaal pe pehle yahi dekho.",
@@ -142,20 +150,15 @@ TOOLS: dict[str, Tool] = {
             "template": {"type": "string", "description": "Template ka naam, jaise task_reminder"},
             "message": {"type": "string"}},
          "required": ["to", "message"], "additionalProperties": False}), wa_send, needs_approval=True, plugin="whatsapp"),
-    "sheet_append_row": Tool(ToolSpec(
-        "sheet_append_row",
-        "Google Sheet mein ek row jodo. Chalne se pehle user approval maanga jaata hai.",
-        {"type": "object", "properties": {
-            "sheet": {"type": "string", "description": "Sheet/tab ka naam"},
-            "values": {"type": "array", "items": {"type": "string"}}},
-         "required": ["sheet", "values"], "additionalProperties": False}),
-        sheet_append_row, needs_approval=True, plugin="google_sheets"),
 }
 
 
-def enabled_tools() -> list[Tool]:
+def enabled_tools(plugins: list[str] | None = None) -> list[Tool]:
+    """Tools of enabled plugins; `plugins` (a bot's list) narrows it further."""
     enabled = {r["id"] for r in store.rows("SELECT id FROM plugins WHERE enabled=1")}
-    return [t for t in TOOLS.values() if t.plugin in enabled]
+    if plugins is not None:
+        enabled &= set(plugins)
+    return [t for t in [*TOOLS.values(), *mcp_hub.agent_tools()] if t.plugin is None or t.plugin in enabled]
 
 
 def for_model(result: dict) -> str:
@@ -172,6 +175,8 @@ def rows_read(result: dict) -> int:
         return int(result["row_count"])
     if "sample_rows" in result:
         return len(result["sample_rows"])
-    if "results" in result:
+    if "results" in result and isinstance(result["results"], list):
         return len(result["results"])
+    if "files" in result and isinstance(result["files"], list):
+        return len(result["files"])
     return 0

@@ -12,16 +12,22 @@ apps/
     app/llm/        providers: anthropic, openai + xai (Grok), gemini, demo (bina key)
     app/router.py   sawaal ka type -> tier -> model
     app/orchestrator.py  agent loop: LLM -> tools -> approval -> jawab (SSE events)
-    app/tools.py    sql_list_tables, sql_describe, sql_query, docs_search, wa_send, sheet_append_row
+    app/tools.py    sql_list_tables, sql_describe, sql_query, docs_search, wa_send + MCP tools
+    app/mcp_hub.py  MCP client: Google Drive + Plugins page se jode servers
+    app/drive_sync.py  Drive docs -> search, chuni hui sheets -> warehouse.sheet_* tables
+    mcp_servers/gdrive.py  Google Drive / Sheets MCP server (sirf shared folder)
+    skills/*.md     built-in skills (kaam ke tareeke), jaise fms.md: Rahul Jain FMS method
     app/db.py       Postgres pool + agent ke liye read-only SQL (sirf warehouse schema)
     app/rag.py      documents: full-text + pgvector hybrid search
     app/seed.py     sample warehouse (fake BSM data) jab tak asli ERP sync nahi juda
     sample_docs/    sample SOP/policy documents
   web/   Next.js frontend
-    /            chat + steps + approval cards
+    /            chat + steps + approval cards (/?bot=fms = FMS Bot)
+    /bots        bots: instructions, plugins, model
+    /skills      skills: likhe hue tareeke jo har model (Claude, Grok, Gemini) padhta hai
     /models      models & routing
     /usage       budget aur kharcha
-    /plugins     connectors
+    /plugins     connectors, Google Drive sheets, MCP server jodo
     /reports     scheduled reports + Business Watch alerts
     /memory      preferences + verified queries
     /artifacts   saved tables (CSV)
@@ -75,7 +81,11 @@ Company ke Render (backend) + Vercel (frontend) account pe: [docs/DEPLOY.md](doc
 | Database | Postgres + pgvector (Render); app data `public` mein, ERP data `warehouse` schema mein |
 | SQL tools (read-only) | Asli, par sample warehouse data pe |
 | Documents search | Keyword + pgvector hybrid; meaning wali search ke liye `GEMINI_API_KEY` ya `OPENAI_API_KEY` chahiye |
-| WhatsApp / Sheets write | Demo: outbox table mein save hota hai, bhejta nahi |
+| Google Drive (MCP) | Asli: shared folder ke Docs/PDF search mein, chuni hui sheets SQL table; sheet mein likhna approval ke baad. Key na ho to `GDRIVE_SAMPLE=1` se sample folder |
+| Bots | Asli: BSM Agent + FMS Bot; Bots page se naye bot (instructions, plugins, model) |
+| Skills | Asli: FMS skill (Rahul Jain method) built-in; Skills page se nayi likho. Agent zaroorat pe `skill_read` se padhta hai, har provider ke saath |
+| Doosre MCP servers | Plugins page se HTTPS URL jodo; read-only tools seedha, baaki approval se |
+| WhatsApp | Demo: outbox table mein save hota hai, bhejta nahi |
 | Reports / Business Watch | "Abhi chalao" se chalte hain; cron scheduler baaki |
 | Login | Ek shared password (`APP_PASSWORD`) |
 | Alag-alag user, roles, row-level security | Baaki |
@@ -84,7 +94,7 @@ Company ke Render (backend) + Vercel (frontend) account pe: [docs/DEPLOY.md](doc
 
 1. Decent ERP export → `warehouse` schema mein sync job (sample data hatao).
 2. 50 eval sawaal + expected answers; har change pe eval script.
-3. Google Sheets (FMS) plugin + master mapping table (doer/party IDs).
+3. Master mapping table (doer/party IDs) taaki FMS doers ka WhatsApp number mile.
 4. Orchestrator ko LangGraph pe le jaana (checkpoints, resume after approval).
-5. WhatsApp Cloud API (utility templates) + follow-up engine.
+5. WhatsApp Cloud API (utility templates) + follow-up engine, ElevenLabs voice, office PC connector.
 6. Langfuse tracing, alag-alag user + roles, rate limiting.

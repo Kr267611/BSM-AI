@@ -3,13 +3,14 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, BadgeCheck, Copy, Square, Table2, ThumbsDown, ThumbsUp } from "lucide-react";
-import { api, post, streamChat, type AgentEvent, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { api, post, streamChat, DEFAULT_BOT, type AgentEvent, type Bot, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { useBots } from "@/lib/useBots";
 import { applyEvent, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
 import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
-import { CONVERSATIONS_CHANGED } from "./Sidebar";
+import { BotMark, CONVERSATIONS_CHANGED } from "./Sidebar";
 
 const SUGGESTIONS = [
   "PO lines ko quotation, rate-list aur direct PO routes mein baant ke dikhao",
@@ -25,6 +26,11 @@ export function Chat() {
   const params = useSearchParams();
   const router = useRouter();
   const convParam = params.get("c");
+  const botParam = params.get("bot");
+  const bots = useBots();
+  const [convBot, setConvBot] = useState<string | null>(null);
+  const botId = convParam ? (convBot ?? DEFAULT_BOT) : (botParam ?? DEFAULT_BOT);
+  const bot = bots.find((b) => b.id === botId);
 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
@@ -55,8 +61,9 @@ export function Chat() {
       return;
     }
     if (ownConv.current === convParam) return;
-    api<{ messages: StoredMessage[] }>(`/api/conversations/${convParam}`)
-      .then(({ messages }) => {
+    api<{ bot: string; messages: StoredMessage[] }>(`/api/conversations/${convParam}`)
+      .then(({ bot: b, messages }) => {
+        setConvBot(b);
         setTurns(
           messages.map((m) => {
             if (m.role === "user") return { key: m.id, role: "user", text: m.content, status: "done", steps: [] } as Turn;
@@ -86,9 +93,10 @@ export function Chat() {
       abort.current = new AbortController();
       try {
         await streamChat(
-          { message, conversation_id: convId.current, model },
+          { message, conversation_id: convId.current, model, bot: convId.current ? null : botId },
           (ev) => {
             if (ev.type === "conversation") {
+              setConvBot(ev.bot);
               if (convId.current !== ev.conversation_id) {
                 convId.current = ev.conversation_id;
                 ownConv.current = ev.conversation_id;
@@ -112,7 +120,7 @@ export function Chat() {
         }));
       }
     },
-    [model, router, running],
+    [model, router, running, botId],
   );
 
   function pickModel(id: string) {
@@ -126,6 +134,12 @@ export function Chat() {
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-line bg-surface/70 px-6 py-3 backdrop-blur">
         <div className="flex min-w-0 items-center gap-3">
+          {bot && (
+            <span className="flex flex-none items-center gap-1.5 text-[13px] font-medium text-ink-2" title={bot.description}>
+              <BotMark bot={bot} size={18} />
+              {bot.name}
+            </span>
+          )}
           <h1 className="truncate text-[15px] font-semibold">{empty ? "Naya sawaal" : turns[0]?.text}</h1>
           {health?.demo_mode && (
             <span
@@ -147,7 +161,7 @@ export function Chat() {
             </p>
           )}
           {empty ? (
-            <Welcome tables={tables} onPick={send} />
+            <Welcome tables={tables} onPick={send} bot={bot} />
           ) : (
             <div className="space-y-7">
               {turns.map((t) => (t.role === "user" ? <UserBubble key={t.key} text={t.text} /> : <AssistantTurn key={t.key} turn={t} question={questionFor(turns, t)} />))}
@@ -173,19 +187,33 @@ function questionFor(turns: Turn[], t: Turn) {
   return i > 0 ? turns[i - 1].text : "";
 }
 
-function Welcome({ tables, onPick }: { tables: { table: string; rows: number }[]; onPick: (q: string) => void }) {
+function Welcome({ tables, onPick, bot }: { tables: { table: string; rows: number }[]; onPick: (q: string) => void; bot?: Bot }) {
+  const special = bot && bot.id !== DEFAULT_BOT;
+  const starters = bot?.starters.length ? bot.starters : SUGGESTIONS;
   return (
     <div className="pt-[8vh]">
-      <h2 className="max-w-[18ch] text-[40px] leading-[1.08] font-semibold tracking-[-0.02em] text-ink">
-        Business ka koi bhi sawaal, seedha data se jawab.
-      </h2>
-      <p className="mt-4 max-w-[60ch] text-[16px] leading-relaxed text-ink-2">
-        ERP, FMS sheets aur company documents se agent khud data nikaalta hai. Har jawab ke saath dikhta hai ki kaunsi query chali aur
-        kitna kharcha hua. Kuch bhejna ho to pehle aapse poochta hai.
-      </p>
+      {special ? (
+        <>
+          <div className="flex items-center gap-3">
+            <BotMark bot={bot} size={40} />
+            <h2 className="text-[40px] leading-[1.08] font-semibold tracking-[-0.02em] text-ink">{bot.name}</h2>
+          </div>
+          <p className="mt-4 max-w-[60ch] text-[16px] leading-relaxed text-ink-2">{bot.description}</p>
+        </>
+      ) : (
+        <>
+          <h2 className="max-w-[18ch] text-[40px] leading-[1.08] font-semibold tracking-[-0.02em] text-ink">
+            Business ka koi bhi sawaal, seedha data se jawab.
+          </h2>
+          <p className="mt-4 max-w-[60ch] text-[16px] leading-relaxed text-ink-2">
+            ERP, FMS sheets, Google Drive aur company documents se agent khud data nikaalta hai. Har jawab ke saath dikhta hai ki kaunsi
+            query chali aur kitna kharcha hua. Kuch bhejna ya likhna ho to pehle aapse poochta hai.
+          </p>
+        </>
+      )}
 
       <ul className="mt-9 divide-y divide-line border-y border-line">
-        {SUGGESTIONS.map((s) => (
+        {starters.map((s) => (
           <li key={s}>
             <button
               onClick={() => onPick(s)}

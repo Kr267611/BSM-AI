@@ -1,0 +1,108 @@
+---
+name: FMS (Rahul Jain method)
+description: BSM ke FMS sheets kaise bane hote hain, stage blocks kaise padhne hain, pending/late/MIS score kaise nikaalna hai, aur FMS mein badlav kaise karna hai. FMS, stage, doer, delay, score ya FMS banane ka koi bhi sawaal ho to pehle ye padho.
+bots: all
+---
+
+# FMS: Rahul Jain (Business Coaching India) method, BSM ka tareeka
+
+FMS (Flow Management System) ek Google Sheet hai jo har kaam ko stage-by-stage track karti hai: kaam kis stage pe hai,
+kisko karna hai, kab tak karna tha, aur kitna late hua. BSM mein har department ka process isi method pe chalta hai.
+
+Ek line mein: **har row = ek kaam** (lot, order, PO, spare part entry), **har stage = ek column block**,
+aur formulas batate hain ki ab kya karna hai aur kaun late hai.
+
+## Shabd
+
+| Shabd | Matlab |
+|---|---|
+| Row / Item | Ek kaam jo track ho raha hai (jaise ek lot) |
+| Stage / Step | Kaam ka ek step (S1, S2... ya STEP 1, STEP 2...) |
+| Doer | Jo us stage ka kaam karta hai (role ya naam) |
+| Plan | Stage kab tak hona chahiye (formula: pichhla stage ka Actual + TAT, Sunday chhutti) |
+| Actual | Stage asli mein kab hua (doer bharta hai) |
+| Status | Stage ka result, dropdown se (DONE, PAYMENT ISSUE...) |
+| Next Stage | Status ke hisaab se agla step, Rules tab se (S4 ya CLOSED) |
+| TAT | Ek stage ko kitne din milte hain |
+| Delay | Actual (ya aaj) minus Plan, kabhi negative nahi |
+| Final Status | Row ka overall haal: "S2 pending - Master" ya "CLOSED at S3 - PAYMENT ISSUE" |
+
+**Golden rule:** doer sirf **Actual** aur **Status** bharta hai. Baaki sab formula karta hai.
+
+## Sheet ka dhaancha: BSM mein do tarah ke layout milte hain
+
+Kabhi bhi column ya row number maan ke mat chalo. Pehle sheet ki upar ki ~10 rows padho (header ke saath raw),
+phir blocks pehchaano.
+
+**Layout A (playbook wala):**
+- Row 1: date aur sheet ka naam. Rows 2-4: What / Who / How (kya track hota hai, owner, data kahan se).
+- Row 5: har stage block ke upar label, jaise "S3 - CRR - CRM team" (stage, naam, doer).
+- Row 6: column headers. Row 7 se neeche data.
+- Left mein master data (ERP se paste: Date, Party, Lot, Quality, Taka, Meter...), phir Final Status, Key, Duplicate.
+- Har stage block: **Plan | Actual | Status | Next Stage | Delay**.
+- Alag **Rules** tab: Key (Stage|Status) | Stage | Status | Next Stage.
+
+**Layout B (jaise store ki Repeat Spare part FMS):**
+- Har stage block ke upar 4-5 merged rows: "STEP n", **What** (stage ka kaam), **Who** (doer ka naam/role),
+  **How** (kaise karna hai), **When** (TAT din mein).
+- Uske neeche headers, phir data. Block mein usually Plan/Planned, Actual, Status/Remarks jaise columns.
+- Rules tab ho bhi sakta hai, nahi bhi.
+
+Dono mein matlab same hai: stage ka naam, doer, TAT, aur har row ke liye Plan, Actual, Status.
+
+## Jawab kaise nikaalna hai
+
+- **Pending:** Plan bhara hai aur Actual khaali. **Late:** pending aur Plan < aaj, ya Actual > Plan.
+- **Delay din:** Actual hai to Actual - Plan, warna aaj - Plan; minimum 0.
+- **Row kahan atki hai:** Final Status column ho to wahi lo. Na ho to peeche se aage dekho: sabse aakhri stage
+  jiska Next Stage bhara hai; CLOSED = kaam band.
+- Doer-wise / stage-wise / department-wise table do, sabse zyada delay upar.
+- Sheet ko "warehouse.sheet_*" table ke roop mein sync kiya gaya ho to SQL se nikaalo (tez aur sahi).
+  Warna Google Sheet seedha padho.
+- Key column (jaise Lot|Quality) se row pehchaano. Akele lot number pe bharosa mat karo: same lot alag
+  quality/party mein repeat hota hai. "DUPLICATE" wali rows ka alag zikr karo.
+
+## MIS score (weekly, har doer ka)
+
+Do KPI, dono negative mein (0 = perfect):
+
+| KRA | KPI | Formula |
+|---|---|---|
+| All work should be done | % work not done | -(Planned - Done) / Planned x 100 |
+| All work should be done on time | % work not done on time | -(Done - Done on time) / Done x 100 |
+
+- **Planned** = us hafte jin kaamon ka Plan date padta tha. **Done** = unme se jinka Actual bhara hai.
+  **Done on time** = Actual <= Plan.
+- Example (store FMS): Planned 150, Done 97 -> -35.33. Done 97, on time 0 -> -100.
+- Sheet mein "Data Feeder" jaisa score tab ho to pehle wahi numbers lo, aur hafte ki dates wahi maano.
+  Khud calculate karo to bata do ki kis hafte (from-to) ka hai.
+
+## FMS mein badlav (likhna)
+
+Ye kaam hamesha approval card ke baad hota hai. Niyam:
+1. Sirf kisi stage ka **Actual** (date) aur **Status** badlo. Kabhi formula columns (Plan, Next Stage, Delay,
+   Final Status, Key, Duplicate), header rows, master data ya **Rules tab** mat chhedo.
+2. Status sirf wahi likho jo dropdown / Rules tab mein already hai, bilkul same spelling. Naya status chahiye to
+   sheet owner ko bolo: dropdown aur Rules dono mein jode.
+3. Row Key se dhoondho, phir user ko row dikha ke confirm karo (item, stage, purana -> naya).
+4. Date sheet ke format mein (dd/mm/yyyy). Sunday chhutti hai.
+5. Likhne ke baad wahi row dobara padho: Next Stage aur Final Status kya bane, user ko batao.
+   **CHECK STATUS** aaye = Rules tab mein us Stage|Status ki row nahi hai; owner ko batao, khud Rules mat badlo.
+
+## Common galtiyan (kuch ajeeb dikhe to)
+
+| Dikh raha | Wajah |
+|---|---|
+| Next Stage = CHECK STATUS | Rules tab mein Stage+Status ki row nahi |
+| Date ki jagah 45680 jaisa number | Cell format Number hai, Date nahi |
+| Linked data (jaise Outward) 0 | Linked tab update nahi hua, ya key match nahi (spelling/space) |
+| Run Bal negative | Purana outward dobara minus ho raha (date condition) |
+| Saare formula ek row khiske | Kisi ne header row delete/insert ki |
+| Status same dikhta par match nahi | Dropdown ke bajaye type hua, extra space/spelling |
+
+## Naya FMS banana ho to
+
+Pehle process owner se 7 sawaal: kaam kahan se shuru hota hai (data source), ek row kya hai, kitne steps kis order mein,
+har step ka doer (role), har step ka TAT, har step ke possible Status, kis Status pe kaam kahan jaata hai (Rules).
+Phir order: tabs + header rows -> master data + Key + Duplicate -> ek stage block -> Rules tab -> block copy karke
+baaki stages -> Final Status -> linked tab (agar chahiye) -> testing -> protection + How to use -> handover.

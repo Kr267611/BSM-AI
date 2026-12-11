@@ -81,9 +81,24 @@ export type ModelsResponse = {
 
 export type SqlResult = { columns: string[]; rows: unknown[][]; row_count: number; truncated?: boolean; sql?: string };
 
+export type Bot = {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  instructions: string;
+  plugins: string[] | null; // null = every enabled plugin
+  model: string;
+  starters: string[];
+  builtin: boolean;
+};
+
+export const DEFAULT_BOT = "agent";
+export const BOTS_CHANGED = "bsm:bots";
+
 export type AgentEvent =
-  | { type: "conversation"; conversation_id: string }
-  | { type: "route"; intent: string; complex: boolean; router: string; model: string; model_label: string; provider: Provider; reason: string }
+  | { type: "conversation"; conversation_id: string; bot: string }
+  | { type: "route"; intent: string; complex: boolean; router: string; model: string; model_label: string; provider: Provider; reason: string; bot: string; bot_name: string }
   | { type: "step_start"; step: number; model: string }
   | { type: "llm"; step: number; model: string; thinking: string; text: string; input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: number; notes: string[] }
   | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown>; needs_approval: boolean }
@@ -98,7 +113,7 @@ export type RunSummary = Extract<AgentEvent, { type: "done" }>;
 
 /** POST /api/chat and read the Server-Sent Events stream. */
 export async function streamChat(
-  body: { message: string; conversation_id?: string | null; model: string },
+  body: { message: string; conversation_id?: string | null; model: string; bot?: string | null },
   onEvent: (ev: AgentEvent) => void,
   signal?: AbortSignal,
 ) {

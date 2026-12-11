@@ -1,11 +1,16 @@
 """App state in Postgres: chats, usage ledger, memory, saved items, plugins, settings."""
 
+import hashlib
 import json
+import re
 import time
 import uuid
 
 from . import db
 from .catalog import DEFAULT_ROUTING
+from .config import BASE_DIR
+
+SKILLS_DIR = BASE_DIR / "skills"
 
 # JSON-ish columns stay TEXT so the API code reads them the same way as before.
 SCHEMA = """
@@ -32,18 +37,22 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, channel TEXT, recipient TEXT, body TEXT, status TEXT,
     created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS feedback (message_id TEXT PRIMARY KEY, rating INTEGER, note TEXT, created_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, name TEXT, description TEXT, color TEXT, instructions TEXT,
+    plugins TEXT, model TEXT, starters TEXT, builtin INTEGER, created_at DOUBLE PRECISION);
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS bot_id TEXT;
+CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY, name TEXT, description TEXT, content TEXT, bots TEXT,
+    builtin INTEGER, file_hash TEXT, edited INTEGER, updated_at DOUBLE PRECISION);
 """
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
-              "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks"}
+              "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
+              "skills"}
 
 PLUGINS = [
     ("warehouse", "ERP warehouse (SQL)", "Decent ERP ka synced data: PO, invoices, parties. Sirf read.", "Data",
      "connected", 1, ["sql_list_tables", "sql_describe", "sql_query"], []),
     ("docs", "Documents (RAG)", "SOPs, policies, contracts. Har jawab source ke saath.", "Data",
      "connected", 1, ["docs_search"], []),
-    ("google_sheets", "Google Sheets", "FMS / MIS sheet ka link paste karo, agent use padh lega.", "Data",
-     "demo", 1, ["sheet_append_row"], ["sheet_append_row"]),
     ("whatsapp", "WhatsApp Business", "Reminders, alerts aur approvals phone pe. Bhejne se pehle approval.", "Messaging",
      "demo", 1, ["wa_send"], ["wa_send"]),
     ("database", "Database", "Postgres / MySQL / MongoDB: FMS-BSM, VMS, inventory app.", "Data",
@@ -59,6 +68,28 @@ PLUGINS = [
 ]
 
 
+DEFAULT_BOT = "agent"
+FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
+kaunsa doer late hai, kisko follow-up chahiye.
+- FMS data pehle Google Sheet wali tables (sheet_*) se lo. Wo na hon to warehouse ki fms_tasks table (sample data).
+- Columns ke asli sheet naam neeche 'Google Sheet tables' mein diye hain. Planned/Actual jaise columns se pending nikaalo:
+  planned date aaj se pehle aur actual khaali = late. Late din = CURRENT_DATE - planned.
+- Escalation: 1 din late doer ko, 2 din HOD ko, 3+ din owner ki summary mein.
+- Jawab doer-wise ya HOD-wise table mein, sabse zyada late pehle.
+- Reminder bhejna ho to WhatsApp tool (approval ke saath). Sheet mein actual date ya remark bharna ho to
+  gdrive__sheet_update_cells; pehle sql se sheet_row confirm karo, phir range '<tab>!<col><sheet_row>'."""
+
+BOTS = [
+    (DEFAULT_BOT, "BSM Agent", "Sab kuch: ERP data, documents, Google Drive, WhatsApp.", "#d9a441", "", None, "auto",
+     ["PO lines ko quotation, rate-list aur direct PO routes mein baant ke dikhao",
+      "90 din se zyada outstanding wali parties", "Purchase policy mein approval limit kya hai?"]),
+    ("fms", "FMS Bot", "FMS sheet: pending steps, late doers, follow-up aur reminder.", "#4fb3a9", FMS_INSTRUCTIONS,
+     ["warehouse", "docs", "whatsapp", "mcp_gdrive"], "auto",
+     ["FMS mein kaunse tasks pending hain?", "Kaunsa doer sabse zyada late hai?",
+      "Har order kis step pe atka hai?", "FMS mein kaunse tasks pending hain? Late doers ko WhatsApp reminder bhejo"]),
+]
+
+
 def init() -> None:
     db.APP_TABLES.update(APP_TABLES)
     with db.connection() as con:
@@ -68,6 +99,12 @@ def init() -> None:
                 "INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
                 (p[0], p[1], p[2], p[3], p[4], p[5], json.dumps(p[6]), json.dumps(p[7]), "{}"),
             )
+        con.execute("DELETE FROM plugins WHERE id = 'google_sheets'")  # replaced by the Google Drive MCP server
+        for b in BOTS:
+            con.execute("INSERT INTO bots VALUES (%s,%s,%s,%s,%s,%s,%s,%s,1,%s) ON CONFLICT (id) DO NOTHING",
+                        (b[0], b[1], b[2], b[3], b[4], None if b[5] is None else json.dumps(b[5]), b[6],
+                         json.dumps(b[7]), time.time()))
+        _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return
         now = time.time()
@@ -117,17 +154,102 @@ def disabled_models() -> list[str]:
     return get_setting("disabled_models", [])
 
 
+# ---- bots -----------------------------------------------------------------
+
+def _bot(r: dict) -> dict:
+    return {**r, "plugins": None if r["plugins"] is None else json.loads(r["plugins"]),
+            "starters": json.loads(r["starters"] or "[]"), "builtin": bool(r["builtin"])}
+
+
+def bots() -> list[dict]:
+    return [_bot(r) for r in rows("SELECT * FROM bots ORDER BY builtin DESC, created_at")]
+
+
+def get_bot(bot_id: str | None) -> dict:
+    r = rows("SELECT * FROM bots WHERE id=%s", (bot_id or DEFAULT_BOT,)) or rows(
+        "SELECT * FROM bots WHERE id=%s", (DEFAULT_BOT,))
+    return _bot(r[0])
+
+
+# ---- skills ---------------------------------------------------------------
+# A skill is a written procedure ("kaam ka tareeka"). The agent sees each skill's name and one-line
+# description in its prompt and reads the full text with the skill_read tool when a question needs it,
+# so it works the same with every model provider. Built-in skills live in apps/api/skills/*.md (git);
+# a copy edited in the app is kept, an unedited copy follows the file.
+
+def parse_skill_file(text: str) -> dict:
+    meta, body = {}, text
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text.replace("\r\n", "\n"), re.S)
+    if m:
+        body = m.group(2)
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip()
+    bots_ = meta.get("bots", "all")
+    return {"name": meta.get("name", ""), "description": meta.get("description", ""), "content": body.strip(),
+            "bots": None if bots_ in ("", "all") else [b.strip() for b in bots_.split(",") if b.strip()]}
+
+
+def _seed_skills(con) -> None:
+    if not SKILLS_DIR.is_dir():
+        return
+    for f in sorted(SKILLS_DIR.glob("*.md")):
+        raw = f.read_text(encoding="utf-8")
+        h = hashlib.sha256(raw.encode()).hexdigest()[:16]
+        sk = parse_skill_file(raw)
+        bots_ = None if sk["bots"] is None else json.dumps(sk["bots"])
+        cur = con.execute("SELECT file_hash, edited FROM skills WHERE id=%s", (f.stem,)).fetchone()
+        if cur is None:
+            con.execute("INSERT INTO skills VALUES (%s,%s,%s,%s,%s,1,%s,0,%s)",
+                        (f.stem, sk["name"] or f.stem, sk["description"], sk["content"], bots_, h, time.time()))
+        elif not cur["edited"] and cur["file_hash"] != h:
+            con.execute("UPDATE skills SET name=%s, description=%s, content=%s, bots=%s, file_hash=%s, updated_at=%s "
+                        "WHERE id=%s", (sk["name"] or f.stem, sk["description"], sk["content"], bots_, h, time.time(), f.stem))
+
+
+def _skill(r: dict) -> dict:
+    return {**r, "bots": None if r["bots"] is None else json.loads(r["bots"]), "builtin": bool(r["builtin"]),
+            "edited": bool(r["edited"])}
+
+
+def skills() -> list[dict]:
+    return [_skill(r) for r in rows("SELECT * FROM skills ORDER BY builtin DESC, name")]
+
+
+def get_skill(skill_id: str) -> dict | None:
+    r = rows("SELECT * FROM skills WHERE id=%s", (skill_id,))
+    return _skill(r[0]) if r else None
+
+
+def skills_for_bot(bot_id: str) -> list[dict]:
+    return [s for s in skills() if s["bots"] is None or bot_id in s["bots"]]
+
+
+def reset_skill(skill_id: str) -> dict | None:
+    """Put a built-in skill back to its file version."""
+    execute("UPDATE skills SET edited=0, file_hash='' WHERE id=%s AND builtin=1", (skill_id,))
+    with db.connection() as con:
+        _seed_skills(con)
+    return get_skill(skill_id)
+
+
 # ---- conversations --------------------------------------------------------
 
-def ensure_conversation(conv_id: str | None, first_message: str) -> str:
+def ensure_conversation(conv_id: str | None, first_message: str, bot_id: str | None = None) -> tuple[str, str]:
+    """Returns (conversation id, bot id). An existing chat keeps the bot it started with."""
     now = time.time()
-    if conv_id and rows("SELECT 1 FROM conversations WHERE id=%s", (conv_id,)):
-        execute("UPDATE conversations SET updated_at=%s WHERE id=%s", (now, conv_id))
-        return conv_id
+    if conv_id:
+        found = rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))
+        if found:
+            execute("UPDATE conversations SET updated_at=%s WHERE id=%s", (now, conv_id))
+            return conv_id, found[0]["bot_id"] or DEFAULT_BOT
     conv_id = conv_id or _id()
+    bot_id = get_bot(bot_id)["id"]
     title = first_message.strip().replace("\n", " ")[:70]
-    execute("INSERT INTO conversations VALUES (%s,%s,%s,%s)", (conv_id, title, now, now))
-    return conv_id
+    execute("INSERT INTO conversations (id, title, created_at, updated_at, bot_id) VALUES (%s,%s,%s,%s,%s)",
+            (conv_id, title, now, now, bot_id))
+    return conv_id, bot_id
 
 
 def add_message(conv_id: str, role: str, content: str, meta: dict | None = None) -> str:

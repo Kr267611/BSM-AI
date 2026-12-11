@@ -40,6 +40,28 @@ Note: Vercel ka free Hobby plan sirf personal kaam ke liye hai; company ke liye 
 2. Save karo; Render dobara deploy karega.
 3. Vercel URL kholo, login screen aayegi, `APP_PASSWORD` daalo.
 
+## 4. Google Drive jodna (FMS sheets aur documents)
+
+Agent sirf ek shared folder dekhta hai, poori Drive nahi. Ek baar ka kaam, kisi Google account se jo company ka ho:
+
+1. [console.cloud.google.com](https://console.cloud.google.com) → naya project (jaise `bsm-ai`).
+2. **APIs & Services → Library** → "Google Drive API" Enable, phir "Google Sheets API" Enable.
+3. **IAM & Admin → Service Accounts → Create service account** → naam `bsm-ai-agent` → koi role nahi chahiye → Done.
+4. Us service account pe click → **Keys → Add key → Create new key → JSON**. Ek `.json` file download hogi. Ye password jaisi hai: chat, email ya git mein mat daalo.
+5. Google Drive mein folder banao `BSM AI`. FMS sheet, policies, rate list wagaira isme rakho (ya shortcut daalo).
+6. Folder → **Share** → service account ka email (`...@...iam.gserviceaccount.com`, JSON file mein `client_email`) → **Editor** (agar agent se sheet mein likhwana hai; sirf padhwana ho to Viewer).
+7. Render → `bsm-ai-api` → **Environment**:
+   - `GOOGLE_SERVICE_ACCOUNT_JSON` = JSON file ka poora text (Notepad mein kholo, sab copy karo)
+   - `GDRIVE_FOLDER_ID` = folder ke URL ka aakhri hissa: `drive.google.com/drive/folders/`**`yahi-wala-id`**
+8. Save → Render dobara deploy karega.
+9. App → **Plugins** → Google Drive "juda hai" dikhega. Neeche "Sheet jodo" se FMS sheet aur uska tab chuno, table naam `fms` do. Ab FMS Bot us sheet se jawab dega.
+
+Kaise kaam karta hai:
+- Docs, PDF aur text files har 15 minute (`DRIVE_SYNC_MINUTES`) mein document search mein judti hain.
+- Chuni hui sheets SQL table `warehouse.sheet_<naam>` banti hain, isliye "kaun late hai" jaise sawaal tez aur sahi aate hain.
+- Sheet mein likhna (cell update, nayi row) hamesha approval card ke baad hota hai, phir wo sheet turant dobara sync hoti hai.
+- Folder ke bahar ki koi file agent nahi padh sakta, chahe uski ID pata ho.
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
@@ -47,6 +69,7 @@ Note: Vercel ka free Hobby plan sirf personal kaam ke liye hai; company ke liye 
 - [ ] Usage & budget page pe kharcha aata hai.
 - [ ] Render restart ke baad bhi purani chats dikhti hain (database sahi juda hai).
 - [ ] "Purchase policy mein approval limit kya hai?" puchho; steps mein documents search ke result aayein.
+- [ ] Plugins page pe Google Drive "juda hai"; FMS sheet jodne ke baad FMS Bot se "kaunse tasks pending hain?" puchho.
 
 ## Dhyan rakho
 

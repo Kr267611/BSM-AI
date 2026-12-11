@@ -1,0 +1,206 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api, del, post, put, BOTS_CHANGED, DEFAULT_BOT, type Bot, type ModelsResponse } from "@/lib/api";
+import { useBots } from "@/lib/useBots";
+import { BotMark } from "@/components/Sidebar";
+import { btnGhost, btnPrimary, ErrorNote, inputCls, Page } from "@/components/Page";
+
+type PluginLite = { id: string; name: string; status: string };
+type Draft = Omit<Bot, "id" | "builtin"> & { id?: string; builtin?: boolean };
+
+const COLORS = ["#d9a441", "#4fb3a9", "#e07a8f", "#6fa8dc", "#9cc36b", "#c39bd3"];
+
+const EMPTY: Draft = { name: "", description: "", color: COLORS[3], instructions: "", plugins: null, model: "auto", starters: [] };
+
+export default function BotsPage() {
+  const bots = useBots();
+  const [plugins, setPlugins] = useState<PluginLite[]>([]);
+  const [models, setModels] = useState<{ id: string; label: string }[]>([]);
+  const [editing, setEditing] = useState<Draft | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<PluginLite[]>("/api/plugins").then((p) => setPlugins(p.filter((x) => x.status !== "not_connected"))).catch(() => {});
+    api<ModelsResponse>("/api/models").then((r) => setModels(r.models.filter((m) => m.provider !== "demo"))).catch(() => {});
+  }, []);
+
+  async function save(d: Draft) {
+    setError("");
+    const body = { name: d.name, description: d.description, color: d.color, instructions: d.instructions, plugins: d.plugins, model: d.model, starters: d.starters };
+    try {
+      if (d.id) await put(`/api/bots/${d.id}`, body);
+      else await post("/api/bots", body);
+      setEditing(null);
+      window.dispatchEvent(new Event(BOTS_CHANGED));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function remove(b: Bot) {
+    if (!confirm(`'${b.name}' bot hata dein? Uski purani chats bani rahengi.`)) return;
+    try {
+      await del(`/api/bots/${b.id}`);
+      setEditing(null);
+      window.dispatchEvent(new Event(BOTS_CHANGED));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <Page
+      title="Bots"
+      intro="Har bot ek kaam ke liye: apne instructions, apne plugins aur apna model. Bot sirf wahi tools dekhta hai jo uske plugins mein hain, aur likhne wala har kaam phir bhi aapke approval se hota hai."
+      actions={
+        !editing && (
+          <button className={btnPrimary} onClick={() => setEditing({ ...EMPTY })}>
+            Naya bot
+          </button>
+        )
+      }
+    >
+      {error && <div className="mb-5"><ErrorNote text={error} /></div>}
+      {editing && !editing.id && <BotForm draft={editing} plugins={plugins} models={models} onSave={save} onCancel={() => setEditing(null)} />}
+      <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+        {bots.map((b) =>
+          editing?.id === b.id ? (
+            <li key={b.id} className="p-5">
+              <BotForm draft={editing} plugins={plugins} models={models} onSave={save} onCancel={() => setEditing(null)} onDelete={b.builtin ? undefined : () => remove(b)} />
+            </li>
+          ) : (
+            <li key={b.id} className="flex flex-wrap items-start gap-4 px-5 py-4">
+              <BotMark bot={b} size={32} />
+              <div className="min-w-[240px] flex-1">
+                <h2 className="text-[15px] font-semibold">{b.name}</h2>
+                <p className="mt-0.5 max-w-[62ch] text-[14px] text-ink-2">{b.description}</p>
+                <p className="mt-2 text-[12.5px] text-ink-3">
+                  {b.plugins === null ? "Sab chalu plugins" : `Plugins: ${b.plugins.map((p) => plugins.find((x) => x.id === p)?.name ?? p).join(", ")}`}
+                  {". "}
+                  Model: {b.model === "auto" ? "Auto" : (models.find((m) => m.id === b.model)?.label ?? b.model)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                <Link href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`} className={btnGhost}>
+                  Chat kholo
+                </Link>
+                <button className={btnGhost} onClick={() => setEditing({ ...b })}>
+                  Badlo
+                </button>
+              </div>
+            </li>
+          ),
+        )}
+      </ul>
+    </Page>
+  );
+}
+
+function BotForm(props: {
+  draft: Draft;
+  plugins: PluginLite[];
+  models: { id: string; label: string }[];
+  onSave: (d: Draft) => void;
+  onCancel: () => void;
+  onDelete?: () => void;
+}) {
+  const [d, setD] = useState<Draft>(props.draft);
+  const [starters, setStarters] = useState(props.draft.starters.join("\n"));
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
+  const all = d.plugins === null;
+
+  function togglePlugin(id: string, on: boolean) {
+    const cur = d.plugins ?? props.plugins.map((p) => p.id);
+    set("plugins", on ? [...new Set([...cur, id])] : cur.filter((p) => p !== id));
+  }
+
+  return (
+    <form
+      className="mb-6 grid gap-4 rounded-xl border border-line bg-surface p-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        props.onSave({ ...d, starters: starters.split("\n").map((s) => s.trim()).filter(Boolean) });
+      }}
+    >
+      <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+        <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Naam
+          <input className={inputCls} value={d.name} onChange={(e) => set("name", e.target.value)} placeholder="jaise Purchase Bot" required maxLength={40} />
+        </label>
+        <fieldset className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+          <legend className="mb-1.5">Rang</legend>
+          <div className="flex gap-1.5">
+            {COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`Rang ${c}`}
+                aria-pressed={d.color === c}
+                onClick={() => set("color", c)}
+                className={`size-8 rounded-md ${d.color === c ? "ring-2 ring-indigo ring-offset-2" : ""}`}
+                style={{ background: c }}
+              />
+            ))}
+          </div>
+        </fieldset>
+      </div>
+      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+        Ek line mein kaam
+        <input className={inputCls} value={d.description} onChange={(e) => set("description", e.target.value)} placeholder="jaise PO routes, quotation aur rate-list check" maxLength={200} />
+      </label>
+      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+        Instructions (bot ko kaise kaam karna hai)
+        <textarea className={`${inputCls} min-h-[160px] font-normal`} value={d.instructions} onChange={(e) => set("instructions", e.target.value)} placeholder="Tum Purchase Bot ho. Har PO ka route batao..." />
+      </label>
+      <fieldset className="text-[13px] font-medium text-ink-2">
+        <legend className="mb-2">Plugins (bot kya use kar sakta hai)</legend>
+        <label className="mb-2 flex items-center gap-2 font-normal text-ink">
+          <input type="checkbox" checked={all} onChange={(e) => set("plugins", e.target.checked ? null : props.plugins.map((p) => p.id))} />
+          Sab chalu plugins
+        </label>
+        {!all && (
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {props.plugins.map((p) => (
+              <label key={p.id} className="flex items-center gap-2 font-normal text-ink">
+                <input type="checkbox" checked={d.plugins?.includes(p.id) ?? false} onChange={(e) => togglePlugin(p.id, e.target.checked)} />
+                {p.name}
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Model
+          <select className={inputCls} value={d.model} onChange={(e) => set("model", e.target.value)}>
+            <option value="auto">Auto (sawaal ke hisaab se)</option>
+            {props.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Shuru ke sawaal (har line ek)
+          <textarea className={`${inputCls} min-h-[84px] font-normal`} value={starters} onChange={(e) => setStarters(e.target.value)} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" className={btnPrimary}>
+          Save karo
+        </button>
+        <button type="button" className={btnGhost} onClick={props.onCancel}>
+          Rehne do
+        </button>
+        {props.onDelete && (
+          <button type="button" className="ml-auto text-[13.5px] font-medium text-bad hover:underline" onClick={props.onDelete}>
+            Bot hatao
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

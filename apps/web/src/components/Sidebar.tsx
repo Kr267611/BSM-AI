@@ -6,6 +6,8 @@ import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from
 import {
   BarChart3,
   BellRing,
+  BookOpen,
+  Bot as BotIcon,
   Brain,
   Cpu,
   LayoutGrid,
@@ -15,11 +17,14 @@ import {
   Trash2,
   LogOut,
 } from "lucide-react";
-import { api, del, getToken, setToken } from "@/lib/api";
+import { api, del, getToken, setToken, DEFAULT_BOT, type Bot } from "@/lib/api";
+import { useBots } from "@/lib/useBots";
 
-type Conv = { id: string; title: string; updated_at: number };
+type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
 
 const NAV = [
+  { href: "/bots", label: "Bots", icon: BotIcon },
+  { href: "/skills", label: "Skills", icon: BookOpen },
   { href: "/artifacts", label: "Saved tables", icon: Table2 },
   { href: "/reports", label: "Reports & alerts", icon: BellRing },
   { href: "/plugins", label: "Plugins", icon: Plug },
@@ -30,7 +35,47 @@ const NAV = [
 
 export const CONVERSATIONS_CHANGED = "bsm:conversations";
 
+/** A bot's mark: its colour, its first letter. */
+export function BotMark({ bot, size = 20 }: { bot: Pick<Bot, "name" | "color">; size?: number }) {
+  return (
+    <span
+      aria-hidden
+      className="grid flex-none place-items-center rounded-[6px] font-semibold text-indigo-deep"
+      style={{ width: size, height: size, background: bot.color, fontSize: size * 0.55 }}
+    >
+      {bot.name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+function BotList() {
+  const bots = useBots();
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const current = pathname === "/" && !params.get("c") ? (params.get("bot") ?? DEFAULT_BOT) : null;
+  if (!bots.length) return null;
+  return (
+    <ul className="space-y-0.5">
+      {bots.map((b) => (
+        <li key={b.id}>
+          <Link
+            href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`}
+            title={b.description}
+            className={`flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
+              current === b.id ? "bg-white/12 text-white" : "text-white/80 hover:bg-white/6 hover:text-white"
+            }`}
+          >
+            <BotMark bot={b} />
+            <span className="truncate">{b.name}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ConversationList() {
+  const bots = useBots();
   const [convs, setConvs] = useState<Conv[]>([]);
   const [offline, setOffline] = useState(false);
   const params = useSearchParams();
@@ -62,15 +107,19 @@ function ConversationList() {
 
   return (
     <ul className="space-y-0.5">
-      {convs.map((c) => (
+      {convs.map((c) => {
+        const bot = c.bot_id && c.bot_id !== DEFAULT_BOT ? bots.find((b) => b.id === c.bot_id) : undefined;
+        return (
         <li key={c.id} className="group relative">
           <Link
             href={`/?c=${c.id}`}
-            className={`block truncate rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
+            title={bot ? `${bot.name}: ${c.title}` : c.title}
+            className={`flex items-center gap-2 rounded-md py-1.5 pr-8 pl-3 text-[13.5px] ${
               active === c.id ? "bg-white/12 text-white" : "text-white/70 hover:bg-white/6 hover:text-white"
             }`}
           >
-            {c.title}
+            {bot && <span aria-hidden className="size-2 flex-none rounded-full" style={{ background: bot.color }} />}
+            <span className="truncate">{c.title}</span>
           </Link>
           <button
             aria-label={`Delete chat: ${c.title}`}
@@ -83,7 +132,8 @@ function ConversationList() {
             <Trash2 size={14} />
           </button>
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }
@@ -113,7 +163,13 @@ export function Sidebar() {
         </Link>
       </div>
 
-      <nav className="mt-4 px-3" aria-label="Main">
+      <nav className="mt-4 px-3" aria-label="Bots">
+        <Suspense>
+          <BotList />
+        </Suspense>
+      </nav>
+
+      <nav className="mt-3 border-t border-white/10 px-3 pt-3" aria-label="Main">
         <ul className="space-y-0.5">
           {NAV.map(({ href, label, icon: Icon }) => {
             const on = pathname.startsWith(href);

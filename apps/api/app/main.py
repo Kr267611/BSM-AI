@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -16,7 +17,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, db, orchestrator, rag, seed, store, tools
+from . import auth, catalog, db, drive_sync, mcp_hub, orchestrator, rag, seed, store, tools
+from .errors import ToolInputError
 from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
 
 
@@ -39,8 +41,12 @@ async def lifespan(_: FastAPI):
     rag.init()
     db.setup_reader_role()
     embed_task = asyncio.create_task(asyncio.to_thread(_embed_docs))
+    await mcp_hub.start()
+    sync_task = asyncio.create_task(drive_sync.loop())
     yield
+    sync_task.cancel()
     embed_task.cancel()
+    await mcp_hub.stop()
     db.close()
 
 
@@ -92,6 +98,7 @@ class ChatIn(BaseModel):
     message: str
     conversation_id: str | None = None
     model: str = "auto"
+    bot: str | None = None
 
 
 @app.post("/api/chat")
@@ -99,15 +106,15 @@ async def chat(body: ChatIn):
     text = body.message.strip()
     if not text:
         raise HTTPException(400, "Message khaali hai")
-    conv_id = store.ensure_conversation(body.conversation_id, text)
+    conv_id, bot_id = store.ensure_conversation(body.conversation_id, text, body.bot)
     store.add_message(conv_id, "user", text)
 
     async def events():
         steps: list[dict] = []
         answer, done = "", {}
-        yield _sse({"type": "conversation", "conversation_id": conv_id})
+        yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
-            async for ev in orchestrator.run(conv_id, text, body.model):
+            async for ev in orchestrator.run(conv_id, text, body.model, bot_id):
                 if ev["type"] == "answer":
                     answer = ev["text"]
                 elif ev["type"] == "done":
@@ -156,7 +163,8 @@ def conversation(conv_id: str):
     msgs = store.rows("SELECT * FROM messages WHERE conversation_id=%s ORDER BY created_at", (conv_id,))
     for m in msgs:
         m["meta"] = json.loads(m["meta"] or "{}")
-    return {"id": conv_id, "messages": msgs}
+    conv = store.rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))
+    return {"id": conv_id, "bot": (conv[0]["bot_id"] if conv else None) or store.DEFAULT_BOT, "messages": msgs}
 
 
 @app.delete("/api/conversations/{conv_id}")
@@ -370,7 +378,7 @@ async def run_report(rid: str):
     r = store.rows("SELECT * FROM reports WHERE id=%s", (rid,))
     if not r:
         raise HTTPException(404, "Report nahi mili")
-    conv_id = store.ensure_conversation(None, f"[Report] {r[0]['name']}")
+    conv_id, _ = store.ensure_conversation(None, f"[Report] {r[0]['name']}")
     answer, summary = "", {}
     async for ev in orchestrator.run(conv_id, r[0]["question"], "auto"):
         if ev["type"] == "approval_required":  # scheduled runs never take write actions
@@ -432,9 +440,13 @@ def check_watches():
 @app.get("/api/plugins")
 def plugins():
     out = store.rows("SELECT * FROM plugins ORDER BY enabled DESC, name")
+    live = {s.plugin_id for s in mcp_hub.SERVERS.values()}
+    out = [p for p in out if not p["id"].startswith("mcp_") or p["id"] in live]
     for p in out:
         p["tools"], p["needs_approval"] = json.loads(p["tools"]), json.loads(p["needs_approval"])
-        p.pop("settings", None)  # settings (keys/tokens) never leave the server
+        settings = json.loads(p.pop("settings") or "{}")  # raw settings never leave the server
+        p["mcp"] = {k: settings.get(k) for k in ("error", "kind", "builtin", "mode", "setup_hint", "url_host")} \
+            if p["id"].startswith("mcp_") else None
     return out
 
 
@@ -446,6 +458,232 @@ def toggle_plugin(pid: str, body: ModelToggle):
     if body.enabled and p[0]["status"] == "not_connected":
         raise HTTPException(400, "Pehle plugin connect karo (abhi ye connector bana nahi hai)")
     store.execute("UPDATE plugins SET enabled=%s WHERE id=%s", (int(body.enabled), pid))
+    return {"ok": True}
+
+
+@app.post("/api/plugins/{pid}/reconnect")
+def reconnect_plugin(pid: str):
+    if not pid.startswith("mcp_") or not mcp_hub.request_reconnect(pid[4:]):
+        raise HTTPException(404, "Ye MCP server chalu nahi hai")
+    return {"ok": True}
+
+
+# ---- MCP servers (added from the Plugins page) ------------------------------
+
+class McpServerIn(BaseModel):
+    name: str
+    url: str
+    token: str = ""
+
+
+@app.post("/api/mcp/servers")
+async def add_mcp_server(body: McpServerIn):
+    if not body.name.strip():
+        raise HTTPException(400, "Naam chahiye")
+    try:
+        s = await mcp_hub.add_server(body.name, body.url, body.token)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"id": s.id, "status": s.status, "error": s.error, "tools": len(s.tools)}
+
+
+@app.delete("/api/mcp/servers/{sid}")
+async def delete_mcp_server(sid: str):
+    if not await mcp_hub.remove_server(sid):
+        raise HTTPException(404, "Server nahi mila (built-in server hataya nahi ja sakta)")
+    return {"ok": True}
+
+
+# ---- Google Drive -------------------------------------------------------------
+
+@app.get("/api/drive")
+def drive():
+    s = mcp_hub.SERVERS.get(drive_sync.SERVER)
+    st = drive_sync.statuses()
+    return {"connected": drive_sync.connected(), "mode": s.mode if s else "off", "status": s.status if s else "off",
+            "error": s.error if s else "", "share_with": drive_sync.share_email(),
+            "last_sync": store.get_setting("drive_sync", None), "sync_minutes": drive_sync.SYNC_MINUTES,
+            "sheets": [{**c, **{k: v for k, v in st.get(c["table"], {}).items() if k != "columns"},
+                        "columns": st.get(c["table"], {}).get("columns", [])} for c in drive_sync.configs()]}
+
+
+async def _drive_call(tool: str, args: dict) -> dict:
+    try:
+        return await mcp_hub.call(drive_sync.SERVER, tool, args)
+    except ToolInputError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/drive/files")
+async def drive_files():
+    return await _drive_call("drive_list", {"limit": 500})
+
+
+@app.get("/api/drive/sheets/{spreadsheet_id}")
+async def drive_sheet_info(spreadsheet_id: str):
+    return await _drive_call("sheet_info", {"spreadsheet_id": spreadsheet_id})
+
+
+class SheetSyncIn(BaseModel):
+    spreadsheet_id: str
+    tab: str
+    name: str
+    header_row: int = 1
+
+
+@app.post("/api/drive/sheets")
+async def add_sheet_sync(body: SheetSyncIn):
+    if not drive_sync.connected():
+        raise HTTPException(400, "Google Drive juda nahi hai")
+    try:
+        cfg = drive_sync.add_config(body.spreadsheet_id, body.tab, body.name, body.header_row)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return await drive_sync.sync_sheet(cfg) | {"table": cfg["table"]}
+
+
+@app.delete("/api/drive/sheets/{table}")
+def delete_sheet_sync(table: str):
+    if not drive_sync.remove_config(table):
+        raise HTTPException(404, "Ye sheet sync nahi ho rahi")
+    return {"ok": True}
+
+
+@app.post("/api/drive/sync")
+async def drive_sync_now():
+    try:
+        return await drive_sync.sync_all()
+    except ToolInputError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+# ---- bots -------------------------------------------------------------------
+
+class BotIn(BaseModel):
+    name: str
+    description: str = ""
+    color: str = "#6fa8dc"
+    instructions: str = ""
+    plugins: list[str] | None = None
+    model: str = "auto"
+    starters: list[str] = []
+
+
+def _check_bot(body: BotIn) -> None:
+    if not body.name.strip():
+        raise HTTPException(400, "Bot ka naam chahiye")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", body.color):
+        raise HTTPException(400, "Color #RRGGBB jaisa hona chahiye")
+    if body.model != "auto" and not catalog.find(body.model):
+        raise HTTPException(400, "Model nahi mila")
+
+
+@app.get("/api/bots")
+def list_bots():
+    return store.bots()
+
+
+@app.post("/api/bots")
+def add_bot(body: BotIn):
+    _check_bot(body)
+    bid = _new_id()
+    store.execute("INSERT INTO bots VALUES (%s,%s,%s,%s,%s,%s,%s,%s,0,%s)",
+                  (bid, body.name.strip()[:40], body.description.strip()[:200], body.color, body.instructions.strip(),
+                   None if body.plugins is None else json.dumps(body.plugins), body.model,
+                   json.dumps([s.strip() for s in body.starters if s.strip()][:6]), time.time()))
+    return store.get_bot(bid)
+
+
+@app.put("/api/bots/{bid}")
+def update_bot(bid: str, body: BotIn):
+    _check_bot(body)
+    if not store.rows("SELECT 1 FROM bots WHERE id=%s", (bid,)):
+        raise HTTPException(404, "Bot nahi mila")
+    store.execute("UPDATE bots SET name=%s, description=%s, color=%s, instructions=%s, plugins=%s, model=%s, starters=%s "
+                  "WHERE id=%s",
+                  (body.name.strip()[:40], body.description.strip()[:200], body.color, body.instructions.strip(),
+                   None if body.plugins is None else json.dumps(body.plugins), body.model,
+                   json.dumps([s.strip() for s in body.starters if s.strip()][:6]), bid))
+    return store.get_bot(bid)
+
+
+@app.delete("/api/bots/{bid}")
+def delete_bot(bid: str):
+    r = store.rows("SELECT builtin FROM bots WHERE id=%s", (bid,))
+    if not r:
+        raise HTTPException(404, "Bot nahi mila")
+    if r[0]["builtin"]:
+        raise HTTPException(400, "Built-in bot hataya nahi ja sakta (edit kar sakte ho)")
+    store.execute("DELETE FROM bots WHERE id=%s", (bid,))
+    return {"ok": True}
+
+
+class SkillIn(BaseModel):
+    name: str
+    description: str = ""
+    content: str = ""
+    bots: list[str] | None = None  # None = every bot
+
+
+def _check_skill(body: SkillIn) -> None:
+    if not body.name.strip() or not body.content.strip():
+        raise HTTPException(400, "Skill ka naam aur tareeka (text) dono chahiye")
+    if not body.description.strip():
+        raise HTTPException(400, "Ek line mein likho ki skill kab use karni hai: agent isi se tay karta hai")
+    if len(body.content) > 40_000:
+        raise HTTPException(400, "Skill bahut lambi hai (40,000 characters tak)")
+
+
+def _skill_id(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:30] or "skill"
+    sid, n = base, 2
+    while store.get_skill(sid):
+        sid, n = f"{base}_{n}", n + 1
+    return sid
+
+
+@app.get("/api/skills")
+def list_skills():
+    return store.skills()
+
+
+@app.post("/api/skills")
+def add_skill(body: SkillIn):
+    _check_skill(body)
+    sid = _skill_id(body.name)
+    store.execute("INSERT INTO skills VALUES (%s,%s,%s,%s,%s,0,'',1,%s)",
+                  (sid, body.name.strip()[:60], body.description.strip()[:300], body.content.strip(),
+                   None if body.bots is None else json.dumps(body.bots), time.time()))
+    return store.get_skill(sid)
+
+
+@app.put("/api/skills/{sid}")
+def update_skill(sid: str, body: SkillIn):
+    _check_skill(body)
+    if not store.get_skill(sid):
+        raise HTTPException(404, "Skill nahi mili")
+    store.execute("UPDATE skills SET name=%s, description=%s, content=%s, bots=%s, edited=1, updated_at=%s WHERE id=%s",
+                  (body.name.strip()[:60], body.description.strip()[:300], body.content.strip(),
+                   None if body.bots is None else json.dumps(body.bots), time.time(), sid))
+    return store.get_skill(sid)
+
+
+@app.post("/api/skills/{sid}/reset")
+def reset_skill(sid: str):
+    sk = store.get_skill(sid)
+    if not sk or not sk["builtin"]:
+        raise HTTPException(404, "Built-in skill nahi mili")
+    return store.reset_skill(sid)
+
+
+@app.delete("/api/skills/{sid}")
+def delete_skill(sid: str):
+    sk = store.get_skill(sid)
+    if not sk:
+        raise HTTPException(404, "Skill nahi mili")
+    if sk["builtin"]:
+        raise HTTPException(400, "Built-in skill hatayi nahi ja sakti (badal sakte ho, ya wapas original kar sakte ho)")
+    store.execute("DELETE FROM skills WHERE id=%s", (sid,))
     return {"ok": True}
 
 

@@ -83,6 +83,23 @@ body {
   line-height: 1.6;
   color: var(--ink);
 }
+.prose-bsm h1,
+.prose-bsm h2,
+.prose-bsm h3 {
+  font-weight: 650;
+  line-height: 1.25;
+  margin: 1.2em 0 0.5em;
+}
+.prose-bsm h1 {
+  font-size: 1.3em;
+  margin-top: 0.2em;
+}
+.prose-bsm h2 {
+  font-size: 1.12em;
+}
+.prose-bsm h3 {
+  font-size: 1em;
+}
 .prose-bsm p {
   margin: 0 0 0.7em;
   max-width: 72ch;
