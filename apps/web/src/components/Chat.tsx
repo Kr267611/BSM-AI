@@ -134,7 +134,7 @@ export function Chat() {
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-line bg-surface/70 px-6 py-3 backdrop-blur">
         <div className="flex min-w-0 items-center gap-3">
-          {bot && (
+          {bot && bot.id !== DEFAULT_BOT && (
             <span className="flex flex-none items-center gap-1.5 text-[13px] font-medium text-ink-2" title={bot.description}>
               <BotMark bot={bot} size={18} />
               {bot.name}

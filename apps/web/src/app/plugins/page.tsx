@@ -70,16 +70,16 @@ export default function PluginsPage() {
 
   return (
     <Page
-      title="Plugins"
-      intro="Har software ek plugin se judta hai, aur andar se har plugin ek MCP server hai. Naya software jodne ke liye agent ka code nahi badalta. Band plugin ke tools agent ko dikhte hi nahi."
+      title="Connectors"
+      intro="Connector se AI aapke software aur files padh sakta hai. Google Sheets aur Drive yahan se judte hain. Jo connector band hai, AI use nahi dekhta. Kuch bhi likhne ya bhejne se pehle AI aapka approval leta hai."
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
-      <Section title="Google Drive" note="Shared 'BSM AI' folder: Docs aur PDF documents search mein judte hain, chuni hui sheets (jaise FMS) SQL table ban jaati hain.">
+      <Section title="Google Sheets & Drive" note="Shared 'BSM AI' folder ki sheets (jaise FMS) AI padh sakta hai, aur docs aur PDF search mein aate hain.">
         <DrivePanel onChange={load} />
       </Section>
 
-      <Section title="Saare plugins">
+      <Section title="Saare connectors">
         <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
           {plugins.map((p) => (
             <li key={p.id} className="flex flex-wrap items-start gap-4 px-5 py-4">
@@ -131,7 +131,7 @@ export default function PluginsPage() {
       </Section>
 
       <Section
-        title="MCP server jodo"
+        title="Naya connector jodo"
         note="Koi bhi software jiska MCP server ho (HTTPS URL). Uske read-only tools seedha chalenge; baaki har tool approval card ke baad. Token sirf server pe rehta hai."
       >
         <AddServer onAdded={load} onError={setError} />

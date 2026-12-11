@@ -7,12 +7,12 @@ import {
   BarChart3,
   BellRing,
   BookOpen,
-  Bot as BotIcon,
   Brain,
+  ChevronDown,
   Cpu,
-  LayoutGrid,
   MessageSquarePlus,
   Plug,
+  Settings,
   Table2,
   Trash2,
   LogOut,
@@ -22,12 +22,16 @@ import { useBots } from "@/lib/useBots";
 
 type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
 
-const NAV = [
-  { href: "/bots", label: "Bots", icon: BotIcon },
+/** Always visible, like Claude's sidebar: the things people use every day. */
+const MAIN = [
+  { href: "/plugins", label: "Connectors", icon: Plug },
   { href: "/skills", label: "Skills", icon: BookOpen },
+];
+
+/** Admin pages, folded under Settings. */
+const SETTINGS = [
   { href: "/artifacts", label: "Saved tables", icon: Table2 },
   { href: "/reports", label: "Reports & alerts", icon: BellRing },
-  { href: "/plugins", label: "Plugins", icon: Plug },
   { href: "/memory", label: "Memory", icon: Brain },
   { href: "/models", label: "Models & routing", icon: Cpu },
   { href: "/usage", label: "Usage & budget", icon: BarChart3 },
@@ -45,32 +49,6 @@ export function BotMark({ bot, size = 20 }: { bot: Pick<Bot, "name" | "color">; 
     >
       {bot.name.slice(0, 1).toUpperCase()}
     </span>
-  );
-}
-
-function BotList() {
-  const bots = useBots();
-  const params = useSearchParams();
-  const pathname = usePathname();
-  const current = pathname === "/" && !params.get("c") ? (params.get("bot") ?? DEFAULT_BOT) : null;
-  if (!bots.length) return null;
-  return (
-    <ul className="space-y-0.5">
-      {bots.map((b) => (
-        <li key={b.id}>
-          <Link
-            href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`}
-            title={b.description}
-            className={`flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
-              current === b.id ? "bg-indigo/20 text-white ring-1 ring-indigo/50 ring-inset" : "text-white/75 hover:bg-white/6 hover:text-white"
-            }`}
-          >
-            <BotMark bot={b} />
-            <span className="truncate">{b.name}</span>
-          </Link>
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -118,7 +96,6 @@ function ConversationList() {
               active === c.id ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/6 hover:text-white"
             }`}
           >
-            {bot && <span aria-hidden className="size-2 flex-none rounded-full" style={{ background: bot.color }} />}
             <span className="truncate">{c.title}</span>
           </Link>
           <button
@@ -138,8 +115,27 @@ function ConversationList() {
   );
 }
 
+function NavLink({ href, label, icon: Icon, on }: { href: string; label: string; icon: typeof Plug; on: boolean }) {
+  return (
+    <Link
+      href={href}
+      aria-current={on ? "page" : undefined}
+      className={`relative flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
+        on
+          ? "bg-white/8 text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-indigo"
+          : "text-white/65 hover:bg-white/6 hover:text-white"
+      }`}
+    >
+      <Icon size={16} className={on ? "text-[#6f9cf0]" : "opacity-75"} />
+      {label}
+    </Link>
+  );
+}
+
 export function Sidebar() {
   const pathname = usePathname();
+  const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
+  const [open, setOpen] = useState(inSettings);
   if (pathname === "/login") return null;
   return (
     <aside className="flex w-[264px] flex-none flex-col border-r border-white/5 bg-night text-white">
@@ -163,45 +159,46 @@ export function Sidebar() {
         </Link>
       </div>
 
-      <nav className="mt-4 px-3" aria-label="Bots">
-        <Suspense>
-          <BotList />
-        </Suspense>
-      </nav>
-
-      <nav className="mt-3 border-t border-white/8 px-3 pt-3" aria-label="Main">
+      <nav className="mt-3 px-3" aria-label="Main">
         <ul className="space-y-0.5">
-          {NAV.map(({ href, label, icon: Icon }) => {
-            const on = pathname.startsWith(href);
-            return (
-              <li key={href}>
-                <Link
-                  href={href}
-                  aria-current={on ? "page" : undefined}
-                  className={`relative flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] ${
-                    on
-                      ? "bg-white/8 text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-indigo"
-                      : "text-white/65 hover:bg-white/6 hover:text-white"
-                  }`}
-                >
-                  <Icon size={16} className={on ? "text-[#6f9cf0]" : "opacity-75"} />
-                  {label}
-                </Link>
-              </li>
-            );
-          })}
+          {MAIN.map((n) => (
+            <li key={n.href}>
+              <NavLink {...n} on={pathname.startsWith(n.href)} />
+            </li>
+          ))}
         </ul>
       </nav>
 
-      <div className="mt-5 flex min-h-0 flex-1 flex-col">
-        <p className="flex items-center gap-2 px-6 pb-1.5 text-[12.5px] text-white/40">
-          <LayoutGrid size={13} /> Pichhli chats
-        </p>
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-white/8 pt-3">
+        <p className="px-6 pb-1.5 text-[12px] font-medium text-white/40">Chats</p>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3">
           <Suspense>
             <ConversationList />
           </Suspense>
         </div>
+      </div>
+
+      <div className="border-t border-white/8 px-3 pt-2 pb-1">
+        <button
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          className={`flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] hover:bg-white/6 hover:text-white ${
+            inSettings ? "text-white" : "text-white/65"
+          }`}
+        >
+          <Settings size={16} className="opacity-75" />
+          Settings
+          <ChevronDown size={15} className={`ml-auto opacity-60 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+        {open && (
+          <ul className="mt-0.5 space-y-0.5 pl-3">
+            {SETTINGS.map((n) => (
+              <li key={n.href}>
+                <NavLink {...n} on={pathname.startsWith(n.href)} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <LogoutButton />
     </aside>
@@ -222,7 +219,7 @@ function LogoutButton() {
         setToken("");
         window.location.href = "/login";
       }}
-      className="mx-3 mb-3 flex items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] text-white/50 hover:bg-white/6 hover:text-white"
+      className="mx-3 mb-3 flex w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-md px-3 py-1.5 text-[14px] text-white/50 hover:bg-white/6 hover:text-white"
     >
       <LogOut size={16} className="opacity-80" /> Logout
     </button>
