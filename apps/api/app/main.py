@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, db, drive_sync, evals, google_login, mcp_hub, orchestrator, rag, seed, store, tools, tracing
+from . import auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, store, tools, tracing
 from .errors import ToolInputError
 from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
 
@@ -307,6 +307,10 @@ def feedback(message_id: str, body: FeedbackIn):
     store.execute("INSERT INTO feedback VALUES (%s,%s,%s,%s) ON CONFLICT (message_id) DO UPDATE "
                   "SET rating = EXCLUDED.rating, note = EXCLUDED.note, created_at = EXCLUDED.created_at",
                   (message_id, body.rating, body.note, time.time()))
+    if langfuse.enabled():
+        run = store.rows("SELECT id FROM runs WHERE message_id = %s ORDER BY ts DESC LIMIT 1", (message_id,))
+        if run:
+            langfuse.send_scores([langfuse.thumbs_score(run[0]["id"], body.rating, body.note)])
     return {"ok": True}
 
 

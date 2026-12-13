@@ -15,8 +15,9 @@ os.environ.update({
     "GDRIVE_SAMPLE": "1", "ADMIN_EMAILS": "",
 })
 for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
-          "OPENROUTER_API_KEY", "ZAI_API_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON"):
-    os.environ.pop(k, None)  # tests never call a real model or Google
+          "OPENROUTER_API_KEY", "ZAI_API_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON",
+          "LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_PROJECT_ID", "LANGFUSE_SEND_TEXT"):
+    os.environ.pop(k, None)  # tests never call a real model, Google or Langfuse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

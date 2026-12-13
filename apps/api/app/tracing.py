@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 
-from . import checks, store
+from . import checks, langfuse, store
 
 KEEP_DAYS = int(os.getenv("RUN_LOG_DAYS", "90"))
 SCHEMA = """
@@ -51,9 +51,21 @@ class Trace:
         self.done: dict = {}
         self.message_id = ""
         self._written = False
+        self.ended = 0.0
+        self._steps: list[dict] = []  # per model call: model, start/end time, tokens, cost (for Langfuse)
+        self._times: dict[str, list[float]] = {}  # tool call id -> [start, end]
 
     def see(self, ev: dict) -> None:
         t = ev.get("type")
+        now = time.time()
+        if t == "step_start":
+            self._steps.append({"model": ev.get("model"), "start": now, "end": None, "done": False})
+        elif t == "llm":
+            if not self._steps or self._steps[-1]["done"]:
+                self._steps.append({"start": now})
+            self._steps[-1].update(model=ev.get("model"), end=now, done=True, input_tokens=ev.get("input_tokens"),
+                                   cached_tokens=ev.get("cached_tokens"), output_tokens=ev.get("output_tokens"),
+                                   cost_inr=ev.get("cost_inr"))
         if t == "route":
             self.route = {k: ev.get(k) for k in ("intent", "complex", "router", "reason")}
             if ev.get("model_label") and ev["model_label"] not in self.models:
@@ -62,9 +74,11 @@ class Trace:
             row = {"name": ev.get("name"), "input": _short(ev.get("input"), 300), "ok": None, "ms": None}
             self.tools.append(row)
             self._by_call[ev.get("id", "")] = row
+            self._times[str(id(row))] = [now, 0.0]
         elif t == "tool_result":
             row = self._by_call.get(ev.get("id", ""))
             if row is not None:
+                self._times[str(id(row))][1] = now
                 row.update(ok=bool(ev.get("ok")), ms=ev.get("ms"), rows=ev.get("rows"))
                 if not ev.get("ok"):
                     row["error"] = _short(ev.get("error", ""), 300)
@@ -93,17 +107,32 @@ class Trace:
         errors = sum(1 for t in self.tools if t.get("ok") is False)
         return checks.flags(self.answer, self._outputs, self.question, errors)
 
+    def export(self, flags: list[str] | None = None) -> dict:
+        """The run with step and tool times, for langfuse.build_payload."""
+        end = self.ended or time.time()
+        steps = [{**s, "start": s["start"], "end": s.get("end") or end} for s in self._steps]
+        tools = []
+        for row in self.tools:
+            start, stop = self._times.get(str(id(row)), [end, 0.0])
+            tools.append({**row, "start": start, "end": stop or end})
+        return {"id": self.id, "source": self.source, "conversation_id": self.conv, "user": self.user,
+                "bot": self.bot or "", "question": self.question, "answer": self.answer, "status": self.status,
+                "error": self.error, "started": self.started, "ended": end, "steps": steps, "tools": tools,
+                "flags": self.flags() if flags is None else flags, "cost_inr": float(self.done.get("cost_inr") or 0)}
+
     def finish(self, message_id: str = "") -> dict:
         if self._written:
             return {}
         self._written = True
+        self.ended = time.time()
         self.message_id = message_id or self.message_id
+        flags = self.flags()
         row = {
             "id": self.id, "ts": self.started, "source": self.source, "conversation_id": self.conv,
             "message_id": self.message_id, "user_email": self.user, "bot": self.bot or "",
             "question": self.question[:2000], "answer": self.answer[:6000], "status": self.status,
             "error": self.error, "models": json.dumps(self.models), "route": json.dumps(self.route),
-            "tools": json.dumps(self.tools, ensure_ascii=False), "flags": json.dumps(self.flags(), ensure_ascii=False),
+            "tools": json.dumps(self.tools, ensure_ascii=False), "flags": json.dumps(flags, ensure_ascii=False),
             "steps": int(self.done.get("steps") or 0), "seconds": float(self.done.get("seconds") or round(time.time() - self.started, 1)),
             "cost_inr": float(self.done.get("cost_inr") or 0), "rows_read": int(self.done.get("rows_read") or 0),
         }
@@ -122,6 +151,13 @@ class Trace:
             "tools": [f"{t['name']}:{'ok' if t.get('ok') else 'fail'}" for t in self.tools],
             "seconds": row["seconds"], "cost_inr": row["cost_inr"], "flags": json.loads(row["flags"]),
             "error": self.error[:200]}, ensure_ascii=False), flush=True)
+        if langfuse.enabled():
+            try:
+                run = self.export(flags)
+                langfuse.send_run(run)
+                langfuse.send_scores(langfuse.run_scores(run))
+            except Exception as e:  # Langfuse must never break an answer
+                print(f"LANGFUSE-FAIL {self.id}: {e}", flush=True)
         return row
 
 

@@ -13,7 +13,7 @@ sawaal ──> router (sasta model ya rules) ──> tier ──> model ──> 
 | Tier | Kaam | Pehli pasand | Backup |
 |---|---|---|---|
 | fast | Routing, normal baat-cheet | Claude Haiku 5.5 | Gemini Flash, Claude Sonnet 5.5 |
-| main | Data (SQL), documents, actions | **Claude Opus 5.5** | Claude Sonnet 5.5, xAI Grok, OpenAI GPT, Gemini Pro |
+| main | Data (SQL), documents, actions | **Claude Opus 5.5** | Claude Sonnet 5.5, xAI Grok, OpenAI GPT, Gemini |
 | power | Mushkil analysis, verify/compare | **Claude Opus 5.5** (high effort) | xAI Grok, Claude Sonnet 5.5, OpenAI, Gemini |
 
 Default routing: chat → fast, data/docs/action → main, mushkil → power. Models page se badal sakte ho. Chat screen pe koi model khud chuno to us chat ke liye router skip hota hai, isse ek hi sawaal alag models pe chala ke jawab compare kar sakte ho.

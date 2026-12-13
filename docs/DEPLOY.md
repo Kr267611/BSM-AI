@@ -113,6 +113,19 @@ Server mein galti aaye to chat mein "(ref: abc123)" dikhta hai: wahi id Run logs
 GitHub pe har push pe **CI** (`.github/workflows/ci.yml`) tests chalata hai: backend tests ek khaali Postgres ke saath,
 aur web ka type/lint check. Isme koi secret ya paid model nahi lagta.
 
+### Langfuse (zaroorat ho to)
+
+Langfuse har sawaal ko ek timeline mein dikhata hai: har model call (tokens, kharcha, time) aur har tool alag step.
+👍/👎 aur hamari automatic jaanch bhi wahan "score" bankar jaati hai. Trace ka `run_id` wahi hai jo Run logs mein hai.
+
+1. langfuse.com pe company ka account banao (Cloud, EU region), ek project banao, **Settings → API keys** se keys lo.
+2. Render → BSM-AI → **Environment**: `LANGFUSE_SECRET_KEY`, aur `LANGFUSE_PROJECT_ID` (ya `LANGFUSE_PUBLIC_KEY`).
+   US region ho to `LANGFUSE_HOST=https://us.cloud.langfuse.com`. Keys chat ya git mein kabhi mat daalo.
+3. `LANGFUSE_SEND_TEXT` default band hai: sawaal, jawab aur sheet ka data Langfuse nahi jaata, sirf step ke naam,
+   time, tokens aur kharcha. Testing ke liye `1` karo (email/phone chhupa ke text jaata hai); asli staff ke time band rakho.
+4. Ek sawaal puchho, 1-2 minute mein Langfuse → **Tracing** mein dikhna chahiye. Na dikhe to Render Logs mein
+   `LANGFUSE-FAIL` dhoondho (galat key ya region).
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
