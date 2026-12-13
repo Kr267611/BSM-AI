@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, del, getToken, patch, setToken, type Bot } from "@/lib/api";
+import { api, del, getToken, getUserEmail, patch, setToken, setUserEmail, type Bot } from "@/lib/api";
 
 type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
 type Icon = typeof Plug;
@@ -429,6 +429,7 @@ function subscribeStorage(onChange: () => void) {
 /** Bottom row: the company, like the account row in Claude. Opens Settings pages and Logout. */
 function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: string }) {
   const loggedIn = useSyncExternalStore(subscribeStorage, () => Boolean(getToken()), () => false);
+  const email = useSyncExternalStore(subscribeStorage, getUserEmail, () => "");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
@@ -470,6 +471,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
                 role="menuitem"
                 onClick={() => {
                   setToken("");
+                  setUserEmail("");
                   window.location.href = "/login";
                 }}
                 className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] text-white/80 hover:bg-white/6 hover:text-white"
@@ -494,7 +496,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
           <>
             <span className="min-w-0 flex-1 leading-tight">
               <span className="block truncate text-[13.5px] font-semibold text-white">Bhaskar Silk Mills</span>
-              <span className="block text-[12px] text-white/45">Settings and log out</span>
+              <span className="block truncate text-[12px] text-white/45">{email || "Settings and log out"}</span>
             </span>
             <ChevronsUpDown size={15} className="flex-none text-white/45" />
           </>

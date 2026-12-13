@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import db, mcp_hub, rag, store
+from . import db, google_login, mcp_hub, mydrive, rag, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -153,12 +153,51 @@ TOOLS: dict[str, Tool] = {
 }
 
 
-def enabled_tools(plugins: list[str] | None = None) -> list[Tool]:
-    """Tools of enabled plugins; `plugins` (a bot's list) narrows it further."""
+MYDRIVE_TOOLS: dict[str, Tool] = {
+    "mydrive_search": Tool(ToolSpec(
+        "mydrive_search",
+        "User ki APNI Google Drive mein file dhoondho (naam ya andar ke text se). Sirf wahi files dikhti hain jinka "
+        "access is user ke paas hai. Jab user kisi sheet/doc ka naam le, pehle yahi chalao.",
+        {"type": "object", "properties": {
+            "query": {"type": "string", "description": "File ke naam ka hissa, jaise 'Nigeria Sales'"},
+            "type": {"type": "string", "enum": ["any", "sheet", "doc", "pdf"], "description": "File ka type (default any)"}},
+         "required": ["query"], "additionalProperties": False}), mydrive.mydrive_search, plugin=None),
+    "mydrive_read": Tool(ToolSpec(
+        "mydrive_read",
+        f"User ki Drive ki ek file padho. Sheet: columns aur max {mydrive.MAX_ROWS} rows (tab chuno; filter se sirf "
+        "milti-julti rows). Doc/PDF: text. Total, sum, ginti ke liye ye NAHI, mydrive_sheet_total chalao.",
+        {"type": "object", "properties": {
+            "file_id": {"type": "string", "description": "mydrive_search se mili id (ya file ka link)"},
+            "tab": {"type": "string", "description": "Sheet ka tab (khaali = pehla tab)"},
+            "filter": {"type": "string", "description": "Sirf wo rows jinme ye text ho"},
+            "header_row": {"type": "integer", "description": "Headings kis row mein hain (khaali = khud dhoondho)"},
+            "max_rows": {"type": "integer"}},
+         "required": ["file_id"], "additionalProperties": False}), mydrive.mydrive_read, plugin=None),
+    "mydrive_sheet_total": Tool(ToolSpec(
+        "mydrive_sheet_total",
+        "User ki Drive ki sheet ka pakka hisaab: columns ka SUM aur rows ki ginti, chaho to group_by (jaise party-wise) "
+        "aur filter ke saath. Sheet ke har total/sum ke liye yahi chalao; khud jod-ghata mat karo. Column ke naam "
+        "mydrive_read ke columns se exactly do.",
+        {"type": "object", "properties": {
+            "file_id": {"type": "string"},
+            "tab": {"type": "string"},
+            "sum_columns": {"type": "array", "items": {"type": "string"}, "description": "Jinka total chahiye"},
+            "group_by": {"type": "string", "description": "Is column ke hisaab se alag-alag total"},
+            "filter_column": {"type": "string"},
+            "filter_value": {"type": "string", "description": "filter_column mein ye text ho to hi gino"},
+            "header_row": {"type": "integer"}},
+         "required": ["file_id"], "additionalProperties": False}), mydrive.mydrive_sheet_total, plugin=None),
+}
+
+
+def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> list[Tool]:
+    """Tools of enabled plugins; `plugins` (a bot's list) narrows it further.
+    A person signed in with Google also gets read-only tools for their own Drive."""
     enabled = {r["id"] for r in store.rows("SELECT id FROM plugins WHERE enabled=1")}
     if plugins is not None:
         enabled &= set(plugins)
-    return [t for t in [*TOOLS.values(), *mcp_hub.agent_tools()] if t.plugin is None or t.plugin in enabled]
+    own = list(MYDRIVE_TOOLS.values()) if user_email and google_login.drive_connected(user_email) else []
+    return [t for t in [*TOOLS.values(), *own, *mcp_hub.agent_tools()] if t.plugin is None or t.plugin in enabled]
 
 
 def for_model(result: dict) -> str:

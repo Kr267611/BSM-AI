@@ -13,11 +13,11 @@ import asyncio
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, db, drive_sync, mcp_hub, orchestrator, rag, seed, store, tools
+from . import auth, catalog, db, drive_sync, google_login, mcp_hub, orchestrator, rag, seed, store, tools
 from .errors import ToolInputError
 from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
 
@@ -55,9 +55,15 @@ app = FastAPI(title="BSM AI Business Agent", lifespan=lifespan)
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    if not auth.request_allowed(request.url.path, request.method, request.headers.get("authorization")):
+    user = auth.request_user(request.url.path, request.method, request.headers.get("authorization"))
+    if user is None:
         return JSONResponse({"detail": "Login chahiye"}, status_code=401)
+    request.state.user = user  # "" = shared password login (or no login set up)
     return await call_next(request)
+
+
+def _user(request: Request) -> str:
+    return getattr(request.state, "user", "") or ""
 
 
 # Added last so it wraps the login check: 401 replies still carry CORS headers.
@@ -92,6 +98,79 @@ async def login(body: LoginIn):
     return {"token": token, "expires": exp}
 
 
+# ---- Sign in with Google --------------------------------------------------------
+
+@app.get("/api/auth/config")
+def auth_config():
+    return {"password": bool(auth.APP_PASSWORD), "google": auth.google_enabled(),
+            "domain": ", ".join(google_login.allowed_domains())}
+
+
+def _api_base(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}"
+
+
+def _back_to_web(fragment: dict) -> RedirectResponse:
+    from urllib.parse import urlencode
+    res = RedirectResponse(f"{google_login.web_url()}/login#{urlencode(fragment)}", status_code=302)
+    res.delete_cookie(google_login.STATE_COOKIE, path="/api/auth/google")
+    return res
+
+
+@app.get("/api/auth/google/start")
+def google_start(request: Request, next: str = "/", consent: int = 0):
+    if not auth.google_enabled():
+        return _back_to_web({"error": "Google sign-in is not set up on the server yet."})
+    state, nonce = google_login.make_state(next, bool(consent))
+    res = RedirectResponse(google_login.auth_url(_api_base(request), state, bool(consent)), status_code=302)
+    res.set_cookie(google_login.STATE_COOKIE, nonce, max_age=google_login.STATE_MAX_AGE, httponly=True,
+                   secure=request.url.scheme == "https" or _api_base(request).startswith("https"),
+                   samesite="lax", path="/api/auth/google")
+    return res
+
+
+@app.get("/api/auth/google/callback")
+def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if error:
+        return _back_to_web({"error": "Google sign-in was cancelled." if error == "access_denied" else f"Google said: {error}"})
+    try:
+        data = google_login.read_state(state, request.cookies.get(google_login.STATE_COOKIE, ""))
+        user = google_login.finish(code, _api_base(request))
+    except google_login.GoogleError as e:
+        return _back_to_web({"error": str(e)})
+    except Exception:
+        log.exception("Google sign-in failed")
+        return _back_to_web({"error": "Google sign-in failed. Please try again."})
+    if user.get("needs_consent") and not data.get("c"):
+        # Google gave no lasting Drive access this time: ask once more with the consent screen.
+        state2, nonce = google_login.make_state(data.get("next", "/"), True)
+        res = RedirectResponse(google_login.auth_url(_api_base(request), state2, True), status_code=302)
+        res.set_cookie(google_login.STATE_COOKIE, nonce, max_age=google_login.STATE_MAX_AGE, httponly=True,
+                       secure=_api_base(request).startswith("https"), samesite="lax", path="/api/auth/google")
+        return res
+    token, exp = auth.make_token(user["email"])
+    return _back_to_web({"token": token, "name": user.get("name") or user["email"].split("@")[0],
+                         "email": user["email"], "next": data.get("next", "/")})
+
+
+@app.get("/api/me")
+def me(request: Request):
+    email = _user(request)
+    u = google_login.get_user(email) if email else None
+    return {"email": email, "name": (u or {}).get("name", ""), "picture": (u or {}).get("picture", ""),
+            "drive": bool(email) and google_login.drive_connected(email)}
+
+
+@app.post("/api/auth/google/disconnect")
+def google_disconnect(request: Request):
+    email = _user(request)
+    if email:
+        google_login.disconnect(email)
+    return {"ok": True}
+
+
 # ---- chat -----------------------------------------------------------------
 
 class ChatIn(BaseModel):
@@ -103,11 +182,14 @@ class ChatIn(BaseModel):
 
 
 @app.post("/api/chat")
-async def chat(body: ChatIn):
+async def chat(body: ChatIn, request: Request):
     text = body.message.strip()
     if not text:
         raise HTTPException(400, "Message is empty")
-    conv_id, bot_id = store.ensure_conversation(body.conversation_id, text, body.bot)
+    email = _user(request)
+    conv_id, bot_id = store.ensure_conversation(body.conversation_id, text, body.bot, email)
+    signed_in = google_login.get_user(email) if email else None
+    user_name = orchestrator.clean_name((signed_in or {}).get("name") or body.user_name)
     store.add_message(conv_id, "user", text)
 
     async def events():
@@ -115,7 +197,7 @@ async def chat(body: ChatIn):
         answer, done = "", {}
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
-            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, orchestrator.clean_name(body.user_name)):
+            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email):
                 if ev["type"] == "answer":
                     answer = ev["text"]
                 elif ev["type"] == "done":
@@ -155,12 +237,19 @@ def approve(approval_id: str, body: ApprovalIn):
 
 
 @app.get("/api/conversations")
-def conversations():
-    return store.rows("SELECT * FROM conversations ORDER BY updated_at DESC LIMIT 50")
+def conversations(request: Request):
+    return store.rows("SELECT * FROM conversations WHERE user_email=%s ORDER BY updated_at DESC LIMIT 50",
+                      (_user(request),))
+
+
+def _own(request: Request, conv_id: str) -> None:
+    if not store.owns_conversation(conv_id, _user(request)):
+        raise HTTPException(404, "Chat not found")
 
 
 @app.get("/api/conversations/{conv_id}")
-def conversation(conv_id: str):
+def conversation(conv_id: str, request: Request):
+    _own(request, conv_id)
     msgs = store.rows("SELECT * FROM messages WHERE conversation_id=%s ORDER BY created_at", (conv_id,))
     for m in msgs:
         m["meta"] = json.loads(m["meta"] or "{}")
@@ -173,7 +262,8 @@ class ConvPatch(BaseModel):
 
 
 @app.patch("/api/conversations/{conv_id}")
-def rename_conversation(conv_id: str, body: ConvPatch):
+def rename_conversation(conv_id: str, body: ConvPatch, request: Request):
+    _own(request, conv_id)
     title = " ".join(body.title.split())[:120]
     if not title:
         raise HTTPException(400, "Title is empty")
@@ -182,7 +272,8 @@ def rename_conversation(conv_id: str, body: ConvPatch):
 
 
 @app.delete("/api/conversations/{conv_id}")
-def delete_conversation(conv_id: str):
+def delete_conversation(conv_id: str, request: Request):
+    _own(request, conv_id)
     store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv_id,))
     store.execute("DELETE FROM conversations WHERE id=%s", (conv_id,))
     orchestrator.HISTORY.pop(conv_id, None)

@@ -62,6 +62,38 @@ Kaise kaam karta hai:
 - Sheet mein likhna (cell update, nayi row) hamesha approval card ke baad hota hai, phir wo sheet turant dobara sync hoti hai.
 - Folder ke bahar ki koi file agent nahi padh sakta, chahe uski ID pata ho.
 
+## 5. Sign in with Google (har insaan ki apni Drive)
+
+Isse har employee apne company Google account se login karta hai, aur AI **sirf wahi files padh sakta hai jo us insaan ko Drive mein khulti hain**. Sirf padhna (read-only), kuch badal ya delete nahi kar sakta. Har insaan ko sirf apni chats dikhti hain. Password wala login backup ke liye rehta hai.
+
+Google Cloud mein usi project mein (`bsm-ai`), company ke Google Workspace admin wale account se:
+
+1. **APIs & Services → OAuth consent screen** (ya "Google Auth Platform → Branding"):
+   - User type: **Internal** (sirf `@bhaskarsilkmills.in` wale log; Google verification ki zarurat nahi).
+   - App name `BSM AI`, support email company ka. Save.
+2. **Data access → Add or remove scopes** → `.../auth/drive.readonly` tick karo → Update → Save.
+3. **Clients** (ya **Credentials → Create credentials → OAuth client ID**):
+   - Application type: **Web application**, naam `BSM AI web`.
+   - **Authorized redirect URIs** mein ye daalo:
+     - `https://bsm-ai.onrender.com/api/auth/google/callback`
+     - (apne computer pe test ke liye) `http://localhost:8000/api/auth/google/callback`
+   - Create. Client ID aur Client secret dikhega. Secret password jaisa hai: chat, email ya git mein mat daalo.
+4. Render → backend service → **Environment** (khud daalo):
+   - `GOOGLE_CLIENT_ID` = Client ID
+   - `GOOGLE_CLIENT_SECRET` = Client secret
+   - `ALLOWED_EMAIL_DOMAIN` = `bhaskarsilkmills.in`
+   - `PUBLIC_API_URL` = `https://bsm-ai.onrender.com`
+   - `PUBLIC_WEB_URL` = `https://bsm-ai-rho.vercel.app`
+   - `APP_SECRET` = lamba random text (agar pehle se nahi hai). **Ek baar daal ke kabhi mat badlo**, warna sabko dobara login karna padega.
+5. Save → Render dobara deploy karega. Login page pe "Sign in with Google" button aa jayega.
+
+Kaise kaam karta hai:
+- Login ke waqt Google poochta hai "BSM AI ko apni Drive dekhne do?" → Allow.
+- Chat mein "Nigeria Sales V1 sheet ka total batao" jaisa poochho: AI pehle Drive mein file dhoondhta hai, phir padhta hai. Total/sum Python ginta hai, AI andaza nahi lagata.
+- Google ki access database mein encrypt karke rakhi jaati hai. Account menu se Log out karo; Drive access hatani ho to [myaccount.google.com/permissions](https://myaccount.google.com/permissions) se BSM AI hata do.
+- `bsm-ai` robot folder (section 4) sabki common sheets ke liye waise hi chalta rahega.
+- **Dhyan:** jab tak model free (Groq wagaira) hai, asli data un companies ke paas jaata hai. Employees ko Claude lagne ke baad hi do.
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
@@ -70,6 +102,8 @@ Kaise kaam karta hai:
 - [ ] Render restart ke baad bhi purani chats dikhti hain (database sahi juda hai).
 - [ ] "Purchase policy mein approval limit kya hai?" puchho; steps mein documents search ke result aayein.
 - [ ] Plugins page pe Google Drive "juda hai"; FMS sheet jodne ke baad FMS Bot se "kaunse tasks pending hain?" puchho.
+- [ ] "Sign in with Google" se login; neeche account menu mein apna email dikhe. Apni Drive ki ek sheet ka naam leke total poochho.
+- [ ] Gmail (bahar wale) account se login try karo: "not allowed" aana chahiye.
 
 ## Dhyan rakho
 

@@ -34,6 +34,16 @@ services:
         generateValue: true
       - key: CORS_ORIGINS
         sync: false            # the Vercel URL, e.g. https://bsm-ai.vercel.app
+      - key: GOOGLE_CLIENT_ID
+        sync: false            # Sign in with Google (docs/DEPLOY.md section 5)
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ALLOWED_EMAIL_DOMAIN
+        value: bhaskarsilkmills.in
+      - key: PUBLIC_API_URL
+        sync: false            # this service's URL, e.g. https://bsm-ai.onrender.com
+      - key: PUBLIC_WEB_URL
+        sync: false            # the Vercel URL
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: XAI_API_KEY

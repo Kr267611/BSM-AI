@@ -14,7 +14,7 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import catalog, drive_sync, mcp_hub, router, store, tools
+from . import catalog, drive_sync, google_login, mcp_hub, router, store, tools
 from .config import COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MONTHLY_BUDGET_INR
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -35,7 +35,7 @@ Dates are DATE: aaj = CURRENT_DATE; din ka farak = CURRENT_DATE - due_date (inte
 Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 
 
-def system_prompt(bot: dict | None = None, user_name: str = "") -> str:
+def system_prompt(bot: dict | None = None, user_name: str = "", own_drive: bool = False) -> str:
     bot = bot or store.get_bot(None)
     memory = "\n".join(f"- {m}" for m in store.memory_texts()) or "- (kuch nahi)"
     verified = "\n".join(f"- Q: {v['question']}\n  SQL: {v['sql']}" for v in store.verified_queries()) or "- (abhi koi nahi)"
@@ -70,7 +70,7 @@ Business rules:
 {DATA_DICTIONARY}
 
 {drive_sync.prompt_section() or "Google Sheet tables: abhi koi sync nahi hai."}
-{_skills_section(bot)}{_bot_section(bot)}{_user_section(user_name)}
+{_own_drive_section(own_drive)}{_skills_section(bot)}{_bot_section(bot)}{_user_section(user_name)}
 User ki yaad rakhi hui baatein:
 {memory}
 
@@ -89,6 +89,15 @@ def _user_section(user_name: str) -> str:
     if not user_name:
         return ""
     return f"\nJisse baat ho rahi hai uska naam: {user_name}. Greeting mein naam se bulao; har jawab mein naam mat lo.\n"
+
+
+def _own_drive_section(own_drive: bool) -> str:
+    if not own_drive:
+        return ""
+    return ("\nUser ki apni Google Drive (Google se login kiya hai): mydrive_search se file dhoondho, mydrive_read se padho, "
+            "aur sheet ke har total/sum/ginti ke liye mydrive_sheet_total chalao (khud jod-ghata mat karo). Isme sirf wahi files "
+            "dikhti hain jinka access is user ke paas hai. User kisi sheet/file ka naam le to pehle mydrive_search chalao; "
+            "company ke shared BSM AI folder wale gdrive__ tools alag hain. Jawab mein file ka naam batao.\n")
 
 
 def _skills_section(bot: dict) -> str:
@@ -121,7 +130,9 @@ def _approval_summary(name: str, args: dict) -> str:
 
 
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
-              user_name: str = "") -> AsyncIterator[dict]:
+              user_name: str = "", user_email: str = "") -> AsyncIterator[dict]:
+    # Tools that read the person's own Drive find out who they are from this.
+    google_login.CURRENT_USER.set(user_email)
     started = time.monotonic()
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0
     models_used: list[str] = []
@@ -143,10 +154,10 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
     history = HISTORY.setdefault(conv_id, [])
     history.append({"role": "user", "content": user_text})
-    active_tools = tools.enabled_tools(bot.get("plugins"))
+    active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
     specs = [t.spec for t in active_tools]
     by_name = {t.spec.name: t for t in active_tools}
-    system = system_prompt(bot, user_name)
+    system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}

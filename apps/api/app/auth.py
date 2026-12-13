@@ -1,10 +1,16 @@
-"""Simple shared-password login.
+"""Login: a shared password, or "Sign in with Google" (google_login.py).
 
-Set APP_PASSWORD to turn it on. The login endpoint returns a signed token
-(expiry + HMAC); every other /api route needs it as `Authorization: Bearer`.
-Without APP_PASSWORD (local development) all routes are open.
+Login is on when APP_PASSWORD or Google sign-in is set. A login returns a
+signed token; every other /api route needs it as `Authorization: Bearer`.
+
+Token formats (both stay valid):
+  <exp>.<sig>                 shared password, no personal identity
+  <exp>.<email_b64>.<sig>     a person who signed in with Google
+
+Without either login (local development) all routes are open.
 """
 
+import base64
 import hashlib
 import hmac
 import os
@@ -18,38 +24,73 @@ APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 APP_SECRET = (os.getenv("APP_SECRET") or secrets.token_hex(32)).encode()
 TOKEN_DAYS = float(os.getenv("APP_TOKEN_DAYS", "7"))
 
-OPEN_PATHS = {"/api/health", "/api/login"}
+OPEN_PATHS = {"/api/health", "/api/login", "/api/auth/config", "/api/auth/google/start", "/api/auth/google/callback"}
+
+
+def google_enabled() -> bool:
+    return bool(os.getenv("GOOGLE_CLIENT_ID", "").strip() and os.getenv("GOOGLE_CLIENT_SECRET", "").strip())
 
 
 def enabled() -> bool:
-    return bool(APP_PASSWORD)
+    return bool(APP_PASSWORD) or google_enabled()
 
 
-def _sign(payload: str) -> str:
+def sign(payload: str) -> str:
     return hmac.new(APP_SECRET, payload.encode(), hashlib.sha256).hexdigest()
 
 
 def check_password(password: str) -> bool:
-    return enabled() and hmac.compare_digest(password.encode(), APP_PASSWORD.encode())
+    return bool(APP_PASSWORD) and hmac.compare_digest(password.encode(), APP_PASSWORD.encode())
 
 
-def make_token() -> tuple[str, int]:
+def _b64(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def _unb64(text: str) -> str:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode()
+
+
+def make_token(email: str = "") -> tuple[str, int]:
     exp = int(time.time() + TOKEN_DAYS * 86400)
-    return f"{exp}.{_sign(str(exp))}", exp
+    if not email:
+        return f"{exp}.{sign(str(exp))}", exp
+    payload = f"{exp}.{_b64(email.lower())}"
+    return f"{payload}.{sign(payload)}", exp
 
 
-def valid_token(token: str) -> bool:
-    exp, _, sig = token.partition(".")
-    if not exp.isdigit() or not sig:
-        return False
-    if not hmac.compare_digest(sig, _sign(exp)):
-        return False
-    return int(exp) > time.time()
+def token_user(token: str) -> str | None:
+    """None = invalid or expired; "" = valid password login; otherwise the signed-in email."""
+    parts = token.split(".")
+    if len(parts) == 2:
+        exp, sig = parts
+        payload, email = exp, ""
+    elif len(parts) == 3:
+        exp, enc, sig = parts
+        payload = f"{exp}.{enc}"
+        try:
+            email = _unb64(enc)
+        except (ValueError, UnicodeDecodeError):
+            return None
+    else:
+        return None
+    if not exp.isdigit() or not sig or not hmac.compare_digest(sig, sign(payload)):
+        return None
+    if int(exp) <= time.time():
+        return None
+    return email
 
 
-def request_allowed(path: str, method: str, authorization: str | None) -> bool:
-    if not enabled() or method == "OPTIONS" or not path.startswith("/api/") or path in OPEN_PATHS:
-        return True
+def bearer(authorization: str | None) -> str:
     if not authorization or not authorization.lower().startswith("bearer "):
-        return False
-    return valid_token(authorization[7:].strip())
+        return ""
+    return authorization[7:].strip()
+
+
+def request_user(path: str, method: str, authorization: str | None) -> str | None:
+    """The caller's email ("" when no personal login is needed or used); None = not allowed."""
+    token = bearer(authorization)
+    user = token_user(token) if token else None
+    if not enabled() or method == "OPTIONS" or not path.startswith("/api/") or path in OPEN_PATHS:
+        return user or ""
+    return user

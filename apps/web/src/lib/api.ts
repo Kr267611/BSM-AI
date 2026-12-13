@@ -28,6 +28,18 @@ export function setUserName(name: string) {
   window.dispatchEvent(new Event(NAME_CHANGED));
 }
 
+const EMAIL_KEY = "bsm:email";
+
+/** The company Google account used to sign in ("" for the shared password login). */
+export function getUserEmail(): string {
+  return typeof window === "undefined" ? "" : (localStorage.getItem(EMAIL_KEY) ?? "");
+}
+
+export function setUserEmail(email: string) {
+  if (email) localStorage.setItem(EMAIL_KEY, email.slice(0, 120));
+  else localStorage.removeItem(EMAIL_KEY);
+}
+
 function authHeaders(): Record<string, string> {
   const t = getToken();
   return t ? { authorization: `Bearer ${t}` } : {};

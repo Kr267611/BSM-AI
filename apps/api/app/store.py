@@ -42,11 +42,15 @@ CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, name TEXT, description TEX
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS bot_id TEXT;
 CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY, name TEXT, description TEXT, content TEXT, bots TEXT,
     builtin INTEGER, file_hash TEXT, edited INTEGER, updated_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, name TEXT, picture TEXT, refresh_token TEXT, scope TEXT,
+    created_at DOUBLE PRECISION, last_login DOUBLE PRECISION);
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, updated_at);
 """
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills"}
+              "skills", "users"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",
@@ -236,19 +240,28 @@ def reset_skill(skill_id: str) -> dict | None:
 
 # ---- conversations --------------------------------------------------------
 
-def ensure_conversation(conv_id: str | None, first_message: str, bot_id: str | None = None) -> tuple[str, str]:
-    """Returns (conversation id, bot id). An existing chat keeps the bot it started with."""
+def owns_conversation(conv_id: str, user_email: str) -> bool:
+    """Each person sees only their own chats; password logins share the "" bucket as before."""
+    return bool(rows("SELECT 1 FROM conversations WHERE id=%s AND user_email=%s", (conv_id, user_email)))
+
+
+def ensure_conversation(conv_id: str | None, first_message: str, bot_id: str | None = None,
+                        user_email: str = "") -> tuple[str, str]:
+    """Returns (conversation id, bot id). An existing chat keeps the bot it started with.
+    A chat id that belongs to someone else is never reused: a new chat starts instead."""
     now = time.time()
     if conv_id:
-        found = rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))
-        if found:
+        found = rows("SELECT bot_id, user_email FROM conversations WHERE id=%s", (conv_id,))
+        if found and found[0]["user_email"] == user_email:
             execute("UPDATE conversations SET updated_at=%s WHERE id=%s", (now, conv_id))
             return conv_id, found[0]["bot_id"] or DEFAULT_BOT
+        if found:
+            conv_id = None
     conv_id = conv_id or _id()
     bot_id = get_bot(bot_id)["id"]
     title = first_message.strip().replace("\n", " ")[:70]
-    execute("INSERT INTO conversations (id, title, created_at, updated_at, bot_id) VALUES (%s,%s,%s,%s,%s)",
-            (conv_id, title, now, now, bot_id))
+    execute("INSERT INTO conversations (id, title, created_at, updated_at, bot_id, user_email) VALUES (%s,%s,%s,%s,%s,%s)",
+            (conv_id, title, now, now, bot_id, user_email))
     return conv_id, bot_id
 
 
