@@ -7,6 +7,7 @@ computed here in Python, never by the model.
 
 import io
 import re
+from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 
@@ -27,6 +28,10 @@ MAX_TEXT = 30_000       # characters of a document handed back
 MAX_GROUPS = 100
 FILE_ID = re.compile(r"^[A-Za-z0-9_-]{10,200}$")
 
+# Evals put a pretend Drive here (a callable that answers like the Drive API). It is per run
+# (a context variable), so a live user's Drive is never mixed with test files.
+FAKE: ContextVar = ContextVar("bsm_fake_drive", default=None)
+
 
 def _user() -> str:
     email = google_login.CURRENT_USER.get()
@@ -36,6 +41,9 @@ def _user() -> str:
 
 
 def _get(url: str, params: dict | None = None, raw: bool = False):
+    fake = FAKE.get()
+    if fake is not None:
+        return fake(url, params or {}, raw)
     try:
         token = google_login.access_token(_user())
     except google_login.GoogleError as e:

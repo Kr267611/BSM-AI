@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, db, drive_sync, google_login, mcp_hub, orchestrator, rag, seed, store, tools
+from . import auth, catalog, db, drive_sync, evals, google_login, mcp_hub, orchestrator, rag, seed, store, tools, tracing
 from .errors import ToolInputError
 from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
 
@@ -38,6 +38,9 @@ def _embed_docs() -> None:
 async def lifespan(_: FastAPI):
     seed.build()
     store.init()
+    tracing.init()
+    evals.init()
+    evals.mark_stale()
     rag.init()
     db.setup_reader_role()
     embed_task = asyncio.create_task(asyncio.to_thread(_embed_docs))
@@ -160,7 +163,7 @@ def me(request: Request):
     email = _user(request)
     u = google_login.get_user(email) if email else None
     return {"email": email, "name": (u or {}).get("name", ""), "picture": (u or {}).get("picture", ""),
-            "drive": bool(email) and google_login.drive_connected(email)}
+            "drive": bool(email) and google_login.drive_connected(email), "admin": auth.is_admin(email)}
 
 
 @app.post("/api/auth/google/disconnect")
@@ -194,10 +197,12 @@ async def chat(body: ChatIn, request: Request):
 
     async def events():
         steps: list[dict] = []
-        answer, done = "", {}
+        answer, done, mid = "", {}, ""
+        trace = tracing.Trace("chat", conv_id, email, bot_id, text)
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
             async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email):
+                trace.see(ev)
                 if ev["type"] == "answer":
                     answer = ev["text"]
                 elif ev["type"] == "done":
@@ -210,9 +215,14 @@ async def chat(body: ChatIn, request: Request):
                     mid = store.add_message(conv_id, "assistant", answer, {"steps": steps, "summary": done})
                     ev = {**ev, "message_id": mid}
                 yield _sse(ev)
+        except Exception as e:  # never just drop the connection: say what happened and keep a record
+            trace.crash(e)
+            answer = f"Server mein ek galti hui, isliye jawab poora nahi bana. Dobara try karo. (ref: {trace.id})"
+            yield _sse({"type": "error", "message": answer})
         finally:
             if answer and not done:
-                store.add_message(conv_id, "assistant", answer, {"steps": steps, "error": True})
+                mid = store.add_message(conv_id, "assistant", answer, {"steps": steps, "error": True})
+            trace.finish(mid)
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -294,6 +304,67 @@ def feedback(message_id: str, body: FeedbackIn):
 
 
 # ---- models & routing -----------------------------------------------------
+
+# ---- Run logs and evals (admins only) ---------------------------------------------
+
+def _admin(request: Request) -> str:
+    user = _user(request)
+    if not auth.is_admin(user):
+        raise HTTPException(403, "Ye page sirf admin ke liye hai (Render mein ADMIN_EMAILS).")
+    return user
+
+
+@app.get("/api/runs")
+def runs(request: Request, status: str = "", flagged: int = 0, source: str = "", rating: str = "", limit: int = 100):
+    _admin(request)
+    return {"summary": tracing.summary(7), "runs": tracing.list_runs(status, bool(flagged), source, rating, limit)}
+
+
+@app.get("/api/runs/{run_id}")
+def run_detail(run_id: str, request: Request):
+    _admin(request)
+    r = tracing.get_run(run_id)
+    if not r:
+        raise HTTPException(404, "Run not found")
+    return r
+
+
+@app.get("/api/evals")
+def evals_list(request: Request):
+    _admin(request)
+    cases = evals.load_cases()
+    return {"cases": [{"id": c["id"], "area": c.get("area", ""), "question": c["question"]} for c in cases],
+            "suites": evals.list_suites()}
+
+
+class EvalRunIn(BaseModel):
+    model: str = "auto"
+    cases: list[str] | None = None
+
+
+@app.post("/api/evals/run")
+async def evals_run(body: EvalRunIn, request: Request):
+    user = _admin(request)
+    try:
+        return {"id": evals.start_suite(body.model, body.cases, user or "password login")}
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/evals/feedback-cases")
+def evals_feedback_cases(request: Request):
+    _admin(request)
+    return {"cases": tracing.feedback_cases()}
+
+
+@app.get("/api/evals/{suite_id}")
+def evals_get(suite_id: str, request: Request):
+    _admin(request)
+    s = evals.get_suite(suite_id)
+    if not s:
+        raise HTTPException(404, "Eval run not found")
+    return s
+
 
 @app.get("/api/models")
 def models():
@@ -485,13 +556,16 @@ async def run_report(rid: str):
         raise HTTPException(404, "Report not found")
     conv_id, _ = store.ensure_conversation(None, f"[Report] {r[0]['name']}")
     answer, summary = "", {}
+    trace = tracing.Trace("report", conv_id, "", None, r[0]["question"])
     async for ev in orchestrator.run(conv_id, r[0]["question"], "auto"):
+        trace.see(ev)
         if ev["type"] == "approval_required":  # scheduled runs never take write actions
             orchestrator.resolve_approval(ev["approval_id"], "reject")
         elif ev["type"] in ("answer", "error"):
             answer = ev.get("text") or ev.get("message", "")
         elif ev["type"] == "done":
             summary = ev
+    trace.finish()
     store.execute("UPDATE reports SET last_run=%s, last_result=%s WHERE id=%s", (time.time(), answer, rid))
     return {"answer": answer, "summary": summary}
 

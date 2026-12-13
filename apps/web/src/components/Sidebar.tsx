@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import {
+  Activity,
   BarChart3,
   BellRing,
   BookOpen,
@@ -41,6 +42,8 @@ const SETTINGS: { href: string; label: string; icon: Icon }[] = [
   { href: "/models", label: "Models & routing", icon: Cpu },
   { href: "/usage", label: "Usage & budget", icon: BarChart3 },
 ];
+/** Only for admins (ADMIN_EMAILS on the server, or the password login when that is empty). */
+const ADMIN_SETTINGS: { href: string; label: string; icon: Icon }[] = [{ href: "/logs", label: "Run logs & evals", icon: Activity }];
 
 export const CONVERSATIONS_CHANGED = "bsm:conversations";
 const COLLAPSE_KEY = "bsm:sidebar-collapsed";
@@ -432,7 +435,15 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
   const email = useSyncExternalStore(subscribeStorage, getUserEmail, () => "");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    if (!loggedIn) return;
+    api<{ admin?: boolean }>("/api/me")
+      .then((m) => setAdmin(Boolean(m.admin)))
+      .catch(() => setAdmin(false));
+  }, [loggedIn, email]);
+  const items = admin ? [...SETTINGS, ...ADMIN_SETTINGS] : SETTINGS;
+  const inSettings = [...SETTINGS, ...ADMIN_SETTINGS].some((n) => pathname.startsWith(n.href));
 
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, box, close);
@@ -447,7 +458,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
           }`}
         >
           <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-white/40">Settings</p>
-          {SETTINGS.map(({ href, label, icon: Icon }) => {
+          {items.map(({ href, label, icon: Icon }) => {
             const on = pathname.startsWith(href);
             return (
               <Link

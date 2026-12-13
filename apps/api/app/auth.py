@@ -35,6 +35,17 @@ def enabled() -> bool:
     return bool(APP_PASSWORD) or google_enabled()
 
 
+def admin_emails() -> set[str]:
+    return {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+
+def is_admin(user: str) -> bool:
+    """Who may see everyone's run logs and run evals.
+    ADMIN_EMAILS set: only those Google accounts. Not set: the shared password login (the owner's backup)."""
+    admins = admin_emails()
+    return user.lower() in admins if admins else user == ""
+
+
 def sign(payload: str) -> str:
     return hmac.new(APP_SECRET, payload.encode(), hashlib.sha256).hexdigest()
 

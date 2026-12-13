@@ -94,6 +94,25 @@ Kaise kaam karta hai:
 - `bsm-ai` robot folder (section 4) sabki common sheets ke liye waise hi chalta rahega.
 - **Dhyan:** jab tak model free (Groq wagaira) hai, asli data un companies ke paas jaata hai. Employees ko Claude lagne ke baad hi do.
 
+## 6. Run logs aur evals (sirf admin)
+
+Har sawaal ka record banta hai: kaunse tools chale, kitna time aur kharcha laga, kya galti aayi.
+Jawab ki apne aap jaanch bhi hoti hai: aisa number jo data mein nahi tha, chhota "nahi mila" jawab, English jawab.
+Render ke **Logs** mein bhi har sawaal ki ek `RUN {...}` line aati hai (sawaal aur jawab ka text usme nahi hota).
+Server mein galti aaye to chat mein "(ref: abc123)" dikhta hai: wahi id Run logs mein dhoondho.
+
+1. Render → BSM-AI → **Environment** → `ADMIN_EMAILS` = apni company ki Google email (kai ho to comma se).
+   Khaali chhodo to sirf password wala login admin hai.
+2. App mein neeche account menu → **Run logs & evals**.
+3. **Evals** tab → **Run evals**: 16 tay sawaal sample data pe (nakli Drive + sample ERP) chalte hain,
+   har jawab niyam se jaancha jaata hai. Prompt, model ya tool badalne ke baad chalao: score gira to kuch toota.
+   Har sawaal asli model se jaata hai, isliye thoda kharcha/quota lagta hai.
+4. Users ne 👎 diya ho to **"👎 wale sawaal"** se unka draft case lo, sahi jawab likho, `apps/api/evals/cases.json` mein jodo.
+   Details: `apps/api/evals/README.md`.
+
+GitHub pe har push pe **CI** (`.github/workflows/ci.yml`) tests chalata hai: backend tests ek khaali Postgres ke saath,
+aur web ka type/lint check. Isme koi secret ya paid model nahi lagta.
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).

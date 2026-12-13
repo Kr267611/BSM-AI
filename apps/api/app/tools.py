@@ -198,7 +198,8 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
     enabled = {r["id"] for r in store.rows("SELECT id FROM plugins WHERE enabled=1")}
     if plugins is not None:
         enabled &= set(plugins)
-    own = list(MYDRIVE_TOOLS.values()) if user_email and google_login.drive_connected(user_email) else []
+    has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
+    own = list(MYDRIVE_TOOLS.values()) if has_drive else []
     return [t for t in [*TOOLS.values(), *own, *mcp_hub.agent_tools()] if t.plugin is None or t.plugin in enabled]
 
 

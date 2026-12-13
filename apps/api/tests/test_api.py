@@ -1,0 +1,128 @@
+"""Login, private chats, run logs and crash handling, through the real API (needs Postgres)."""
+import json
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from app import auth, google_login, orchestrator, store
+
+pytestmark = pytest.mark.db
+EMAIL = "ravi@bhaskarsilkmills.in"
+
+
+class Resp:
+    def __init__(self, status, data=None, text=""):
+        self.status_code, self._data, self.text = status, data, text or json.dumps(data)
+
+    def json(self):
+        return self._data
+
+
+@pytest.fixture
+def fake_google(monkeypatch):
+    who = {"email": EMAIL}
+
+    def post(url, data=None, timeout=None, **_):
+        if url == google_login.TOKEN_URL and data.get("grant_type") == "authorization_code":
+            return Resp(200, {"access_token": "AT1", "refresh_token": "RT-secret", "expires_in": 3600,
+                              "scope": f"openid email profile {google_login.DRIVE_SCOPE}"})
+        if url == google_login.REVOKE_URL:
+            return Resp(200, {})
+        raise AssertionError(url)
+
+    def get(url, params=None, headers=None, timeout=None, **_):
+        if url == google_login.USERINFO_URL:
+            return Resp(200, {"email": who["email"], "email_verified": True, "name": "Ravi Kumar"})
+        raise AssertionError(url)
+
+    monkeypatch.setattr(google_login.requests, "post", post)
+    monkeypatch.setattr(google_login.requests, "get", get)
+    yield who
+    store.execute("DELETE FROM users WHERE email LIKE %s OR email LIKE %s", ("%@bhaskarsilkmills.in", "%@gmail.com"))
+
+
+def google_login_flow(client, nxt="/"):
+    r = client.get("/api/auth/google/start", params={"next": nxt}, follow_redirects=False)
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    r = client.get("/api/auth/google/callback", params={"code": "good", "state": state}, follow_redirects=False)
+    return parse_qs(urlparse(r.headers["location"]).fragment)
+
+
+def pw_headers(client):
+    return {"authorization": "Bearer " + client.post("/api/login", json={"password": "test-password"}).json()["token"]}
+
+
+def test_google_login_and_private_chats(client, fake_google):
+    frag = google_login_flow(client, "/models")
+    assert frag["email"] == [EMAIL] and frag["next"] == ["/models"]
+    H = {"authorization": f"Bearer {frag['token'][0]}"}
+    assert auth.token_user(frag["token"][0]) == EMAIL
+    row = store.rows("SELECT refresh_token FROM users WHERE email=%s", (EMAIL,))[0]
+    assert "RT-secret" not in row["refresh_token"]
+    assert client.get("/api/me", headers=H).json()["drive"] is True
+
+    conv, _ = store.ensure_conversation(None, "ravi private", None, EMAIL)
+    P = pw_headers(client)
+    assert conv in [c["id"] for c in client.get("/api/conversations", headers=H).json()]
+    assert conv not in [c["id"] for c in client.get("/api/conversations", headers=P).json()]
+    assert client.get(f"/api/conversations/{conv}", headers=P).status_code == 404
+    store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv,))
+    store.execute("DELETE FROM conversations WHERE id=%s", (conv,))
+
+
+def test_outside_email_refused(client, fake_google):
+    fake_google["email"] = "someone@gmail.com"
+    assert "not allowed" in google_login_flow(client).get("error", [""])[0]
+
+
+def test_tampered_state_refused(client, fake_google):
+    r = client.get("/api/auth/google/start", follow_redirects=False)
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    r = client.get("/api/auth/google/callback", params={"code": "x", "state": state[:-2] + "00"}, follow_redirects=False)
+    assert "error=" in r.headers["location"]
+
+
+def test_run_logs_are_admin_only(client, fake_google):
+    H = {"authorization": f"Bearer {google_login_flow(client)['token'][0]}"}
+    assert client.get("/api/runs", headers=H).status_code == 403  # Google user, ADMIN_EMAILS empty
+    r = client.get("/api/runs", headers=pw_headers(client))
+    assert r.status_code == 200 and "summary" in r.json()
+
+
+def test_crash_becomes_a_message_and_a_log_row(client, monkeypatch):
+    async def boom(*a, **k):
+        yield {"type": "route", "model_label": "Test model", "intent": "data", "complex": False, "router": "rule", "reason": ""}
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(orchestrator, "run", boom)
+    P = pw_headers(client)
+    body = client.post("/api/chat", json={"message": "crash test"}, headers=P).text
+    events = [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
+    err = [e for e in events if e["type"] == "error"]
+    assert err and "ref:" in err[0]["message"]
+    ref = err[0]["message"].split("ref: ")[1].rstrip(")")
+    run = client.get(f"/api/runs/{ref}", headers=P).json()
+    assert run["status"] == "crash" and "kaboom" in run["error"] and run["models"] == ["Test model"]
+    store.execute("DELETE FROM runs WHERE id=%s", (ref,))
+    store.execute("DELETE FROM messages WHERE conversation_id=%s", (run["conversation_id"],))
+    store.execute("DELETE FROM conversations WHERE id=%s", (run["conversation_id"],))
+
+
+def test_chat_run_is_logged_with_flags(client, monkeypatch):
+    async def fake(*a, **k):
+        yield {"type": "route", "model_label": "Test model", "intent": "data", "complex": False, "router": "rule", "reason": ""}
+        yield {"type": "tool_call", "id": "c1", "name": "mydrive_sheet_total", "input": {"file_id": "x"}}
+        yield {"type": "tool_result", "id": "c1", "ok": True, "result": {"grand_total": {"Amount": 1037000}}, "ms": 5}
+        yield {"type": "answer", "text": "Total ₹12,40,000 hai."}
+        yield {"type": "done", "steps": 2, "rows_read": 0, "seconds": 1.0, "cost_inr": 0.01, "models": ["Test model"]}
+
+    monkeypatch.setattr(orchestrator, "run", fake)
+    P = pw_headers(client)
+    client.post("/api/chat", json={"message": "flag test"}, headers=P)
+    runs = client.get("/api/runs", headers=P, params={"flagged": 1}).json()["runs"]
+    mine = next(r for r in runs if r["question"] == "flag test")
+    assert mine["status"] == "ok" and mine["flags"][0] == "numbers_not_in_data: ₹12,40,000"
+    conv = client.get(f"/api/runs/{mine['id']}", headers=P).json()["conversation_id"]
+    store.execute("DELETE FROM runs WHERE id=%s", (mine["id"],))
+    store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv,))
+    store.execute("DELETE FROM conversations WHERE id=%s", (conv,))

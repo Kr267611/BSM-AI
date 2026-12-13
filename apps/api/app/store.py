@@ -50,7 +50,7 @@ CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, 
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills", "users"}
+              "skills", "users", "runs", "eval_runs"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",
