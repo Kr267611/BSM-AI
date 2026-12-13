@@ -149,6 +149,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     system = system_prompt(bot, user_name)
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
+    tried = {model["id"]}
 
     while True:
         if steps >= MAX_STEPS:
@@ -166,9 +167,21 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         try:
             res = await provider.complete(model["id"], system, history, specs, effort=effort)
         except LLMError as e:
-            yield {"type": "error", "message": str(e)}
-            history.pop()  # drop the unanswered user turn so the chat stays valid
-            return
+            # Fallback: this model failed or hit its (free) limit, so the next one in the tier takes over.
+            nxt = router.next_model(route, tried)
+            if nxt is None:
+                yield {"type": "error", "message": f"{e} No other model is available right now; try again in a minute."}
+                if history and history[-1].get("role") == "user":
+                    history.pop()  # drop the unanswered user turn so the chat stays valid
+                return
+            tried.add(nxt["id"])
+            yield {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
+                   "model": nxt["id"], "model_label": nxt["label"], "provider": nxt["provider"],
+                   "reason": f"{model['label']} did not answer ({str(e).rstrip('.')}), so {nxt['label']} took over",
+                   "bot": bot["id"], "bot_name": bot["name"]}
+            model, provider = nxt, get_provider(nxt["provider"])
+            steps -= 1
+            continue
 
         served = catalog.find(res.served_model) or model
         cost = catalog.cost_inr(served, res.usage.input_tokens, res.usage.output_tokens,

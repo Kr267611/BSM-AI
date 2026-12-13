@@ -7,6 +7,11 @@ Tiers:
 
 Claude prices are Anthropic first-party list prices (USD per 1M tokens).
 OpenAI / Gemini IDs and prices come from .env because they change often.
+
+Free models (Groq, Zhipu GLM, OpenRouter ":free") cost nothing but have daily
+limits and may keep prompts for training: use them with sample data only.
+Their IDs change often too, so every one can be overridden in .env. When one
+fails or hits its limit, the agent moves on to the next model in the tier.
 """
 
 import os
@@ -19,6 +24,42 @@ def _env_price(name: str, default: float) -> float:
         return float(os.getenv(name, default))
     except ValueError:
         return default
+
+
+# OpenRouter ":free" models, comma separated in .env. Mostly Chinese open models.
+DEFAULT_OPENROUTER_FREE = (
+    "deepseek/deepseek-chat-v3-0324:free,qwen/qwen3-235b-a22b:free,"
+    "moonshotai/kimi-k2:free,z-ai/glm-4.5-air:free"
+)
+_OR_NAMES = {"deepseek": "DeepSeek", "qwen": "Qwen", "moonshotai": "Kimi", "z-ai": "GLM", "thudm": "GLM",
+             "minimax": "MiniMax", "tencent": "Hunyuan", "baidu": "ERNIE", "meta-llama": "Llama", "google": "Gemma"}
+
+
+def openrouter_free() -> list[str]:
+    return [m.strip() for m in os.getenv("OPENROUTER_FREE_MODELS", DEFAULT_OPENROUTER_FREE).split(",") if m.strip()]
+
+
+def _free(model_id: str, provider: str, label: str, tier: str, about: str) -> dict:
+    return {"id": model_id, "provider": provider, "label": label, "tier": tier, "free": True,
+            "input_usd": 0.0, "output_usd": 0.0, "cache_read_usd": 0.0, "about": about}
+
+
+def _free_models() -> list[dict]:
+    out = [
+        _free(os.getenv("GROQ_MAIN_MODEL", "openai/gpt-oss-120b"), "groq", "GPT-OSS 120B (Groq)", "main",
+              "Free, very fast open model on Groq; good with data tools"),
+        _free(os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"), "groq", "GPT-OSS 20B (Groq)", "fast",
+              "Free, small and quick; routing and short questions"),
+        _free(os.getenv("GROQ_QWEN_MODEL", "qwen/qwen3-32b"), "groq", "Qwen (Groq)", "main",
+              "Free Chinese model (Alibaba) on Groq"),
+        _free(os.getenv("ZAI_MODEL", "glm-4.7-flash"), "zai", "GLM Flash (Zhipu)", "main",
+              "Free Chinese model straight from Zhipu; one question at a time"),
+    ]
+    for mid in openrouter_free():
+        maker = _OR_NAMES.get(mid.split("/")[0], mid.split("/")[0].title())
+        out.append(_free(mid, "openrouter", f"{maker} (OpenRouter)", "main",
+                         f"Free {maker} model through OpenRouter; 50 questions a day per account"))
+    return out
 
 
 def _models() -> list[dict]:
@@ -59,6 +100,7 @@ def _models() -> list[dict]:
             "input_usd": _env_price("GEMINI_FAST_PRICE_IN", 0.30), "output_usd": _env_price("GEMINI_FAST_PRICE_OUT", 2.50),
             "cache_read_usd": None, "about": "Google's cheap, fast model",
         },
+        *_free_models(),
         {
             "id": "demo", "provider": "demo", "label": "Demo (no API key)", "tier": "any",
             "input_usd": 0.0, "output_usd": 0.0, "cache_read_usd": 0.0,
@@ -67,12 +109,15 @@ def _models() -> list[dict]:
     ]
 
 
-# Which model to try first for each tier. The first one that is enabled and has a key wins.
-# Claude Opus 5.5 is the main model; Sonnet, Grok, OpenAI, Gemini are backups.
+# Which model to try first for each tier. The first one that is enabled and has a key wins;
+# if it fails or hits its limit, the next one takes over.
+# Claude Opus 5.5 is the main model; Sonnet, Grok, OpenAI, Gemini are paid backups, then the free models.
 TIER_ORDER = {
-    "fast": ["claude-haiku-5-5", "gemini-fast", "claude-sonnet-5-5"],
-    "main": ["claude-opus-5-5", "claude-sonnet-5-5", "grok-main", "openai-main", "gemini-main"],
-    "power": ["claude-opus-5-5", "grok-main", "claude-sonnet-5-5", "openai-main", "gemini-main"],
+    "fast": ["claude-haiku-5-5", "gemini-fast", "groq-fast", "groq-main", "zai", "claude-sonnet-5-5"],
+    "main": ["claude-opus-5-5", "claude-sonnet-5-5", "grok-main", "openai-main", "gemini-main",
+             "groq-main", "zai", "groq-qwen", "openrouter-free", "gemini-fast"],
+    "power": ["claude-opus-5-5", "grok-main", "claude-sonnet-5-5", "openai-main", "gemini-main",
+              "groq-main", "zai", "groq-qwen", "openrouter-free"],
 }
 
 # Which tier each kind of question uses by default (editable from the Models page).
@@ -90,17 +135,26 @@ def find(model_id: str) -> dict | None:
     return next((m for m in all_models() if m["id"] == model_id), None)
 
 
-def _alias(name: str) -> str:
-    return {
+def _alias(name: str) -> list[str]:
+    if name == "openrouter-free":
+        return openrouter_free()
+    return [{
         "openai-main": os.getenv("OPENAI_MAIN_MODEL", "gpt-5"),
         "grok-main": os.getenv("GROK_MODEL", "grok-4.7"),
         "gemini-main": os.getenv("GEMINI_MAIN_MODEL", "gemini-2.5-pro"),
         "gemini-fast": os.getenv("GEMINI_FAST_MODEL", "gemini-2.5-flash"),
-    }.get(name, name)
+        "groq-main": os.getenv("GROQ_MAIN_MODEL", "openai/gpt-oss-120b"),
+        "groq-fast": os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"),
+        "groq-qwen": os.getenv("GROQ_QWEN_MODEL", "qwen/qwen3-32b"),
+        "zai": os.getenv("ZAI_MODEL", "glm-4.7-flash"),
+    }.get(name, name)]
 
 
 def tier_candidates(tier: str) -> list[str]:
-    return [_alias(n) for n in TIER_ORDER.get(tier, TIER_ORDER["main"])]
+    out: list[str] = []
+    for n in TIER_ORDER.get(tier, TIER_ORDER["main"]):
+        out += [m for m in _alias(n) if m not in out]
+    return out
 
 
 def cost_inr(model: dict, input_tokens: int, output_tokens: int, cache_read: int = 0, cache_write: int = 0) -> float:

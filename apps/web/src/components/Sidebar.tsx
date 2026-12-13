@@ -505,10 +505,11 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
 }
 
 /** Mark: a cobalt orb with one silk thread running across it, the AI and the mill in one shape. */
-export function Logo({ size = 26 }: { size?: number }) {
+/** `draw`: the circle pops in and the silk thread draws itself across it (home screen only). */
+export function Logo({ size = 26, draw = false }: { size?: number; draw?: boolean }) {
   const id = useId();
   return (
-    <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden className="flex-none">
+    <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden className={`flex-none ${draw ? "bsm-pop" : ""}`}>
       <defs>
         <radialGradient id={id} cx="0.35" cy="0.3" r="0.8">
           <stop offset="0" stopColor="#6fa2ff" />
@@ -517,7 +518,15 @@ export function Logo({ size = 26 }: { size?: number }) {
         </radialGradient>
       </defs>
       <circle cx="14" cy="14" r="10.5" fill={`url(#${id})`} />
-      <path d="M2 17.5 C6.5 9, 11 21, 15.5 13.5 S23 8, 26 11.5" fill="none" stroke="#fff" strokeWidth="2.1" strokeLinecap="round" />
+      <path
+        d="M2 17.5 C6.5 9, 11 21, 15.5 13.5 S23 8, 26 11.5"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        pathLength={draw ? 1 : undefined}
+        className={draw ? "bsm-draw" : undefined}
+      />
     </svg>
   );
 }

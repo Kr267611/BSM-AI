@@ -44,4 +44,10 @@ def has_key(provider: str) -> bool:
         return bool(os.getenv("XAI_API_KEY"))
     if provider == "gemini":
         return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+    if provider == "groq":
+        return bool(os.getenv("GROQ_API_KEY"))
+    if provider == "openrouter":
+        return bool(os.getenv("OPENROUTER_API_KEY"))
+    if provider == "zai":
+        return bool(os.getenv("ZAI_API_KEY"))
     return provider == "demo"

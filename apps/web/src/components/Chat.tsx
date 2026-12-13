@@ -1,9 +1,22 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowUp, BadgeCheck, Copy, Square, SquarePen, Table2, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  ArrowUp,
+  BadgeCheck,
+  BookOpen,
+  Copy,
+  IndianRupee,
+  ListChecks,
+  ShoppingCart,
+  Square,
+  SquarePen,
+  Table2,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
 import { api, post, streamChat, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
 import { applyEvent, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
@@ -189,11 +202,12 @@ export function Chat() {
 
       {empty ? (
         <div className="flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
+          <SilkThreads />
           {/* Phones: greeting in the middle, input at the bottom (thumb reach). Desktop: both centred. */}
           <div className="flex flex-1 items-center md:flex-none">
             <Greeting />
           </div>
-          <div className="w-full max-w-[760px] md:mt-8">
+          <div className="bsm-fade-up w-full max-w-[760px] md:mt-9" style={{ animationDelay: "380ms" }}>
             <Composer
               value={input}
               onChange={setInput}
@@ -201,6 +215,7 @@ export function Chat() {
               onStop={() => abort.current?.abort()}
               running={running}
               centered
+              starters={<Starters onPick={send} />}
             />
           </div>
         </div>
@@ -242,14 +257,90 @@ function Greeting() {
     () => 9,
   );
   const first = name.split(" ")[0];
+  const text = `${greeting(hour)}${first ? `, ${first}` : ""}`;
+  const words = text.split(" ");
   return (
-    <div className="flex items-center gap-3 px-2 md:gap-3.5">
-      <Logo size={34} />
-      <h2 className="text-[26px] leading-tight md:text-[34px] font-semibold tracking-[-0.02em] text-ink">
-        {greeting(hour)}
-        {first ? `, ${first}` : ""}
+    <div className="flex items-center gap-3 px-2 md:gap-4">
+      <span className="bsm-halo relative isolate grid place-items-center">
+        <Logo size={38} draw />
+      </span>
+      {/* Each word rises out of a soft blur, one after another. Keyed on the text so a name change replays it. */}
+      <h2 key={text} aria-label={text} className="text-[27px] leading-tight font-semibold tracking-[-0.025em] text-ink md:text-[38px]">
+        {words.map((w, i) => (
+          <span key={i} aria-hidden className="bsm-word" style={{ animationDelay: `${140 + i * 90}ms` }}>
+            {w}
+            {i < words.length - 1 ? " " : ""}
+          </span>
+        ))}
       </h2>
     </div>
+  );
+}
+
+/** Questions the demo can answer on sample data, one tap each. */
+const STARTERS: { icon: typeof IndianRupee; label: string; question: string }[] = [
+  { icon: IndianRupee, label: "Overdue payments", question: "Which parties have payments overdue by more than 90 days?" },
+  { icon: ListChecks, label: "Pending FMS tasks", question: "Show pending FMS tasks by doer" },
+  { icon: ShoppingCart, label: "PO pricing", question: "How were purchase orders priced: quotation, rate-list or direct PO?" },
+  { icon: BookOpen, label: "Dispatch policy", question: "What is our dispatch policy?" },
+];
+
+function Starters({ onPick }: { onPick: (q: string) => void }) {
+  return (
+    <div className="scroll-none -mx-3 flex gap-2 overflow-x-auto px-3 pb-2.5 md:mx-0 md:flex-wrap md:justify-center md:overflow-visible md:px-0 md:pt-4 md:pb-0">
+      {STARTERS.map((s, i) => (
+        <button
+          key={s.label}
+          onClick={() => onPick(s.question)}
+          className="bsm-fade-up group flex flex-none items-center gap-2 rounded-full border border-line bg-surface/70 px-3.5 py-2 text-[13.5px] text-ink-2 backdrop-blur transition duration-200 hover:-translate-y-0.5 hover:border-indigo/60 hover:bg-surface hover:text-ink"
+          style={{ animationDelay: `${560 + i * 70}ms` }}
+        >
+          <s.icon size={15} className="text-ink-3 transition-colors group-hover:text-indigo" />
+          {s.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Fine silk threads that draw themselves in, then drift slowly in the light at the bottom of the home screen. */
+const THREADS = [
+  "M-60 300 C 240 170, 480 390, 730 260 S 1200 130, 1500 250",
+  "M-60 340 C 300 240, 540 370, 780 300 S 1180 210, 1500 310",
+  "M-60 250 C 200 340, 520 150, 820 240 S 1250 340, 1500 200",
+  "M-60 370 C 260 310, 620 400, 900 330 S 1240 270, 1500 360",
+];
+
+function SilkThreads() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 1440 420"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[48%] w-full"
+    >
+      <defs>
+        <linearGradient id="bsm-thread" x1="0" x2="1">
+          <stop offset="0" stopColor="#7aa8ff" stopOpacity="0" />
+          <stop offset="0.5" stopColor="#a9c6ff" stopOpacity="0.6" />
+          <stop offset="1" stopColor="#7aa8ff" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {THREADS.map((d, i) => (
+        <g key={i} className="bsm-thread-drift" style={{ animationDuration: `${16 + i * 5}s`, animationDelay: `${-i * 3}s` }}>
+          <path
+            d={d}
+            pathLength={1}
+            fill="none"
+            stroke="url(#bsm-thread)"
+            strokeWidth={i % 2 ? 1 : 1.5}
+            vectorEffect="non-scaling-stroke"
+            className="bsm-draw"
+            style={{ animationDelay: `${250 + i * 160}ms`, animationDuration: "2.2s" }}
+          />
+        </g>
+      ))}
+    </svg>
   );
 }
 
@@ -335,7 +426,15 @@ function AnswerActions({ turn, question }: { turn: Turn; question: string }) {
   );
 }
 
-function Composer(props: { value: string; onChange: (v: string) => void; onSend: () => void; onStop: () => void; running: boolean; centered?: boolean }) {
+function Composer(props: {
+  value: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  onStop: () => void;
+  running: boolean;
+  centered?: boolean;
+  starters?: ReactNode;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
   // Focus the home input on desktop only: on a phone it would pop the keyboard over the greeting.
   useEffect(() => {
@@ -349,12 +448,12 @@ function Composer(props: { value: string; onChange: (v: string) => void; onSend:
   }, [props.value]);
 
   return (
-    <div className={props.centered ? "" : "px-3 pt-2 pb-3 md:px-6 md:pb-5"}>
-      <div
-        className={`mx-auto flex max-w-[860px] items-end gap-2 rounded-2xl border border-line-strong bg-surface p-2 pl-4 focus-within:border-indigo ${
-          "shadow-[0_6px_24px_rgba(17,24,39,0.07)]"
-        }`}
-      >
+    <div className={props.centered ? "flex flex-col" : "px-3 pt-2 pb-3 md:px-6 md:pb-5"}>
+      {/* Phones: starter questions sit above the box, near the thumb. Desktop: below it. */}
+      {props.starters && <div className="md:hidden">{props.starters}</div>}
+      {/* A 1px frame that turns into a slow-moving silk sheen while the box has focus. */}
+      <div className="bsm-sheen mx-auto w-full max-w-[860px] rounded-2xl p-px">
+      <div className="flex items-end gap-2 rounded-[15px] bg-surface p-2 pl-4">
         <label htmlFor="composer" className="sr-only">
           Ask a question
         </label>
@@ -382,12 +481,14 @@ function Composer(props: { value: string; onChange: (v: string) => void; onSend:
             onClick={props.onSend}
             disabled={!props.value.trim()}
             aria-label="Send"
-            className="grid size-10 place-items-center rounded-xl bg-indigo text-white hover:bg-indigo-deep disabled:bg-line-strong"
+            className="grid size-10 place-items-center rounded-xl bg-indigo text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-indigo-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
           >
             <ArrowUp size={18} />
           </button>
         )}
       </div>
+      </div>
+      {props.starters && <div className="hidden md:block">{props.starters}</div>}
       <p className={`mx-auto mt-2 max-w-[860px] text-[12px] text-ink-3 ${props.centered ? "text-center" : ""}`}>
         BSM AI can make mistakes. It asks for your approval before sending or writing anything.
       </p>

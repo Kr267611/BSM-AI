@@ -31,6 +31,9 @@
   --p-openai: #138a72;
   --p-gemini: #b07d0c;
   --p-xai: #a8407a;
+  --p-groq: #d9623b;
+  --p-openrouter: #6b6fd6;
+  --p-zai: #2f8fd8;
   --p-demo: #8a90a6;
 }
 
@@ -277,5 +280,93 @@ td.text-right,
   .prose-bsm th,
   .prose-bsm td {
     white-space: nowrap;
+  }
+}
+
+/* Popups: rise in from below; the result icon pops once. */
+@keyframes bsm-rise {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes bsm-pop {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.bsm-rise { animation: bsm-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.bsm-pop { animation: bsm-pop 420ms cubic-bezier(0.2, 0.8, 0.2, 1) 80ms both; }
+
+/* ---------- Home screen ---------- */
+
+/* Greeting words rise out of a soft blur. "backwards" fill: once done, normal styles apply again. */
+@keyframes bsm-word {
+  from { opacity: 0; transform: translateY(14px); filter: blur(8px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.bsm-word { display: inline-block; animation: bsm-word 750ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+
+/* Composer and starter buttons slide up after the greeting. */
+.bsm-fade-up { animation: bsm-rise 650ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+
+/* A path drawn from start to end (needs pathLength="1"): the logo's thread and the background threads. */
+@keyframes bsm-draw { to { stroke-dashoffset: 0; } }
+.bsm-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: bsm-draw 1.1s cubic-bezier(0.65, 0, 0.25, 1) 250ms forwards;
+}
+
+/* Soft light breathing behind the logo. */
+.bsm-halo::before {
+  content: "";
+  position: absolute;
+  inset: -45%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(90, 140, 255, 0.45), transparent 65%);
+  filter: blur(6px);
+  animation: bsm-halo 4.5s ease-in-out infinite alternate;
+}
+@keyframes bsm-halo {
+  from { opacity: 0.45; transform: scale(0.85); }
+  to { opacity: 0.9; transform: scale(1.08); }
+}
+
+/* Background silk threads drift slowly sideways. */
+.bsm-thread-drift {
+  transform-box: view-box;
+  animation: bsm-thread-drift 20s ease-in-out infinite alternate;
+}
+@keyframes bsm-thread-drift {
+  from { transform: translate(-50px, 8px); }
+  to { transform: translate(50px, -10px); }
+}
+
+/* Composer frame: a plain line at rest, a slow silk sheen with a blue glow while typing. */
+.bsm-sheen {
+  background: var(--line-strong);
+  box-shadow: 0 6px 24px rgba(17, 24, 39, 0.07);
+  transition: box-shadow 300ms ease;
+}
+.bsm-sheen:focus-within {
+  background: linear-gradient(110deg, #1d5fd6, #8fb6ff 25%, #2f6ae0 50%, #8fb6ff 75%, #1d5fd6);
+  background-size: 200% 100%;
+  animation: bsm-sheen 7s linear infinite;
+  box-shadow: 0 0 0 4px rgba(58, 123, 239, 0.12), 0 12px 40px rgba(29, 95, 214, 0.22);
+}
+@keyframes bsm-sheen { to { background-position: -200% 0; } }
+
+/* Horizontal button rows on phones scroll without a visible bar. */
+.scroll-none { scrollbar-width: none; }
+.scroll-none::-webkit-scrollbar { display: none; }
+
+/* Endless motion stops completely for people who turn animations off (the global rule above only shortens it). */
+@media (prefers-reduced-motion: reduce) {
+  .bsm-glow::before,
+  .bsm-glow::after,
+  .bsm-halo::before,
+  .bsm-thread-drift,
+  .bsm-sheen:focus-within {
+    animation: none !important;
   }
 }

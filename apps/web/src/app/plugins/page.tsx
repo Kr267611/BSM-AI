@@ -1,6 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  Boxes,
+  Building2,
+  Check,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  HardDrive,
+  Link2,
+  Mail,
+  MessageCircle,
+  Plug,
+  Plus,
+  RefreshCw,
+  Workflow,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { api, del, patch, post, timeAgo } from "@/lib/api";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
 
@@ -24,7 +42,6 @@ type SheetSync = {
   rows?: number;
   synced_at?: number;
   error?: string;
-  columns: { name: string; header: string; type: string }[];
 };
 
 type DriveStatus = {
@@ -34,115 +51,192 @@ type DriveStatus = {
   error: string;
   share_with: string;
   sync_minutes: number;
-  last_sync: { at: number; docs?: { files?: number; updated?: number; removed?: number; errors?: string[]; error?: string }; seconds?: number } | null;
+  last_sync: { at: number; docs?: { files?: number; updated?: number; errors?: string[]; error?: string } } | null;
   sheets: SheetSync[];
 };
 
 type DriveFile = { id: string; name: string; type: string; path: string };
 
-const STATUS: Record<Plugin["status"], { label: string; cls: string }> = {
-  connected: { label: "Connected", cls: "bg-ok-soft text-ok" },
-  demo: { label: "Sample data", cls: "bg-attn-soft text-attn" },
-  not_connected: { label: "Not connected", cls: "bg-paper text-ink-3" },
-  error: { label: "Error", cls: "bg-bad-soft text-bad" },
+/** What the popup says after an action. */
+type Notice = { ok: boolean; title: string; text: string };
+
+const DRIVE_ID = "mcp_gdrive";
+
+const ICONS: Record<string, LucideIcon> = {
+  warehouse: Boxes,
+  docs: FileText,
+  whatsapp: MessageCircle,
+  email: Mail,
+  database: Building2,
+  file_export: FolderOpen,
+  rest_api: Link2,
+  n8n: Workflow,
 };
+
+/** Status chip: what a person needs to know, nothing about how it is wired. */
+function status(p: Plugin): { label: string; cls: string } {
+  if (p.mcp?.error || p.status === "error") return { label: "Not working", cls: "bg-bad-soft text-bad" };
+  if (p.status === "demo") return { label: "Sample data", cls: "bg-attn-soft text-attn" };
+  if (p.status === "connected") return p.enabled ? { label: "Connected", cls: "bg-ok-soft text-ok" } : { label: "Turned off", cls: "bg-paper text-ink-3" };
+  return { label: "Not connected", cls: "bg-paper text-ink-3" };
+}
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function PluginsPage() {
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(() => {
     api<Plugin[]>("/api/plugins").then(setPlugins).catch((e) => setError(e.message));
   }, []);
   useEffect(load, [load]);
 
-  async function run(fn: () => Promise<unknown>) {
+  async function toggle(p: Plugin, on: boolean) {
     setError("");
     try {
-      await fn();
+      await patch(`/api/plugins/${p.id}`, { enabled: on });
       load();
     } catch (e) {
       setError(msg(e));
     }
   }
 
+  async function retry(p: Plugin) {
+    try {
+      const r = await post<{ status?: string; error?: string }>(`/api/plugins/${p.id}/reconnect`);
+      setNotice(
+        r?.error
+          ? { ok: false, title: "Still not connected", text: r.error }
+          : { ok: true, title: "Connected", text: `${p.name} is connected again.` },
+      );
+    } catch (e) {
+      setNotice({ ok: false, title: "Still not connected", text: msg(e) });
+    }
+    load();
+  }
+
+  async function remove(p: Plugin) {
+    if (!confirm(`Remove ${p.name}? BSM AI will stop using it.`)) return;
+    try {
+      await del(`/api/mcp/servers/${p.id.slice(4)}`);
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
+  const drive = plugins.find((p) => p.id === DRIVE_ID);
+  const usable = plugins.filter((p) => p.id !== DRIVE_ID && (p.status !== "not_connected" || p.mcp));
+  const later = plugins.filter((p) => p.id !== DRIVE_ID && p.status === "not_connected" && !p.mcp);
+
   return (
     <Page
       title="Connectors"
-      intro="Connectors let the AI read your software and files. Google Sheets and Drive connect here. The AI cannot see a connector that is turned off, and it asks for your approval before it writes or sends anything."
+      intro="Connect your software and files. BSM AI reads them to answer you, and asks for your approval before it writes or sends anything."
+      actions={
+        <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
+          <Plus size={16} /> Add connector
+        </button>
+      }
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
-      <Section title="Google Sheets & Drive" note="The AI can read sheets (such as FMS) in the shared 'BSM AI' folder, and Docs and PDFs show up in search.">
-        <DrivePanel onChange={load} />
+      <Section title="Google Drive & Sheets">
+        <DrivePanel plugin={drive} onToggle={(v) => drive && toggle(drive, v)} onNotice={setNotice} onChange={load} />
       </Section>
 
-      <Section title="All connectors">
-        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
-          {plugins.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-start gap-4 px-5 py-4">
-              <div className="min-w-[240px] flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-[15px] font-semibold">{p.name}</h2>
-                  <span className={`rounded-full px-2.5 py-0.5 text-[12px] ${STATUS[p.status]?.cls ?? STATUS.not_connected.cls}`}>
-                    {STATUS[p.status]?.label ?? p.status}
-                  </span>
-                  {p.mcp && <span className="text-[12px] text-ink-3">MCP{p.mcp.url_host ? `: ${p.mcp.url_host}` : ""}</span>}
+      <Section title="Your connectors">
+        <ul className="grid gap-3 md:grid-cols-2">
+          {usable.map((p) => {
+            const s = status(p);
+            const Icon = ICONS[p.id] ?? Plug;
+            const broken = !!p.mcp?.error || p.status === "error";
+            return (
+              <li key={p.id} className="flex gap-3.5 rounded-xl border border-line bg-surface p-4">
+                <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
+                  <Icon size={19} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-[15px] font-semibold">{p.name}</h3>
+                      <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-[12px] font-medium ${s.cls}`}>{s.label}</span>
+                    </div>
+                    {!broken && p.status !== "not_connected" && (
+                      <Toggle on={!!p.enabled} onChange={(v) => toggle(p, v)} label={`Use ${p.name}`} />
+                    )}
+                  </div>
+                  <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{p.description}</p>
+                  {(broken || (p.mcp && !p.mcp.builtin)) && (
+                    <div className="mt-3 flex gap-2">
+                      {broken && (
+                        <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => retry(p)}>
+                          <RefreshCw size={14} /> Try again
+                        </button>
+                      )}
+                      {p.mcp && !p.mcp.builtin && (
+                        <button className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(p)}>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <p className="mt-1 max-w-[62ch] text-[14px] text-ink-2">{p.description}</p>
-                {p.mcp?.error && <p className="mt-1.5 max-w-[70ch] text-[13px] text-bad">{p.mcp.error}</p>}
-                {p.mcp?.mode === "off" && <p className="mt-1.5 max-w-[70ch] text-[13px] text-ink-3">{p.mcp.setup_hint}</p>}
-                {p.tools.length > 0 && (
-                  <p className="mt-2 flex flex-wrap gap-1.5 text-[12.5px]">
-                    {p.tools.map((t) => (
-                      <code key={t} className={`rounded px-1.5 py-0.5 ${p.needs_approval.includes(t) ? "bg-attn-soft text-attn" : "bg-paper text-ink-2"}`}>
-                        {t}
-                        {p.needs_approval.includes(t) ? " (approval)" : ""}
-                      </code>
-                    ))}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-3 pt-1">
-                {p.mcp && p.mcp.mode !== "off" && (
-                  <button className={btnGhost} onClick={() => run(() => post(`/api/plugins/${p.id}/reconnect`))}>
-                    Reconnect
-                  </button>
-                )}
-                {p.mcp && !p.mcp.builtin && (
-                  <button
-                    className={btnGhost}
-                    onClick={() => confirm(`'${p.name}' MCP server hata dein?`) && run(() => del(`/api/mcp/servers/${p.id.slice(4)}`))}
-                  >
-                    Remove
-                  </button>
-                )}
-                {p.status === "not_connected" ? (
-                  <span className="text-[13px] text-ink-3">{p.mcp ? "Needs setup" : "Coming later"}</span>
-                ) : (
-                  <Toggle on={!!p.enabled} onChange={(v) => run(() => patch(`/api/plugins/${p.id}`, { enabled: v }))} label={`${p.name} on`} />
-                )}
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </Section>
 
-      <Section
-        title="Add a connector"
-        note="Any software with an MCP server (HTTPS URL). Its read-only tools run directly; every other tool waits for an approval card. The token stays on the server."
-      >
-        <AddServer onAdded={load} onError={setError} />
-      </Section>
+      {later.length > 0 && (
+        <Section title="Coming soon">
+          <ul className="flex flex-wrap gap-2">
+            {later.map((p) => {
+              const Icon = ICONS[p.id] ?? Plug;
+              return (
+                <li key={p.id} title={p.description} className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[13.5px] text-ink-2">
+                  <Icon size={15} className="text-ink-3" /> {p.name}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+
+      {adding && (
+        <AddConnectorDialog
+          onClose={() => setAdding(false)}
+          onDone={(n) => {
+            setAdding(false);
+            setNotice(n);
+            load();
+          }}
+        />
+      )}
+      {notice && <NoticeDialog notice={notice} onClose={() => setNotice(null)} />}
     </Page>
   );
 }
 
-function DrivePanel({ onChange }: { onChange: () => void }) {
+/* ---------------------------------------------------------------------------------------------- */
+
+function DrivePanel({
+  plugin,
+  onToggle,
+  onNotice,
+  onChange,
+}: {
+  plugin?: Plugin;
+  onToggle: (v: boolean) => void;
+  onNotice: (n: Notice) => void;
+  onChange: () => void;
+}) {
   const [d, setD] = useState<DriveStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
@@ -150,13 +244,13 @@ function DrivePanel({ onChange }: { onChange: () => void }) {
   }, []);
   useEffect(load, [load]);
 
-  async function act(fn: () => Promise<unknown>) {
+  async function syncNow() {
     setBusy(true);
-    setError("");
     try {
-      await fn();
+      await post("/api/drive/sync");
+      onNotice({ ok: true, title: "Synced", text: "BSM AI now has the latest files and sheets from Google Drive." });
     } catch (e) {
-      setError(msg(e));
+      onNotice({ ok: false, title: "Sync failed", text: msg(e) });
     } finally {
       setBusy(false);
       load();
@@ -164,100 +258,143 @@ function DrivePanel({ onChange }: { onChange: () => void }) {
     }
   }
 
-  if (!d) return error ? <ErrorNote text={error} /> : null;
+  async function removeSheet(s: SheetSync) {
+    if (!confirm(`Stop using "${s.spreadsheet ?? s.tab}"? Your Google Sheet itself is not changed.`)) return;
+    try {
+      await del(`/api/drive/sheets/${s.table}`);
+    } catch (e) {
+      setError(msg(e));
+    }
+    load();
+  }
 
-  if (d.mode === "off")
-    return (
-      <div className="rounded-xl border border-line bg-surface px-5 py-4 text-[14px] leading-relaxed text-ink-2">
-        <p className="font-semibold text-ink">Google Drive is not connected yet.</p>
-        <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>In Google Cloud, create a service account and download its JSON key (with the Drive and Sheets APIs enabled).</li>
-          <li>Create a &quot;BSM AI&quot; folder in Drive and share it with the service account email (Editor, if the AI should write to sheets).</li>
-          <li>In Render, set GOOGLE_SERVICE_ACCOUNT_JSON (the whole key) and GDRIVE_FOLDER_ID (the last part of the folder URL).</li>
-        </ol>
-        <p className="mt-2 text-ink-3">Poore steps: docs/DEPLOY.md, &quot;Google Drive jodna&quot;.</p>
-      </div>
-    );
+  if (!d) return error ? <ErrorNote text={error} /> : <div className="h-[92px] animate-pulse rounded-xl border border-line bg-surface" />;
 
-  const last = d.last_sync;
+  const off = d.mode === "off";
+  const sample = d.mode === "sample";
+  const chip = off || !d.connected
+    ? { label: "Not connected", cls: "bg-paper text-ink-3" }
+    : sample
+      ? { label: "Sample data", cls: "bg-attn-soft text-attn" }
+      : { label: "Connected", cls: "bg-ok-soft text-ok" };
+  const files = d.last_sync?.docs?.files;
+
   return (
     <div className="rounded-xl border border-line bg-surface">
-      <div className="flex flex-wrap items-start justify-between gap-4 px-5 py-4">
-        <div className="text-[14px] text-ink-2">
-          <p className="font-semibold text-ink">
-            {d.connected ? (d.mode === "sample" ? "Sample folder connected (no Google key, test data)" : "Google Drive connected") : `Not connected: ${d.error || d.status}`}
+      <div className="flex flex-wrap items-start gap-3.5 p-4 md:p-5">
+        <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
+          <HardDrive size={19} />
+        </span>
+        <div className="min-w-0 flex-1 basis-[220px]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-[15px] font-semibold">Google Drive</h3>
+            <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-medium ${chip.cls}`}>{chip.label}</span>
+          </div>
+          <p className="mt-1.5 text-[13.5px] text-ink-2">
+            {off
+              ? "Not set up yet. Your IT person connects it once; the steps are below."
+              : !d.connected
+                ? "Google Drive is not reachable right now. Try syncing again in a minute."
+                : sample
+                  ? "Showing a sample folder for the demo. Real files appear once the company's Google account is connected."
+                  : `${files ?? 0} documents${d.last_sync ? `, synced ${timeAgo(d.last_sync.at)}` : ""}. Updates every ${d.sync_minutes} minutes.`}
           </p>
-          {d.share_with && (
-            <p className="mt-1">
-              Share the folder with: <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">{d.share_with}</code>
-            </p>
-          )}
-          <p className="mt-1 text-ink-3">
-            {last
-              ? `Last sync ${timeAgo(last.at)}: ${last.docs?.error ? last.docs.error : `${last.docs?.files ?? 0} documents (${last.docs?.updated ?? 0} new or changed)`}. Syncs every ${d.sync_minutes} minutes.`
-              : "Not synced yet."}
-          </p>
-          {last?.docs?.errors && last.docs.errors.length > 0 && <p className="mt-1 text-bad">{last.docs.errors.join("; ")}</p>}
         </div>
-        <button className={btnGhost} disabled={busy || !d.connected} onClick={() => act(() => post("/api/drive/sync"))}>
-          {busy ? "Syncing..." : "Sync now"}
-        </button>
+        <div className="ml-[54px] flex items-center gap-3 md:ml-0">
+          {!off && (
+            <button className={`${btnGhost} inline-flex items-center gap-1.5`} disabled={busy || !d.connected} onClick={syncNow}>
+              <RefreshCw size={14} className={busy ? "animate-spin" : ""} /> {busy ? "Syncing" : "Sync now"}
+            </button>
+          )}
+          {plugin && !off && <Toggle on={!!plugin.enabled} onChange={onToggle} label="Use Google Drive" />}
+        </div>
       </div>
 
-      <div className="border-t border-line px-5 py-4">
-        <h3 className="text-[14px] font-semibold">Connected sheets</h3>
-        {d.sheets.length === 0 ? (
-          <p className="mt-1 text-[13.5px] text-ink-3">None yet. Add your FMS sheet below and the AI will answer from it.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-line">
-            {d.sheets.map((s) => (
-              <li key={s.table} className="flex items-start justify-between gap-3 py-2.5 text-[13.5px]">
-                <div className="min-w-0 flex-1">
-                  <code className="font-semibold">{s.table}</code>
-                  <span className="text-ink-2">
-                    {" "}
-                    ← {s.spreadsheet ?? s.spreadsheet_id} / {s.tab}
-                  </span>
-                  <p className="text-ink-3">
-                    {s.error ? <span className="text-bad">{s.error}</span> : `${s.rows ?? 0} rows, ${s.columns.length} columns, sync ${s.synced_at ? timeAgo(s.synced_at) : "-"}`}
-                  </p>
-                  {s.columns.length > 0 && (
-                    <p className="mt-1 flex flex-wrap gap-1 text-[12px]">
-                      {s.columns.map((c) => (
-                        <code key={c.name} className="rounded bg-paper px-1.5 py-0.5 text-ink-2" title={`Sheet column: ${c.header}`}>
-                          {c.name} <span className="text-ink-3">{c.type.toLowerCase()}</span>
-                        </code>
-                      ))}
+      {off && (
+        <details className="border-t border-line px-5 py-3.5 text-[13.5px] text-ink-2">
+          <summary className="cursor-pointer font-medium text-ink">How to connect (for your IT person)</summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 leading-relaxed">
+            <li>In Google Cloud, create a service account with the Drive and Sheets APIs, and download its key.</li>
+            <li>Make a &quot;BSM AI&quot; folder in Drive and share it with the service account&apos;s email.</li>
+            <li>Add the key and the folder link to the server settings, as written in the setup guide.</li>
+          </ol>
+        </details>
+      )}
+
+      {!off && d.connected && (
+        <div className="border-t border-line p-4 md:px-5">
+          <div className="flex items-center justify-between gap-3">
+            <h4 className="text-[14px] font-semibold">Sheets BSM AI reads</h4>
+            <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={() => setAdding(true)}>
+              <Plus size={15} /> Add a sheet
+            </button>
+          </div>
+          {d.sheets.length === 0 ? (
+            <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet. Add your FMS sheet and BSM AI will answer from it.</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-line">
+              {d.sheets.map((s) => (
+                <li key={s.table} className="flex items-center gap-3 py-2.5">
+                  <FileSpreadsheet size={17} className="flex-none text-ok" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14px] font-medium">
+                      {s.spreadsheet ?? "Google Sheet"}
+                      {s.tab && <span className="font-normal text-ink-3"> · {s.tab}</span>}
                     </p>
-                  )}
-                </div>
-                <button
-                  className="flex-none text-[13px] font-medium text-bad hover:underline"
-                  onClick={() => confirm(`Stop syncing ${s.table}? The AI's copy is removed; your Google Sheet is not touched.`) && act(() => del(`/api/drive/sheets/${s.table}`))}
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {d.connected && <AddSheet onAdd={(body) => act(() => post("/api/drive/sheets", body))} busy={busy} />}
-        {error && <div className="mt-3"><ErrorNote text={error} /></div>}
-      </div>
+                    <p className={`text-[12.5px] ${s.error ? "text-bad" : "text-ink-3"}`}>
+                      {s.error ? "Could not read this sheet. Check that it is still shared with BSM AI." : `${s.rows ?? 0} rows, updated ${s.synced_at ? timeAgo(s.synced_at) : "-"}`}
+                    </p>
+                  </div>
+                  <button aria-label={`Remove ${s.spreadsheet ?? s.tab}`} className="grid size-8 flex-none place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-bad" onClick={() => removeSheet(s)}>
+                    <X size={16} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+        </div>
+      )}
+
+      {adding && (
+        <AddSheetDialog
+          taken={d.sheets}
+          onClose={() => setAdding(false)}
+          onDone={(n) => {
+            setAdding(false);
+            onNotice(n);
+            load();
+            onChange();
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function AddSheet({ onAdd, busy }: { onAdd: (b: { spreadsheet_id: string; tab: string; name: string; header_row: number }) => void; busy: boolean }) {
-  const [files, setFiles] = useState<DriveFile[]>([]);
+/** A short, unique internal name for a sheet. People never see it. */
+function tableFor(id: string, name: string, tab: string, taken: SheetSync[]) {
+  const again = taken.find((s) => s.spreadsheet_id === id && s.tab === tab);
+  if (again) return again.table;
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 26) || "sheet";
+  const used = (n: string) => taken.find((s) => s.table === n || s.table === `sheet_${n}`);
+  const same = used(base);
+  if (!same || same.tab === tab) return base;
+  for (let i = 2; ; i++) if (!used(`${base}_${i}`)) return `${base}_${i}`;
+}
+
+function AddSheetDialog({ taken, onClose, onDone }: { taken: SheetSync[]; onClose: () => void; onDone: (n: Notice) => void }) {
+  const [files, setFiles] = useState<DriveFile[] | null>(null);
   const [sheet, setSheet] = useState("");
   const [tabs, setTabs] = useState<{ tab: string; header: string[] }[]>([]);
   const [tab, setTab] = useState("");
-  const [name, setName] = useState("");
   const [headerRow, setHeaderRow] = useState(1);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<{ files: DriveFile[] }>("/api/drive/files").then((r) => setFiles(r.files.filter((f) => f.type === "Google Sheet"))).catch(() => {});
+    api<{ files: DriveFile[] }>("/api/drive/files")
+      .then((r) => setFiles(r.files.filter((f) => f.type === "Google Sheet")))
+      .catch(() => setFiles([]));
   }, []);
 
   async function pick(id: string) {
@@ -265,109 +402,182 @@ function AddSheet({ onAdd, busy }: { onAdd: (b: { spreadsheet_id: string; tab: s
     setTabs([]);
     setTab("");
     if (!id) return;
-    const file = files.find((f) => f.id === id);
-    if (file) setName(file.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "sheet");
     const info = await api<{ tabs: { tab: string; header: string[] }[] }>(`/api/drive/sheets/${id}`).catch(() => ({ tabs: [] }));
     setTabs(info.tabs);
     setTab(info.tabs[0]?.tab ?? "");
   }
 
+  const file = files?.find((f) => f.id === sheet);
   const header = tabs.find((t) => t.tab === tab)?.header ?? [];
+
+  async function submit() {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await post<{ rows?: number; error?: string }>("/api/drive/sheets", {
+        spreadsheet_id: sheet,
+        tab,
+        name: tableFor(sheet, file.name, tab, taken),
+        header_row: headerRow,
+      });
+      onDone(
+        r.error
+          ? { ok: false, title: "Could not read the sheet", text: r.error }
+          : { ok: true, title: "Sheet connected", text: `BSM AI can now answer from "${file.name}" (${r.rows ?? 0} rows).` },
+      );
+    } catch (e) {
+      onDone({ ok: false, title: "Could not add the sheet", text: msg(e) });
+    }
+  }
+
   return (
-    <form
-      className="mt-4 grid gap-3 sm:grid-cols-[2fr_1fr_1fr_90px_auto] sm:items-end"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onAdd({ spreadsheet_id: sheet, tab, name, header_row: headerRow });
-      }}
-    >
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+    <Dialog title="Add a sheet" onClose={onClose}>
+      <p className="text-[13.5px] text-ink-2">Pick a Google Sheet from the shared &quot;BSM AI&quot; folder.</p>
+      <label className="mt-4 grid gap-1.5 text-[13px] font-medium text-ink-2">
         Sheet
-        <select className={inputCls} value={sheet} onChange={(e) => pick(e.target.value)} required>
-          <option value="">Choose...</option>
-          {files.map((f) => (
+        <select className={inputCls} value={sheet} onChange={(e) => pick(e.target.value)} disabled={!files}>
+          <option value="">{files === null ? "Loading..." : files.length ? "Choose a sheet" : "No sheets in the folder"}</option>
+          {files?.map((f) => (
             <option key={f.id} value={f.id}>
               {f.path}
             </option>
           ))}
         </select>
       </label>
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Tab
-        <select className={inputCls} value={tab} onChange={(e) => setTab(e.target.value)} required disabled={!tabs.length}>
-          {tabs.map((t) => (
-            <option key={t.tab} value={t.tab}>
-              {t.tab}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Table name
-        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="fms" />
-      </label>
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Header row
-        <input className={inputCls} type="number" min={1} value={headerRow} onChange={(e) => setHeaderRow(Number(e.target.value) || 1)} />
-      </label>
-      <button type="submit" className={btnPrimary} disabled={busy || !sheet || !tab}>
-        Add sheet
-      </button>
-      {header.length > 0 && (
-        <p className="text-[12.5px] text-ink-3 sm:col-span-5">
-          First row of this tab: {header.slice(0, 12).join(", ")}
-          {header.length > 12 ? "..." : ""}. If the headers are on another row, change &quot;Header row&quot;.
-        </p>
+      {tabs.length > 1 && (
+        <label className="mt-3 grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Tab
+          <select className={inputCls} value={tab} onChange={(e) => setTab(e.target.value)}>
+            {tabs.map((t) => (
+              <option key={t.tab} value={t.tab}>
+                {t.tab}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
-    </form>
+      {header.length > 0 && (
+        <details className="mt-3 text-[13px] text-ink-3">
+          <summary className="cursor-pointer">Headings not on the first row?</summary>
+          <p className="mt-2">First row reads: {header.slice(0, 8).join(", ")}{header.length > 8 ? "..." : ""}</p>
+          <label className="mt-2 flex items-center gap-2 text-ink-2">
+            Headings are on row
+            <input className={`${inputCls} w-20`} type="number" min={1} value={headerRow} onChange={(e) => setHeaderRow(Number(e.target.value) || 1)} />
+          </label>
+        </details>
+      )}
+      <div className="mt-6 flex justify-end gap-2">
+        <button className={btnGhost} onClick={onClose}>
+          Cancel
+        </button>
+        <button className={btnPrimary} disabled={busy || !sheet || !tab} onClick={submit}>
+          {busy ? "Connecting..." : "Connect sheet"}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
-function AddServer({ onAdded, onError }: { onAdded: () => void; onError: (m: string) => void }) {
+function AddConnectorDialog({ onClose, onDone }: { onClose: () => void; onDone: (n: Notice) => void }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState("");
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await post<{ status: string; error: string; tools: number }>("/api/mcp/servers", { name, url, token });
+      onDone(
+        r.status === "connected"
+          ? { ok: true, title: "Connected", text: `${name} is connected. BSM AI found ${r.tools} thing${r.tools === 1 ? "" : "s"} it can do there.` }
+          : { ok: false, title: "Saved, but not connected yet", text: r.error || "The software did not answer. Check the link, then tap Try again on its card." },
+      );
+    } catch (err) {
+      onDone({ ok: false, title: "Could not connect", text: msg(err) });
+    }
+  }
 
   return (
-    <form
-      className="grid gap-3 rounded-xl border border-line bg-surface p-5 sm:grid-cols-[1fr_2fr_1fr_auto] sm:items-end"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setResult("");
-        onError("");
-        try {
-          const r = await post<{ status: string; error: string; tools: number }>("/api/mcp/servers", { name, url, token });
-          setResult(r.status === "connected" ? `Connected: ${r.tools} tools found.` : `Saved, but not connected yet: ${r.error || r.status}`);
-          setName("");
-          setUrl("");
-          setToken("");
-          onAdded();
-        } catch (err) {
-          onError(msg(err));
-        } finally {
-          setBusy(false);
-        }
-      }}
+    <Dialog title="Add connector" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="text-[13.5px] text-ink-2">Connect your own software, such as FMS, payments or visitor management. Your IT person gives you the link.</p>
+        <label className="mt-4 grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Name
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="e.g. Inventory app" />
+        </label>
+        <label className="mt-3 grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Connection link
+          <input className={inputCls} value={url} onChange={(e) => setUrl(e.target.value)} required type="url" placeholder="https://..." />
+        </label>
+        <label className="mt-3 grid gap-1.5 text-[13px] font-medium text-ink-2">
+          <span>
+            Access key <span className="font-normal text-ink-3">(only if the software needs one)</span>
+          </span>
+          <input className={inputCls} type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
+        </label>
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" className={btnGhost} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className={btnPrimary} disabled={busy}>
+            {busy ? "Connecting..." : "Connect"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+
+function NoticeDialog({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  return (
+    <Dialog onClose={onClose} label={notice.title} compact>
+      <div className="flex flex-col items-center text-center">
+        <span className={`bsm-pop grid size-14 place-items-center rounded-full ${notice.ok ? "bg-ok-soft text-ok" : "bg-bad-soft text-bad"}`}>
+          {notice.ok ? <Check size={28} strokeWidth={2.5} /> : <X size={28} strokeWidth={2.5} />}
+        </span>
+        <h2 className="mt-4 text-[19px] font-semibold">{notice.title}</h2>
+        <p className="mt-1.5 text-[14px] leading-relaxed text-ink-2">{notice.text}</p>
+        <button className={`${btnPrimary} mt-6 w-full`} onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Centred popup on desktop, bottom sheet on phones. Esc or a tap outside closes it. */
+function Dialog({ title, label, onClose, compact, children }: { title?: string; label?: string; onClose: () => void; compact?: boolean; children: React.ReactNode }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 md:items-center md:p-6"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Name
-        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="e.g. Inventory app" />
-      </label>
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        MCP URL
-        <input className={inputCls} value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="https://.../mcp" />
-      </label>
-      <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-        Token (if needed)
-        <input className={inputCls} type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
-      </label>
-      <button type="submit" className={btnPrimary} disabled={busy}>
-        {busy ? "Connecting..." : "Connect"}
-      </button>
-      {result && <p className="text-[13px] text-ink-2 sm:col-span-4">{result}</p>}
-    </form>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title ?? label}
+        className={`bsm-rise max-h-[90dvh] w-full overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.5)] md:rounded-2xl md:p-6 ${compact ? "md:max-w-[380px]" : "md:max-w-[460px]"}`}
+      >
+        {title && (
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <h2 className="text-[18px] font-semibold">{title}</h2>
+            <button aria-label="Close" className="grid size-8 place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-ink" onClick={onClose}>
+              <X size={18} />
+            </button>
+          </div>
+        )}
+        {children}
+      </div>
+    </div>
   );
 }

@@ -133,7 +133,7 @@ export default function ModelsPage() {
                       </td>
                       <td className="px-4 py-3 capitalize text-ink-2">{m.tier}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        ${m.input_usd} / ${m.output_usd}
+                        {m.free ? <span className="text-ok">Free</span> : `$${m.input_usd} / $${m.output_usd}`}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {inr(m.usage_30d.cost_inr)}

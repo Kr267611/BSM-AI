@@ -71,7 +71,7 @@ export const del = <T = unknown>(path: string) => api<T>(path, { method: "DELETE
 
 // ---- types ------------------------------------------------------------------
 
-export type Provider = "anthropic" | "openai" | "xai" | "gemini" | "demo";
+export type Provider = "anthropic" | "openai" | "xai" | "gemini" | "groq" | "openrouter" | "zai" | "demo";
 
 export type ModelInfo = {
   id: string;
@@ -82,6 +82,7 @@ export type ModelInfo = {
   output_usd: number;
   cache_read_usd: number | null;
   about: string;
+  free?: boolean;
   has_key: boolean;
   enabled: boolean;
   usage_30d: { calls: number; input_tokens: number; output_tokens: number; cost_inr: number };
@@ -182,6 +183,9 @@ export const PROVIDER_COLOR: Record<Provider, string> = {
   openai: "var(--p-openai)",
   xai: "var(--p-xai)",
   gemini: "var(--p-gemini)",
+  groq: "var(--p-groq)",
+  openrouter: "var(--p-openrouter)",
+  zai: "var(--p-zai)",
   demo: "var(--p-demo)",
 };
 
@@ -190,5 +194,8 @@ export const PROVIDER_NAME: Record<Provider, string> = {
   openai: "OpenAI",
   xai: "xAI",
   gemini: "Google",
+  groq: "Groq",
+  openrouter: "OpenRouter",
+  zai: "Zhipu",
   demo: "Demo",
 };

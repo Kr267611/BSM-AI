@@ -71,6 +71,18 @@ async def classify(text: str, conv_id: str | None) -> dict:
     return base
 
 
+def next_model(route: dict, tried: set[str]) -> dict | None:
+    """The model to switch to when the current one fails: same tier order as pick_model, skipping tried ones."""
+    policy = store.routing_policy()
+    tier = policy["complex"] if route.get("complex") else policy.get(route["intent"], "main")
+    for t in [tier, "main", "fast", "power"]:
+        for mid in catalog.tier_candidates(t):
+            m = catalog.find(mid)
+            if available(m) and m["id"] not in tried and m["provider"] != "demo":
+                return m
+    return None
+
+
 def pick_model(choice: str, route: dict) -> tuple[dict, str]:
     if choice and choice != "auto":
         m = catalog.find(choice)

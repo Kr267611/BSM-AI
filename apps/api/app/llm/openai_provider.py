@@ -50,13 +50,13 @@ class OpenAIProvider:
         try:
             resp = await self.client.chat.completions.create(**kwargs)
         except AuthenticationError as e:
-            raise LLMError(f"{self.label} API key galat hai ({self.key_env} check karo).") from e
+            raise LLMError(f"{self.label} API key is wrong (check {self.key_env}).") from e
         except RateLimitError as e:
-            raise LLMError(f"{self.label} rate limit ya credits khatam. Billing check karo.") from e
+            raise LLMError(f"{self.label} limit reached for now (free quota or credits used up).") from e
         except APIStatusError as e:
-            raise LLMError(f"{self.label} error ({e.status_code}): model ID '{model}' sahi hai?") from e
+            raise LLMError(f"{self.label} error ({e.status_code}) for model '{model}'.") from e
         except APIConnectionError as e:
-            raise LLMError(f"{self.label} API tak connection nahi hua.") from e
+            raise LLMError(f"Could not reach the {self.label} API.") from e
 
         choice = resp.choices[0]
         msg = choice.message

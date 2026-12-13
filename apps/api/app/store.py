@@ -49,21 +49,21 @@ APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries"
               "skills"}
 
 PLUGINS = [
-    ("warehouse", "ERP warehouse (SQL)", "Synced data from Decent ERP: POs, invoices, parties. Read only.", "Data",
+    ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",
      "connected", 1, ["sql_list_tables", "sql_describe", "sql_query"], []),
-    ("docs", "Documents (RAG)", "SOPs, policies, contracts. Every answer shows its source.", "Data",
+    ("docs", "Documents", "SOPs, policies and contracts. Every answer shows where it came from.", "Data",
      "connected", 1, ["docs_search"], []),
-    ("whatsapp", "WhatsApp Business", "Reminders, alerts and approvals on the phone. Asks before sending.", "Messaging",
+    ("whatsapp", "WhatsApp Business", "Reminders and alerts on the phone. Asks you before sending.", "Messaging",
      "demo", 1, ["wa_send"], ["wa_send"]),
-    ("database", "Database", "Postgres / MySQL / MongoDB: FMS-BSM, visitor management, inventory app.", "Data",
+    ("database", "Company software", "FMS-BSM, visitor management and the inventory app.", "Data",
      "not_connected", 0, [], []),
-    ("file_export", "File / Export folder", "CSV/Excel export folder (software such as Tally).", "Data",
+    ("file_export", "Tally and Excel exports", "Files exported from Tally and other software.", "Data",
      "not_connected", 0, [], []),
-    ("rest_api", "REST API", "Tools are built automatically from an OpenAPI spec.", "Developer",
+    ("rest_api", "Other software", "Any software that offers an API.", "Developer",
      "not_connected", 0, [], []),
-    ("email", "Email (Gmail)", "Draft and send email, with approval.", "Messaging",
+    ("email", "Gmail", "Draft and send email. Asks you before sending.", "Messaging",
      "not_connected", 0, [], []),
-    ("n8n", "n8n workflows", "Existing n8n workflows, each one a tool.", "Developer",
+    ("n8n", "n8n automations", "Your existing n8n workflows.", "Developer",
      "not_connected", 0, [], []),
 ]
 
