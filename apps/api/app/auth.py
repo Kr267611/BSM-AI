@@ -21,8 +21,15 @@ from . import config  # noqa: F401  (loads .env before the values below are read
 
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 # A missing secret means tokens stop working after a restart; set APP_SECRET in production.
-APP_SECRET = (os.getenv("APP_SECRET") or secrets.token_hex(32)).encode()
+SECRET_SET = bool(os.getenv("APP_SECRET", "").strip())
+APP_SECRET = (os.getenv("APP_SECRET", "").strip() or secrets.token_hex(32)).encode()
+if not SECRET_SET:
+    print("WARNING: APP_SECRET is not set, so every server restart logs everyone out.", flush=True)
+# A login lasts this many days after the last use: each request with a token older than RENEW_AFTER
+# gets a fresh one back (header X-BSM-Token), so only TOKEN_DAYS without opening the app logs you out.
 TOKEN_DAYS = float(os.getenv("APP_TOKEN_DAYS", "7"))
+RENEW_AFTER = 3600
+TOKEN_HEADER = "X-BSM-Token"
 
 OPEN_PATHS = {"/api/health", "/api/login", "/api/auth/config", "/api/auth/google/start", "/api/auth/google/callback"}
 
@@ -90,6 +97,17 @@ def token_user(token: str) -> str | None:
     if int(exp) <= time.time():
         return None
     return email
+
+
+def renewed_token(token: str) -> str | None:
+    """A fresh token for a valid one issued more than RENEW_AFTER seconds ago, else None."""
+    user = token_user(token) if token else None
+    if user is None:
+        return None
+    exp = int(token.split(".", 1)[0])
+    if exp - time.time() > TOKEN_DAYS * 86400 - RENEW_AFTER:
+        return None
+    return make_token(user)[0]
 
 
 def bearer(authorization: str | None) -> str:

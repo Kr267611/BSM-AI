@@ -126,3 +126,32 @@ def test_chat_run_is_logged_with_flags(client, monkeypatch):
     store.execute("DELETE FROM runs WHERE id=%s", (mine["id"],))
     store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv,))
     store.execute("DELETE FROM conversations WHERE id=%s", (conv,))
+
+
+def test_active_login_is_renewed(client):
+    import time
+    fresh = client.post("/api/login", json={"password": "test-password"}).json()["token"]
+    r = client.get("/api/me", headers={"authorization": f"Bearer {fresh}"})
+    assert r.status_code == 200 and auth.TOKEN_HEADER not in r.headers  # just issued: nothing to renew
+
+    exp = int(time.time() + auth.TOKEN_DAYS * 86400 - 2 * 3600)  # issued two hours ago
+    old = f"{exp}.{auth.sign(str(exp))}"
+    r = client.get("/api/me", headers={"authorization": f"Bearer {old}"})
+    new = r.headers[auth.TOKEN_HEADER]
+    assert auth.token_user(new) == "" and int(new.split(".")[0]) > exp
+
+    expired = f"{int(time.time()) - 5}.{auth.sign(str(int(time.time()) - 5))}"
+    r = client.get("/api/me", headers={"authorization": f"Bearer {expired}"})
+    assert r.status_code == 401 and auth.TOKEN_HEADER not in r.headers
+
+
+def test_google_login_is_renewed_with_same_email():
+    import time
+    exp = int(time.time() + auth.TOKEN_DAYS * 86400 - 2 * 3600)
+    payload = f"{exp}.{auth._b64(EMAIL)}"
+    assert auth.token_user(auth.renewed_token(f"{payload}.{auth.sign(payload)}")) == EMAIL
+
+
+def test_auth_config_says_if_logins_survive_restart(client):
+    c = client.get("/api/auth/config").json()
+    assert c["login_days"] == 7 and c["login_survives_restart"] is True

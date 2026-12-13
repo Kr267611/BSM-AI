@@ -45,6 +45,12 @@ function authHeaders(): Record<string, string> {
   return t ? { authorization: `Bearer ${t}` } : {};
 }
 
+/** The server sends a renewed token while you use the app, so a login only ends after 7 days without use. */
+function keepFreshToken(res: Response) {
+  const fresh = res.headers.get("x-bsm-token");
+  if (fresh && getToken()) setToken(fresh);
+}
+
 /** On a 401, drop the saved token and send the person to the login screen. */
 function handleUnauthorized(res: Response) {
   if (res.status !== 401 || typeof window === "undefined") return;
@@ -61,6 +67,7 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
     headers: { "content-type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
     cache: "no-store",
   });
+  keepFreshToken(res);
   if (!res.ok) {
     handleUnauthorized(res);
     let detail = `${res.status}`;
@@ -151,6 +158,7 @@ export async function streamChat(
     body: JSON.stringify(body),
     signal,
   });
+  keepFreshToken(res);
   handleUnauthorized(res);
   if (!res.ok || !res.body) throw new Error(`The server did not respond (${res.status})`);
   const reader = res.body.getReader();

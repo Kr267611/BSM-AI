@@ -62,7 +62,11 @@ async def require_login(request: Request, call_next):
     if user is None:
         return JSONResponse({"detail": "Login chahiye"}, status_code=401)
     request.state.user = user  # "" = shared password login (or no login set up)
-    return await call_next(request)
+    response = await call_next(request)
+    fresh = auth.renewed_token(auth.bearer(request.headers.get("authorization")))
+    if fresh:
+        response.headers[auth.TOKEN_HEADER] = fresh  # keeps an active login going (see auth.TOKEN_DAYS)
+    return response
 
 
 def _user(request: Request) -> str:
@@ -70,7 +74,8 @@ def _user(request: Request) -> str:
 
 
 # Added last so it wraps the login check: 401 replies still carry CORS headers.
-app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"],
+                   expose_headers=[auth.TOKEN_HEADER])
 
 
 def _new_id() -> str:
@@ -106,7 +111,9 @@ async def login(body: LoginIn):
 @app.get("/api/auth/config")
 def auth_config():
     return {"password": bool(auth.APP_PASSWORD), "google": auth.google_enabled(),
-            "domain": ", ".join(google_login.allowed_domains())}
+            "domain": ", ".join(google_login.allowed_domains()),
+            # Not secret: lets anyone check why logins end early (an unset APP_SECRET resets them on restart).
+            "login_days": auth.TOKEN_DAYS, "login_survives_restart": auth.SECRET_SET}
 
 
 def _api_base(request: Request) -> str:
