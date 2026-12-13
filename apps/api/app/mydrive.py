@@ -8,6 +8,7 @@ computed here in Python, never by the model.
 import io
 import re
 from decimal import Decimal, InvalidOperation
+from difflib import SequenceMatcher
 
 import requests
 
@@ -70,22 +71,97 @@ def _public(f: dict) -> dict:
 
 # ---- search --------------------------------------------------------------------
 
+# Words that say what to do or what kind of thing it is, not which file: they never decide a match.
+STOPWORDS = {
+    "a", "an", "the", "to", "of", "and", "in", "on", "for", "from", "with", "my", "me", "our", "please", "pls",
+    "find", "search", "show", "open", "get", "give", "read", "check", "look", "where", "is", "which", "what",
+    "sheet", "sheets", "file", "files", "doc", "docs", "document", "spreadsheet", "excel", "google", "drive", "pdf",
+    "ka", "ki", "ke", "ko", "se", "me", "mein", "mai", "aur", "wala", "wali", "wale", "hai", "kaha", "kahan",
+    "dhoondh", "dhoondho", "dhundh", "dhundho", "dhundo", "dhoondo", "dikhao", "dikha", "batao", "bata", "kholo",
+}
+FIELDS = "files(id,name,mimeType,modifiedTime,webViewLink,owners(displayName))"
+MATCH_AT = 0.75  # how alike a query word and a name word must be to count as the same word
+
+
+def _tokens(text: str) -> list[str]:
+    # split "OldGrey_v2" style names too: on non-letters/digits and on lower->Upper changes
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    return [t for t in re.split(r"[^0-9A-Za-zऀ-ॿ]+", text.lower()) if t]
+
+
+def _query_words(query: str) -> list[str]:
+    words = list(dict.fromkeys(_tokens(query)))  # unique, in order
+    keep = [w for w in words if w not in STOPWORDS and len(w) > 1]
+    return (keep or words)[:8]
+
+
+def _alike(word: str, token: str) -> float:
+    if word == token:
+        return 1.0
+    short, long_ = sorted((word, token), key=len)
+    if len(short) >= 3 and long_.startswith(short):
+        return 0.9  # "prog" ~ "program", "v1" handled by equality
+    if len(short) >= 4 and len(long_) >= 4:
+        return SequenceMatcher(None, word, token).ratio()  # typos: "prograzm" ~ "program"
+    return 0.0
+
+
+def _score(words: list[str], name: str) -> float:
+    """0..1: how much of the query this file name covers."""
+    toks = _tokens(name)
+    if not toks or not words:
+        return 0.0
+    total = 0.0
+    for w in words:
+        best = max(_alike(w, t) for t in toks)
+        if best >= MATCH_AT:
+            total += best
+    return total / len(words)
+
+
+def _list(q: str, size: int, order: bool) -> list[dict]:
+    params = {"q": q, "pageSize": size, "corpora": "allDrives", "includeItemsFromAllDrives": "true",
+              "supportsAllDrives": "true", "fields": FIELDS}
+    if order:
+        params["orderBy"] = "modifiedTime desc"
+    return _get(f"{DRIVE}/files", params).get("files", [])
+
+
 def mydrive_search(args: dict) -> dict:
-    query = " ".join(str(args.get("query", "")).split())[:100]
+    query = " ".join(str(args.get("query", "")).split())[:120]
     if not query:
         raise ToolInputError("query khaali hai")
     kind = str(args.get("type", "any")).lower()
-    words = [w for w in re.split(r"[\s_\-.,]+", query) if w][:6]
-    by_name = " and ".join(f"name contains '{_quote(w)}'" for w in words)
-    q = f"trashed = false and (({by_name}) or fullText contains '{_quote(query)}')"
-    if kind in KINDS:
-        q += f" and mimeType = '{KINDS[kind]}'"
-    data = _get(f"{DRIVE}/files", {
-        "q": q, "pageSize": 15, "corpora": "allDrives", "includeItemsFromAllDrives": "true", "supportsAllDrives": "true",
-        "fields": "files(id,name,mimeType,modifiedTime,webViewLink,owners(displayName))"})
-    files = [_public(f) for f in data.get("files", [])]
-    return {"files": files, "count": len(files),
-            "note": "" if files else "Is naam se kuch nahi mila. Naam ka chhota hissa ya doosra shabd try karo."}
+    words = _query_words(query)
+    base = "trashed = false" + (f" and mimeType = '{KINDS[kind]}'" if kind in KINDS else "")
+
+    # Drive's "name contains" matches the start of a word in the name, so also ask for the first
+    # letters of long words: a typo near the end ("prograzm") still finds "Program".
+    stems = list(dict.fromkeys([*words, *(w[:5] for w in words if len(w) >= 7)]))
+    by_name = " or ".join(f"name contains '{_quote(s)}'" for s in stems)
+    found: dict[str, tuple[float, dict]] = {}
+    for f in _list(f"{base} and ({by_name})", 100, order=True):
+        found[f["id"]] = (_score(words, f.get("name", "")), f)
+    # Files whose text (not name) has all the words: weaker, but finds a sheet by what is inside it.
+    by_text = " and ".join(f"fullText contains '{_quote(w)}'" for w in words)
+    for f in _list(f"{base} and {by_text}", 20, order=False):
+        s = max(_score(words, f.get("name", "")), 0.35)
+        if f["id"] not in found or found[f["id"]][0] < s:
+            found[f["id"]] = (s, f)
+
+    ranked = sorted((v for v in found.values() if v[0] > 0),
+                    key=lambda v: (v[0], v[1].get("modifiedTime", "")), reverse=True)[:10]
+    files = [{**_public(f), "match": f"{round(s * 100)}%"} for s, f in ranked]
+    if not files:
+        note = (f"Kuch nahi mila (shabd: {', '.join(words)}). Naam ka sirf ek khaas shabd leke dobara "
+                "mydrive_search chalao; phir bhi na mile to user ko batao kaunse shabd try kiye aur poochho "
+                "file ka naam kya hai.")
+    elif ranked[0][0] < 0.99:
+        note = ("Poora naam kisi file se match nahi hua; ye sabse milte-julte hain (match % dekho). "
+                "Sabse upar wali sahi lage to use kholo, warna user ko ye naam dikha ke poochho.")
+    else:
+        note = ""
+    return {"searched_words": words, "files": files, "count": len(files), "note": note}
 
 
 # ---- read ----------------------------------------------------------------------

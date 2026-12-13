@@ -156,10 +156,12 @@ TOOLS: dict[str, Tool] = {
 MYDRIVE_TOOLS: dict[str, Tool] = {
     "mydrive_search": Tool(ToolSpec(
         "mydrive_search",
-        "User ki APNI Google Drive mein file dhoondho (naam ya andar ke text se). Sirf wahi files dikhti hain jinka "
-        "access is user ke paas hai. Jab user kisi sheet/doc ka naam le, pehle yahi chalao.",
+        "User ki APNI Google Drive mein file dhoondho (naam ya andar ke text se). Spelling ki chhoti galti aur adhura "
+        "naam chal jaata hai; result 'match' % ke hisaab se lage hote hain. Sirf wahi files dikhti hain jinka access "
+        "is user ke paas hai. Jab user kisi sheet/doc ka naam le, pehle yahi chalao. Kuch na mile to naam ka ek khaas "
+        "shabd leke dobara chalao; 'nahi mila' tabhi bolo jab 2 koshish ho chuki hon.",
         {"type": "object", "properties": {
-            "query": {"type": "string", "description": "File ke naam ka hissa, jaise 'Nigeria Sales'"},
+            "query": {"type": "string", "description": "File ka naam ya uska hissa, jaise 'Nigeria Sales' ya 'FMS old grey'"},
             "type": {"type": "string", "enum": ["any", "sheet", "doc", "pdf"], "description": "File ka type (default any)"}},
          "required": ["query"], "additionalProperties": False}), mydrive.mydrive_search, plugin=None),
     "mydrive_read": Tool(ToolSpec(

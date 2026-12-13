@@ -97,6 +97,8 @@ def _own_drive_section(own_drive: bool) -> str:
     return ("\nUser ki apni Google Drive (Google se login kiya hai): mydrive_search se file dhoondho, mydrive_read se padho, "
             "aur sheet ke har total/sum/ginti ke liye mydrive_sheet_total chalao (khud jod-ghata mat karo). Isme sirf wahi files "
             "dikhti hain jinka access is user ke paas hai. User kisi sheet/file ka naam le to pehle mydrive_search chalao; "
+            "na mile to ek khaas shabd leke dobara chalao. Kabhi sirf 'data mein nahi hai' mat bolo: batao kaunse shabd "
+            "dhoondhe, milte-julte naam ki files dikhao, aur user se sahi naam poochho. "
             "company ke shared BSM AI folder wale gdrive__ tools alag hain. Jawab mein file ka naam batao.\n")
 
 
