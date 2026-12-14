@@ -172,6 +172,45 @@ def mydrive_search(args: dict) -> dict:
     return {"searched_words": words, "files": files, "count": len(files), "note": note}
 
 
+# ---- every sheet (the + button's list) ------------------------------------------
+
+LIST_LIMIT = 3000
+
+
+def list_sheets(limit: int = LIST_LIMIT) -> list[dict]:
+    """Every Google Sheet this person can open (own, shared with them, shared drives), newest first."""
+    out, token = [], None
+    while len(out) < limit:
+        params = {"q": f"trashed = false and mimeType = '{GSHEET}'", "pageSize": 1000, "corpora": "allDrives",
+                  "includeItemsFromAllDrives": "true", "supportsAllDrives": "true", "orderBy": "modifiedTime desc",
+                  "fields": "nextPageToken," + FIELDS}
+        if token:
+            params["pageToken"] = token
+        res = _get(f"{DRIVE}/files", params)
+        out += res.get("files", [])
+        token = res.get("nextPageToken")
+        if not token:
+            break
+    return [{"id": f["id"], "name": f.get("name", ""), "modified": f.get("modifiedTime", ""),
+             "owner": ((f.get("owners") or [{}])[0]).get("displayName", "")} for f in out[:limit]]
+
+
+def sheet_info(file_id: str, max_tabs: int = 20) -> dict:
+    """A sheet's tabs, their size and their first row (the headings), in two Sheets API calls."""
+    file_id = _file_id(file_id)
+    meta = _get(f"{SHEETS}/{file_id}", {"fields": "properties.title,sheets.properties(title,gridProperties.rowCount)"})
+    tabs = [{"tab": t["properties"]["title"], "rows": t["properties"].get("gridProperties", {}).get("rowCount", 0)}
+            for t in meta.get("sheets", [])][:max_tabs]
+    if tabs:
+        ranges = ["'" + t["tab"].replace("'", "''") + "'!1:1" for t in tabs]
+        heads = _get(f"{SHEETS}/{file_id}/values:batchGet", {"ranges": ranges, "valueRenderOption": "FORMATTED_VALUE"})
+        for t, vr in zip(tabs, heads.get("valueRanges", [])):
+            t["header"] = [str(c).strip() for c in ((vr.get("values") or [[]])[0])]
+    for t in tabs:
+        t.setdefault("header", [])
+    return {"title": meta.get("properties", {}).get("title", ""), "tabs": tabs}
+
+
 # ---- read ----------------------------------------------------------------------
 
 def _meta(file_id: str) -> dict:

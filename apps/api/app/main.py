@@ -189,6 +189,7 @@ def google_disconnect(request: Request):
 class SheetRef(BaseModel):
     id: str
     name: str = ""
+    source: str = "shared"  # mine = the person's own Drive, shared = the BSM AI folder
 
 
 class ChatIn(BaseModel):
@@ -770,9 +771,11 @@ async def _drive_call(tool: str, args: dict) -> dict:
 
 
 @app.get("/api/drive/sheet-picker")
-async def drive_sheet_picker():
-    """Every Google Sheet the Drive connector can see, newest first: the list behind the + button."""
-    return await attached_sheets.picker()
+async def drive_sheet_picker(request: Request):
+    """Every Google Sheet in the person's own Drive plus the shared folder, newest first: the list behind the + button."""
+    email = _user(request)
+    google_login.CURRENT_USER.set(email)  # own-Drive reads use this person's Google access
+    return await attached_sheets.picker(email)
 
 
 @app.get("/api/drive/files")

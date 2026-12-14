@@ -166,7 +166,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     specs = [t.spec for t in active_tools]
     by_name = {t.spec.name: t for t in active_tools}
     system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
-    system += await attached_sheets.prompt_section(sheets)
+    system += await attached_sheets.prompt_section(sheets, user_email)
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}

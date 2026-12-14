@@ -56,6 +56,7 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFA
 CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, updated_at);
 CREATE TABLE IF NOT EXISTS conversation_sheets (conversation_id TEXT, sheet_id TEXT, name TEXT,
     added_at DOUBLE PRECISION, PRIMARY KEY (conversation_id, sheet_id));
+ALTER TABLE conversation_sheets ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'shared';
 """
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",

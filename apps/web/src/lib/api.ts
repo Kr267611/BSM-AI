@@ -201,7 +201,7 @@ export async function downloadFile(fileId: string, name: string): Promise<void> 
 }
 
 /** A Google Sheet attached to a chat with the + button. */
-export type AttachedSheet = { id: string; name: string };
+export type AttachedSheet = { id: string; name: string; source?: "mine" | "shared" };
 
 /** POST /api/chat and read the Server-Sent Events stream. */
 export async function streamChat(
