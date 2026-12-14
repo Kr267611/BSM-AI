@@ -15,7 +15,7 @@ from datetime import date
 from typing import AsyncIterator
 
 from . import catalog, drive_sync, google_login, mcp_hub, router, store, tools
-from .config import COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MONTHLY_BUDGET_INR
+from .config import COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT, MONTHLY_BUDGET_INR
 from .llm.base import LLMError
 from .llm.registry import get_provider
 
@@ -163,6 +163,19 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}
+    failed: list[str] = []  # "Model: why" for every model that did not answer
+
+    def hand_over(why: str):
+        """The next model to try after the current one failed, plus the route event that says so (None if none left)."""
+        failed.append(f"{model['label']}: {why}")
+        nxt = router.next_model(route, tried)
+        if nxt is None:
+            return None, None
+        tried.add(nxt["id"])
+        return nxt, {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
+                     "model": nxt["id"], "model_label": nxt["label"], "provider": nxt["provider"],
+                     "reason": f"{model['label']} ne jawab nahi diya ({why}), isliye {nxt['label']} ne sambhala",
+                     "bot": bot["id"], "bot_name": bot["name"]}
 
     while True:
         if steps >= MAX_STEPS:
@@ -177,21 +190,27 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
         steps += 1
         yield {"type": "step_start", "step": steps, "model": model["label"]}
+        # Any failure (hang, limit, network, unexpected error) hands the step to the next model with a key.
+        wait = min(MODEL_TIMEOUT, max(5.0, MAX_SECONDS - (time.monotonic() - started)))
+        why = ""
         try:
-            res = await provider.complete(model["id"], system, history, specs, effort=effort)
+            res = await asyncio.wait_for(provider.complete(model["id"], system, history, specs, effort=effort), timeout=wait)
+        except asyncio.TimeoutError:
+            why = f"{wait:.0f} second mein jawab nahi aaya"
         except LLMError as e:
-            # Fallback: this model failed or hit its (free) limit, so the next one in the tier takes over.
-            nxt = router.next_model(route, tried)
+            why = str(e).rstrip(".")
+        except Exception as e:  # an error the provider did not expect must not stop the question either
+            print(f"MODEL-FAIL {model['id']}: {type(e).__name__}: {e}", flush=True)
+            why = f"{type(e).__name__}: {str(e)[:150]}"
+        if why:
+            nxt, ev = hand_over(why)
             if nxt is None:
-                yield {"type": "error", "message": f"{e} No other model is available right now; try again in a minute."}
+                yield {"type": "error", "message": "Abhi koi bhi model jawab nahi de paaya. Try kiye: " + "; ".join(failed)
+                       + ". Ek minute baad dobara puchho."}
                 if history and history[-1].get("role") == "user":
                     history.pop()  # drop the unanswered user turn so the chat stays valid
                 return
-            tried.add(nxt["id"])
-            yield {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
-                   "model": nxt["id"], "model_label": nxt["label"], "provider": nxt["provider"],
-                   "reason": f"{model['label']} did not answer ({str(e).rstrip('.')}), so {nxt['label']} took over",
-                   "bot": bot["id"], "bot_name": bot["name"]}
+            yield ev
             model, provider = nxt, get_provider(nxt["provider"])
             steps -= 1
             continue
@@ -209,6 +228,14 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                "text": res.text if res.tool_calls else "", "input_tokens": res.usage.input_tokens,
                "cached_tokens": res.usage.cache_read_tokens, "output_tokens": res.usage.output_tokens,
                "cost_inr": cost, "notes": res.notes}
+
+        if res.stop == "refusal" or (not res.tool_calls and not (res.text or "").strip()):
+            # A refusal or an empty reply: let the next model try before giving up (not kept in the history).
+            nxt, ev = hand_over("jawab dene se mana kiya" if res.stop == "refusal" else "khaali jawab diya")
+            if nxt is not None:
+                yield ev
+                model, provider = nxt, get_provider(nxt["provider"])
+                continue
 
         history.append({"role": "assistant", "text": res.text, "tool_calls": res.tool_calls, "raw": res.raw})
 

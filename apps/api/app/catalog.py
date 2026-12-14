@@ -26,13 +26,15 @@ def _env_price(name: str, default: float) -> float:
         return default
 
 
-# OpenRouter ":free" models, comma separated in .env. Mostly Chinese open models.
+# OpenRouter free models (with tool use), comma separated in .env. The free list changes often:
+# checked 2026-12-14 at openrouter.ai/api/v1/models (DeepSeek, Qwen, Kimi and GLM are no longer free there).
+# "openrouter/free" lets OpenRouter pick any free model that is up right now.
 DEFAULT_OPENROUTER_FREE = (
-    "deepseek/deepseek-chat-v3-0324:free,qwen/qwen3-235b-a22b:free,"
-    "moonshotai/kimi-k2:free,z-ai/glm-4.5-air:free"
+    "openrouter/free,nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free"
 )
 _OR_NAMES = {"deepseek": "DeepSeek", "qwen": "Qwen", "moonshotai": "Kimi", "z-ai": "GLM", "thudm": "GLM",
-             "minimax": "MiniMax", "tencent": "Hunyuan", "baidu": "ERNIE", "meta-llama": "Llama", "google": "Gemma"}
+             "minimax": "MiniMax", "tencent": "Hunyuan", "baidu": "ERNIE", "meta-llama": "Llama", "google": "Gemma",
+             "nvidia": "Nemotron", "openrouter": "Any free model"}
 
 
 def openrouter_free() -> list[str]:

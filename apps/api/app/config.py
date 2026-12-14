@@ -26,6 +26,8 @@ TOTAL_BUDGET_INR = _f("TOTAL_BUDGET_INR", 200_000)
 MONTHLY_BUDGET_INR = _f("MONTHLY_BUDGET_INR", 16_000)
 MAX_STEPS = int(_f("AGENT_MAX_STEPS", 15))
 MAX_SECONDS = _f("AGENT_MAX_SECONDS", 120)
+# One model call gets this long; then the next model takes over (so a hung model never stalls a question).
+MODEL_TIMEOUT = _f("MODEL_TIMEOUT_SECONDS", 45)
 MAX_COST_INR_PER_RUN = _f("AGENT_MAX_COST_INR_PER_RUN", 60)
 SQL_ROW_LIMIT = 500
 ROWS_TO_MODEL = 40  # rows of a result the model sees; the UI gets the full preview
