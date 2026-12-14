@@ -350,7 +350,8 @@ def prompt_section() -> str:
             for c in s["columns"])
         lines.append(f"- {table} <- '{s.get('spreadsheet')}' / tab '{s.get('tab')}' ({s.get('rows')} rows, sync {when}). "
                      f"spreadsheet_id={s.get('spreadsheet_id')}. Columns: sheet_row INTEGER [sheet ki row number], {cols}")
-    lines.append("Sheet mein likhna ho to gdrive__sheet_update_cells, range = \"<tab>!<col letter><sheet_row>\".")
+    lines.append("Sheet mein likhna ho to sheet_edit_preview (sheet ka naam, rows aur column heading do), "
+                 "phir uska plan_id sheet_edit_apply ko.")
     return "\n".join(lines)
 
 

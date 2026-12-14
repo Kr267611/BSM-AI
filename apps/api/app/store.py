@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, title TEXT, columns T
     created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS files (file_id TEXT PRIMARY KEY, conversation_id TEXT, step INTEGER, name TEXT,
     mime TEXT, created_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS sheet_plans (plan_id TEXT PRIMARY KEY, run_id TEXT, user_email TEXT,
+    spreadsheet_id TEXT, spreadsheet_name TEXT, tab TEXT, cells TEXT, warnings TEXT, plan_hash TEXT, status TEXT,
+    created_at DOUBLE PRECISION, expires_at DOUBLE PRECISION, receipt TEXT);
+CREATE TABLE IF NOT EXISTS sheet_changes (id TEXT PRIMARY KEY, plan_id TEXT, run_id TEXT, user_email TEXT,
+    spreadsheet_id TEXT, tab TEXT, cell TEXT, before_value TEXT, before_formula TEXT, after TEXT,
+    at DOUBLE PRECISION, undone_at DOUBLE PRECISION, undo_of TEXT);
 CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, name TEXT, question TEXT, schedule TEXT, channel TEXT,
     enabled INTEGER, last_run DOUBLE PRECISION, last_result TEXT);
 CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, name TEXT, sql TEXT, op TEXT, threshold DOUBLE PRECISION,
@@ -52,7 +58,7 @@ CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, 
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills", "users", "runs", "eval_runs", "files"}
+              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",
@@ -76,6 +82,16 @@ PLUGINS = [
 
 DEFAULT_BOT = "agent"
 FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
+kaunsa doer late hai, kisko follow-up chahiye.
+- FMS data pehle Google Sheet wali tables (sheet_*) se lo. Wo na hon to warehouse ki fms_tasks table (sample data).
+- Columns ke asli sheet naam neeche 'Google Sheet tables' mein diye hain. Planned/Actual jaise columns se pending nikaalo:
+  planned date aaj se pehle aur actual khaali = late. Late din = CURRENT_DATE - planned.
+- Escalation: 1 din late doer ko, 2 din HOD ko, 3+ din owner ki summary mein.
+- Jawab doer-wise ya HOD-wise table mein, sabse zyada late pehle.
+- Reminder bhejna ho to WhatsApp tool (approval ke saath). Sheet mein actual date ya remark bharna ho to
+  sheet_edit_preview (sheet ka naam, kaunsi row, kaunsa column), phir uska plan_id sheet_edit_apply ko."""
+# What the FMS bot was told before sheet edits had their own tools; replaced at start-up unless someone edited it.
+OLD_FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
 kaunsa doer late hai, kisko follow-up chahiye.
 - FMS data pehle Google Sheet wali tables (sheet_*) se lo. Wo na hon to warehouse ki fms_tasks table (sample data).
 - Columns ke asli sheet naam neeche 'Google Sheet tables' mein diye hain. Planned/Actual jaise columns se pending nikaalo:
@@ -110,6 +126,8 @@ def init() -> None:
             con.execute("INSERT INTO bots VALUES (%s,%s,%s,%s,%s,%s,%s,%s,1,%s) ON CONFLICT (id) DO NOTHING",
                         (b[0], b[1], b[2], b[3], b[4], None if b[5] is None else json.dumps(b[5]), b[6],
                          json.dumps(b[7]), time.time()))
+        con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions=%s",
+                    (FMS_INSTRUCTIONS, OLD_FMS_INSTRUCTIONS))
         _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return

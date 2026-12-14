@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import {
+  History,
   Activity,
   BarChart3,
   BellRing,
@@ -32,6 +33,7 @@ type Icon = typeof Plug;
 const MAIN: { href: string; label: string; icon: Icon }[] = [
   { href: "/plugins", label: "Connectors", icon: Plug },
   { href: "/skills", label: "Skills", icon: BookOpen },
+  { href: "/sheet-changes", label: "Sheet changes", icon: History },
 ];
 
 /** Admin pages, in the account menu at the bottom (like Settings in Claude). */

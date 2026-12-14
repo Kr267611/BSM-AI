@@ -1,0 +1,359 @@
+"""Sheet edits in plain language: preview -> one approval card -> apply, with a log and Undo.
+
+The model never writes a cell address. `preview` finds the real cells (sheet_plan.build), saves a plan and
+returns its table. `apply` takes only the plan id: it checks who is asking, checks nothing changed since the
+card, writes exactly the saved cells, reads them back and logs every change so it can be undone.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import time
+import uuid
+from contextvars import ContextVar
+from dataclasses import asdict
+from typing import Protocol
+
+from . import google_login, mcp_hub, store
+from .sheet_plan import NeedsInput, build, norm
+
+log = logging.getLogger(__name__)
+
+SERVER = "gdrive"  # the MCP server holding the shared-folder sheets
+PLAN_TTL = 15 * 60
+MAX_PREVIEWS = 3
+ERRORS = {"#REF!", "#ERROR!", "#VALUE!", "#DIV/0!", "#N/A", "#NAME?", "#NUM!", "#NULL!"}
+NEED_GOOGLE = "Sheet badalne ke liye Google se login karo"
+NEED_DRIVE = "Pehle Connectors page pe apni Google Drive jodo"
+
+# Per agent run: {"run_id": str, "previews": int}. Set by the orchestrator.
+RUN: ContextVar[dict | None] = ContextVar("sheet_edit_run", default=None)
+
+MESSAGES = {
+    "stale": "Card ke baad sheet badal gayi thi; kuch nahi likha. Naya preview banao.",
+    "expired": "Ye card 15 minute purana ho gaya; kuch nahi likha. Naya preview banao.",
+    "rejected": "User ne ye badlaav cancel kiya. Ise dobara mat chalao.",
+    "missing": "Ye plan nahi mila. Pehle sheet_edit_preview chalao.",
+    "unknown": "Kuch cells likhe gaye, kuch nahi. Sheet check karo; Sheet changes page se Undo kar sakte ho.",
+}
+
+
+class SheetIO(Protocol):
+    async def find(self, name_or_id: str) -> list[dict]: ...
+    async def tabs(self, sid: str) -> list[dict]: ...
+    async def get(self, sid: str, ranges: list[str]) -> dict: ...
+    async def set(self, sid: str, data: list[dict]) -> dict: ...
+
+
+class McpSheetIO:
+    """The shared-folder sheets, through the gdrive MCP server (service account)."""
+
+    async def find(self, name_or_id: str) -> list[dict]:
+        out = await mcp_hub.call("gdrive", "drive_list", {"name_contains": name_or_id, "limit": 200})
+        hits = [{"id": f["id"], "name": f["name"]} for f in out.get("files", []) if f.get("type") == "Google Sheet"]
+        if hits:
+            return hits
+        try:
+            info = await mcp_hub.call("gdrive", "sheet_info", {"spreadsheet_id": name_or_id})
+            return [{"id": name_or_id, "name": info.get("title") or info.get("name") or name_or_id}]
+        except Exception:
+            return []
+
+    async def tabs(self, sid: str) -> list[dict]:
+        return (await mcp_hub.call("gdrive", "sheet_info", {"spreadsheet_id": sid})).get("tabs", [])
+
+    async def get(self, sid: str, ranges: list[str]) -> dict:
+        return await mcp_hub.call("gdrive", "sheet_cells_get", {"spreadsheet_id": sid, "ranges": ranges})
+
+    async def set(self, sid: str, data: list[dict]) -> dict:
+        return await mcp_hub.call("gdrive", "sheet_cells_set", {"spreadsheet_id": sid, "data": data})
+
+
+# The sheets the agent edits; tests swap in a fake.
+IO: SheetIO = McpSheetIO()
+
+
+# ---- helpers ----------------------------------------------------------------
+
+def can_write(email: str) -> str | None:
+    """None when this person may apply/undo sheet edits, else the message to show."""
+    if not email:
+        return NEED_GOOGLE
+    if not google_login.drive_connected(email):
+        return NEED_DRIVE
+    return None
+
+
+def _q(tab: str) -> str:
+    return "'" + tab.replace("'", "''") + "'"
+
+
+def _number(v) -> float | None:
+    try:
+        return float(str(v).replace(",", "").replace("₹", "").strip())
+    except ValueError:
+        return None
+
+
+def _eq(a, b) -> bool:
+    if norm(a) == norm(b):
+        return True
+    x, y = _number(a), _number(b)
+    return x is not None and y is not None and x == y
+
+
+def _state(r: dict) -> tuple[str, str]:
+    """(shown value, formula text) of a one-cell range result."""
+    def first(grid):
+        return str(grid[0][0]) if grid and grid[0] else ""
+    return first(r.get("values")), first(r.get("formulas"))
+
+
+def _is(state: tuple[str, str], value: str, formula: str = "") -> bool:
+    shown, form = state
+    if formula:
+        return form.strip() == formula.strip()
+    if str(value).startswith("="):
+        return form.strip() == str(value).strip()
+    return not form.startswith("=") and _eq(shown, value)
+
+
+def _plan(plan_id: str) -> dict | None:
+    r = store.rows("SELECT * FROM sheet_plans WHERE plan_id=%s", (plan_id,))
+    if not r:
+        return None
+    p = r[0]
+    p["cells"], p["warnings"] = json.loads(p["cells"]), json.loads(p["warnings"] or "[]")
+    p["receipt"] = json.loads(p["receipt"]) if p.get("receipt") else None
+    return p
+
+
+def _set_status(plan_id: str, status: str, receipt: dict | None = None) -> None:
+    store.execute("UPDATE sheet_plans SET status=%s, receipt=COALESCE(%s, receipt) WHERE plan_id=%s",
+                  (status, json.dumps(receipt) if receipt else None, plan_id))
+
+
+def _insert_changes(rows: list[tuple]) -> None:
+    for r in rows:
+        store.execute("INSERT INTO sheet_changes (id, plan_id, run_id, user_email, spreadsheet_id, tab, cell, "
+                      "before_value, before_formula, after, at, undone_at, undo_of) "
+                      "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL,%s) ON CONFLICT (id) DO NOTHING", r)
+
+
+def _save_log(rows: list[tuple]) -> None:
+    """The sheet is already written: retry only the log, never the write."""
+    for attempt in range(3):
+        try:
+            _insert_changes(rows)
+            return
+        except Exception as e:
+            log.warning("sheet_changes save failed (try %s): %s", attempt + 1, e)
+    log.error("sheet_changes could not be saved for %s cells", len(rows))
+
+
+def _after_write(sid: str) -> None:
+    for hook in mcp_hub.AFTER_WRITE:
+        try:
+            asyncio.get_running_loop().create_task(hook("gdrive", "sheet_cells_set", {"spreadsheet_id": sid}))
+        except RuntimeError:
+            pass
+
+
+def _rows_line(cells: list[dict]) -> str:
+    seen = []
+    for c in cells:
+        label = f"{c['key']} (row {c['row']})"
+        if label not in seen:
+            seen.append(label)
+    more = f" +{len(seen) - 5} aur" if len(seen) > 5 else ""
+    return "Rows mili: " + ", ".join(seen[:5]) + more
+
+
+# ---- preview ----------------------------------------------------------------
+
+async def preview(args: dict, io: SheetIO, user_email: str = "") -> dict:
+    run = RUN.get()
+    if run is None:
+        run = {"run_id": "", "previews": 0}
+        RUN.set(run)
+    if run["previews"] >= MAX_PREVIEWS:
+        return {"status": "needs_input", "reason": "too_many_previews", "options": [],
+                "steps": ["3 baar koshish ho gayi; user se seedha poochho kya badalna hai"]}
+    run["previews"] += 1
+
+    def need(reason: str, options: list[str], steps: list[str]) -> dict:
+        return {"status": "needs_input", "reason": reason, "options": options, "steps": steps}
+
+    name = str(args.get("spreadsheet") or "").strip()
+    if not name:
+        return need("sheet_none", [], ["Sheet ka naam nahi mila"])
+    found = await io.find(name)
+    exact = [f for f in found if norm(f["name"]) == norm(name) or f["id"] == name]
+    found = exact or found
+    if not found:
+        return need("sheet_none", [], [f"'{name}' naam ki sheet nahi mili"])
+    if len(found) > 1:
+        return need("sheet_ambiguous", [f["name"] for f in found], ["Is naam ki kai sheets mili"])
+    sheet = found[0]
+
+    tabs = [t["tab"] for t in await io.tabs(sheet["id"])]
+    want = str(args.get("tab") or "").strip()
+    tab = next((t for t in tabs if norm(t) == norm(want)), None) if want else (tabs[0] if tabs else None)
+    if tab is None:
+        return need("tab", tabs, [f"Tab '{want}' nahi mila"])
+    steps = [f"Sheet padh raha hun: {sheet['name']} › {tab}"]
+
+    header_row = int(args.get("header_row") or 1)
+    got = (await io.get(sheet["id"], [f"{_q(tab)}!A{header_row}:ZZ"]))["ranges"][0]
+    values, formulas, raw = got.get("values") or [[]], got.get("formulas") or [[]], got.get("raw") or [[]]
+    header = [str(h) for h in (values[0] if values else [])]
+    result = build(_q(tab), header, values[1:], raw[1:], formulas[1:], header_row, args.get("changes") or [])
+    if isinstance(result, NeedsInput):
+        return need(result.reason, result.options, steps + [f"Ruk gaya: {result.reason}"])
+    cells, warnings = result
+    if not cells:
+        return need("rows_none", [], steps + ["Koi row nahi mili"])
+
+    cell_dicts = [asdict(c) for c in cells]
+    used = []
+    for c in cell_dicts:
+        if c["column"] not in used:
+            used.append(c["column"])
+    steps += ["Column mile: " + ", ".join(used), _rows_line(cell_dicts), f"Card taiyaar: {len(cells)} badlaav"]
+
+    plan_id = uuid.uuid4().hex[:12]
+    body = json.dumps(cell_dicts, ensure_ascii=False)
+    now = time.time()
+    store.execute("INSERT INTO sheet_plans (plan_id, run_id, user_email, spreadsheet_id, spreadsheet_name, tab, "
+                  "cells, warnings, plan_hash, status, created_at, expires_at, receipt) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,NULL)",
+                  (plan_id, run["run_id"], user_email or "", sheet["id"], sheet["name"], tab, body,
+                   json.dumps(warnings, ensure_ascii=False), hashlib.sha256(body.encode()).hexdigest(), now,
+                   now + PLAN_TTL))
+    return {"status": "ready", "plan_id": plan_id, "spreadsheet": sheet["name"], "tab": tab, "rows": cell_dicts,
+            "count": len(cells), "warnings": warnings, "steps": steps,
+            "next": "Ab sheet_edit_apply ko ye plan_id do; user card dekh ke approve karega."}
+
+
+def card(plan_id: str) -> dict | None:
+    p = _plan(plan_id)
+    if not p:
+        return None
+    return {"plan_id": plan_id, "spreadsheet": p["spreadsheet_name"], "tab": p["tab"], "rows": p["cells"],
+            "count": len(p["cells"]), "warnings": p["warnings"]}
+
+
+def reject(plan_id: str) -> None:
+    store.execute("UPDATE sheet_plans SET status='rejected' WHERE plan_id=%s AND status='pending'", (plan_id,))
+
+
+# ---- apply ------------------------------------------------------------------
+
+def _ended(p: dict) -> dict:
+    """A plan that is no longer pending: its receipt, or why nothing is written now."""
+    if p["status"] == "applied" and p["receipt"]:
+        return p["receipt"]
+    status = "unknown" if p["status"] == "applying" else p["status"]
+    return {"status": status, "message": MESSAGES.get(status, status), "steps": [MESSAGES.get(status, status)]}
+
+
+async def apply(args: dict, io: SheetIO, user_email: str) -> dict:
+    plan_id = str(args.get("plan_id") or "")
+    refused = can_write(user_email)
+    if refused:
+        return {"status": "not_allowed", "message": refused, "steps": [refused]}
+    p = _plan(plan_id)
+    if not p:
+        return {"status": "missing", "message": MESSAGES["missing"], "steps": [MESSAGES["missing"]]}
+    now = time.time()
+    if p["status"] == "pending" and p["expires_at"] < now:
+        _set_status(plan_id, "expired")
+        p["status"] = "expired"
+    if p["status"] != "pending":
+        return _ended(p)
+    taken = store.rows("UPDATE sheet_plans SET status='applying' WHERE plan_id=%s AND status='pending' "
+                       "RETURNING plan_id", (plan_id,))
+    if not taken:  # someone else (a double click) got here first
+        return _ended(_plan(plan_id))
+
+    sid, cells = p["spreadsheet_id"], p["cells"]
+    ranges = [c["cell"] for c in cells]
+    steps = ["Approve hua"]
+    now_state = [_state(r) for r in (await io.get(sid, ranges))["ranges"]]
+    if not all(_is(s, c["before_value"], c["before_formula"]) for s, c in zip(now_state, cells)):
+        _set_status(plan_id, "stale")
+        return {"status": "stale", "message": MESSAGES["stale"], "steps": steps + ["Sheet badal gayi thi, naya card banao"]}
+    steps.append("Dobara check: sheet nahi badli")
+
+    try:
+        await io.set(sid, [{"range": c["cell"], "values": [[c["after"]]]} for c in cells])
+        failed = None
+    except Exception as e:  # timeout or lost connection: find out what actually happened
+        failed = e
+    after_state = [_state(r) for r in (await io.get(sid, ranges))["ranges"]]
+    if failed is not None:
+        done = [c for s, c in zip(after_state, cells) if _is(s, c["after"])]
+        if not done:
+            _set_status(plan_id, "stale")
+            return {"status": "stale", "message": MESSAGES["stale"],
+                    "steps": steps + [f"Google se likhna nahi hua ({failed}); kuch nahi badla"]}
+        if len(done) < len(cells):
+            changed = [c["cell"] for c in done]
+            _save_log(_log_rows(p, done, user_email))
+            receipt = {"status": "unknown", "message": MESSAGES["unknown"], "changed_cells": changed,
+                       "steps": steps + [f"Sirf {len(done)} of {len(cells)} cells likhe gaye"]}
+            _set_status(plan_id, "unknown", receipt)
+            return receipt
+
+    errors = [{"cell": c["cell"], "value": s[0]} for s, c in zip(after_state, cells) if s[0] in ERRORS]
+    rows = _log_rows(p, cells, user_email)
+    _save_log(rows)
+    steps.append(f"Likh diya: {len(cells)} cells")
+    steps.append("Wapas padha: koi error nahi" if not errors else
+                 "Wapas padha: " + ", ".join(f"{e['cell']} mein {e['value']}" for e in errors))
+    receipt = {"status": "applied", "plan_id": plan_id, "spreadsheet": p["spreadsheet_name"], "written": len(cells),
+               "errors": errors, "change_ids": [r[0] for r in rows], "steps": steps,
+               "undo": "Galat laga to Sheet changes page se Undo karo."}
+    _set_status(plan_id, "applied", receipt)
+    _after_write(sid)
+    return receipt
+
+
+def _log_rows(p: dict, cells: list[dict], user_email: str, undo_of: str | None = None) -> list[tuple]:
+    now = time.time()
+    return [(f"{p['plan_id']}-{'u' if undo_of else 'c'}{i}", p["plan_id"], p["run_id"], user_email,
+             p["spreadsheet_id"], p["tab"], c["cell"], c["before_value"], c["before_formula"], c["after"], now, undo_of)
+            for i, c in enumerate(cells)]
+
+
+# ---- undo -------------------------------------------------------------------
+
+async def undo(plan_id: str, io: SheetIO, user_email: str) -> dict:
+    refused = can_write(user_email)
+    if refused:
+        return {"status": "not_allowed", "message": refused, "steps": [refused]}
+    p = _plan(plan_id)
+    if not p:
+        return {"status": "missing", "message": MESSAGES["missing"], "steps": [MESSAGES["missing"]]}
+    done = store.rows("SELECT * FROM sheet_changes WHERE plan_id=%s AND undo_of IS NULL ORDER BY id", (plan_id,))
+    if not done:
+        return {"status": "not_applied", "message": "Is plan se kuch likha hi nahi gaya.", "steps": []}
+    if any(r["undone_at"] for r in done):
+        return {"status": "already_undone", "message": "Ye badlaav pehle hi Undo ho chuka hai.", "steps": []}
+    sid = p["spreadsheet_id"]
+    ranges = [r["cell"] for r in done]
+    state = [_state(r) for r in (await io.get(sid, ranges))["ranges"]]
+    moved = [r["cell"] for s, r in zip(state, done) if not _is(s, r["after"])]
+    if moved:
+        msg = f"{', '.join(moved)} kisi ne baad mein badla; Undo nahi kiya."
+        return {"status": "stale", "message": msg, "steps": [msg]}
+    await io.set(sid, [{"range": r["cell"], "values": [[r["before_formula"] or r["before_value"]]]} for r in done])
+    now = time.time()
+    store.execute("UPDATE sheet_changes SET undone_at=%s WHERE plan_id=%s AND undo_of IS NULL", (now, plan_id))
+    back = [{"cell": r["cell"], "before_value": r["after"], "before_formula": "",
+             "after": r["before_formula"] or r["before_value"]} for r in done]
+    _save_log(_log_rows(p, back, user_email, undo_of=plan_id))
+    _after_write(sid)
+    return {"status": "applied", "undone": len(done), "steps": [f"Undo hua: {len(done)} cells wapas"]}

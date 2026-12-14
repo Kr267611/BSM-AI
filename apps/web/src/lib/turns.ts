@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentFile, Provider, RunSummary, SqlResult } from "./api";
+import type { AgentEvent, AgentFile, Provider, RunSummary, SheetCard, SqlResult } from "./api";
 
 export type LlmStep = {
   kind: "llm";
@@ -33,6 +33,7 @@ export type ApprovalStep = {
   tool: string;
   input: Record<string, unknown>;
   summary: string;
+  card?: SheetCard | null;
   decision?: string;
 };
 
@@ -104,7 +105,7 @@ export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
     case "approval_required":
       return {
         ...turn,
-        steps: [...turn.steps, { kind: "approval", approval_id: ev.approval_id, tool: ev.tool, input: ev.input, summary: ev.summary }],
+        steps: [...turn.steps, { kind: "approval", approval_id: ev.approval_id, tool: ev.tool, input: ev.input, summary: ev.summary, card: ev.card }],
       };
     case "approval_result":
       return {

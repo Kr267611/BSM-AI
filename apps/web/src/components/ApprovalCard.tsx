@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { post } from "@/lib/api";
+import type { SheetCard } from "@/lib/api";
 import type { ApprovalStep } from "@/lib/turns";
 
 export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
@@ -43,7 +44,9 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
         </ul>
       )}
 
-      {approval.tool === "wa_send" ? (
+      {approval.card ? (
+        <SheetCardTable card={approval.card} />
+      ) : approval.tool === "wa_send" ? (
         <label className="mt-3 block text-[12.5px] text-ink-2">
           Message (you can edit it before sending)
           <textarea
@@ -67,16 +70,64 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
           disabled={busy !== null}
           className="rounded-lg bg-indigo px-4 py-1.5 text-[14px] font-semibold text-white hover:bg-indigo-deep disabled:opacity-60"
         >
-          {busy === "approve" ? "Sending…" : "Approve and send"}
+          {busy === "approve" ? "Sending…" : approval.card ? "Haan, badlo" : "Approve and send"}
         </button>
         <button
           onClick={() => decide("reject")}
           disabled={busy !== null}
           className="rounded-lg border border-line-strong bg-surface px-4 py-1.5 text-[14px] font-medium hover:bg-paper disabled:opacity-60"
         >
-          Cancel
+          {approval.card ? "Rehne do" : "Cancel"}
         </button>
       </div>
     </section>
+  );
+}
+
+function shown(value: string, formula: string) {
+  return formula || value || "—";
+}
+
+/** Exactly the cells that will change: nothing outside this table is written. */
+function SheetCardTable({ card }: { card: SheetCard }) {
+  return (
+    <div className="mt-3">
+      <p className="text-[12.5px] text-ink-2">
+        {card.spreadsheet} › {card.tab}: {card.count} badlaav
+      </p>
+      {card.warnings.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 text-[12.5px] text-attn">
+          {card.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      <div className="scroll-thin mt-2 max-h-72 overflow-auto rounded-lg border border-line bg-surface">
+        <table className="w-full text-left text-[13px]">
+          <thead className="sticky top-0 bg-paper text-[12px] text-ink-3">
+            <tr>
+              <th className="px-3 py-1.5 font-medium">Row</th>
+              <th className="px-3 py-1.5 font-medium">Naam</th>
+              <th className="px-3 py-1.5 font-medium">Column</th>
+              <th className="px-3 py-1.5 font-medium">Pehle</th>
+              <th className="px-3 py-1.5 font-medium">Baad</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {card.rows.map((r) => (
+              <tr key={r.cell}>
+                <td className="px-3 py-1.5 text-ink-3 tabular-nums">{r.row}</td>
+                <td className="px-3 py-1.5">{r.key}</td>
+                <td className="px-3 py-1.5">{r.column}</td>
+                <td className="px-3 py-1.5 font-mono text-[12px] text-ink-3 line-through decoration-ink-3/40">
+                  {shown(r.before_value, r.before_formula)}
+                </td>
+                <td className="px-3 py-1.5 font-mono text-[12px] text-ink">{r.after || "(khaali)"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

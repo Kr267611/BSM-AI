@@ -263,3 +263,77 @@ def test_download_that_hangs_gives_up(client, monkeypatch):
     r = client.get("/api/files/file_t4", headers=P)
     assert r.status_code == 504
     _forget(conv)
+
+
+# ---- sheet changes page ------------------------------------------------------
+
+def _sheet_change(monkeypatch, who):
+    """One applied sample sheet edit by `who`; returns (fake sheet, plan id)."""
+    import asyncio
+
+    from app import sheet_edit
+    from tests.sheet_fakes import FakeSheetIO
+
+    io = FakeSheetIO()
+    monkeypatch.setattr(sheet_edit, "IO", io)
+    real = google_login.drive_connected
+    monkeypatch.setattr(google_login, "drive_connected", lambda e: True)
+    sheet_edit.RUN.set({"run_id": "t", "previews": 0})
+    plan = asyncio.run(sheet_edit.preview({"spreadsheet": "Sample Scoring", "changes": [
+        {"rows": {"match": {"Name": "Asha"}}, "set": {"Score": "82"}}]}, io, who))
+    asyncio.run(sheet_edit.apply({"plan_id": plan["plan_id"]}, io, who))
+    monkeypatch.setattr(google_login, "drive_connected", real)
+    return io, plan["plan_id"]
+
+
+def _forget_sheet(*who):
+    for w in who:
+        store.execute("DELETE FROM sheet_plans WHERE user_email=%s", (w,))
+        store.execute("DELETE FROM sheet_changes WHERE user_email=%s", (w,))
+
+
+def test_sheet_changes_lists_own_only(client, fake_google, monkeypatch):
+    frag = google_login_flow(client)
+    H = {"authorization": f"Bearer {frag['token'][0]}"}
+    _sheet_change(monkeypatch, EMAIL)
+    _sheet_change(monkeypatch, "someone@bhaskarsilkmills.in")
+    rows = client.get("/api/sheet-changes", headers=H).json()
+    assert rows and {r["user_email"] for r in rows} == {EMAIL}
+    assert rows[0]["cell"] == "'Sheet1'!B2" and rows[0]["after"] == "82" and rows[0]["spreadsheet_name"] == "Sample Scoring"
+    _forget_sheet(EMAIL, "someone@bhaskarsilkmills.in")
+
+
+def test_admin_sees_all_changes(client, fake_google, monkeypatch):
+    frag = google_login_flow(client)
+    H = {"authorization": f"Bearer {frag['token'][0]}"}
+    _sheet_change(monkeypatch, "someone@bhaskarsilkmills.in")
+    monkeypatch.setattr(auth, "is_admin", lambda user: user == EMAIL)
+    rows = client.get("/api/sheet-changes", headers=H).json()
+    assert "someone@bhaskarsilkmills.in" in {r["user_email"] for r in rows}
+    _forget_sheet("someone@bhaskarsilkmills.in")
+
+
+def test_undo_endpoint_requires_connected_drive(client, monkeypatch):
+    P = pw_headers(client)
+    _, plan_id = _sheet_change(monkeypatch, "")
+    r = client.post(f"/api/sheet-changes/{plan_id}/undo", headers=P)
+    assert r.status_code == 403 and "Google se login" in r.json()["detail"]
+    _forget_sheet("")
+
+
+def test_undo_endpoint_restores(client, fake_google, monkeypatch):
+    frag = google_login_flow(client)
+    H = {"authorization": f"Bearer {frag['token'][0]}"}
+    io, plan_id = _sheet_change(monkeypatch, EMAIL)
+    assert io.cell("Sheet1!B2") == "82"
+    r = client.post(f"/api/sheet-changes/{plan_id}/undo", headers=H)
+    assert r.status_code == 200 and r.json()["status"] == "applied" and io.cell("Sheet1!B2") == "75"
+    _forget_sheet(EMAIL)
+
+
+def test_undo_someone_elses_plan_404(client, fake_google, monkeypatch):
+    frag = google_login_flow(client)
+    H = {"authorization": f"Bearer {frag['token'][0]}"}
+    _, plan_id = _sheet_change(monkeypatch, "someone@bhaskarsilkmills.in")
+    assert client.post(f"/api/sheet-changes/{plan_id}/undo", headers=H).status_code == 404
+    _forget_sheet("someone@bhaskarsilkmills.in")

@@ -142,6 +142,24 @@ Gemini/Groq jawab de rahe hon to ye teeno nahi chalte.
 Kharcha: tokens pehle jaisa; har internet search ka alag (`WEB_SEARCH_USD`, default $0.01) Usage page mein
 judta hai; code chalane ke har mahine kaafi ghante free milte hain.
 
+## 8. Sheet mein badlaav (AI se Google Sheet badalna)
+
+Chat mein bolo, jaise "Master Scoring mein Asha ka score 82 kar do". AI pehle sheet padhta hai, upar steps
+dikhte hain (kaunsi sheet, kaunse column, kaunsi rows), phir ek card aata hai: har cell ka **pehle** aur
+**baad**. "Haan, badlo" dabane par hi sheet mein likha jaata hai.
+
+- **Kaun badal sakta hai:** sirf wo jo "Sign in with Google" se aaya hai **aur** Connectors page pe apni
+  Google Drive jod chuka hai. Password login wale ko card nahi aata, sirf "Sheet badalne ke liye Google se
+  login karo" dikhta hai.
+- **Dhyan:** likhne ka kaam robot (service) account karta hai, us insaan ka apna account nahi. Isliye
+  Google mein kisi sheet pe "sirf View" sharing ho tab bhi wo badal sakta hai. **Shared folder mein sirf
+  wahi sheets rakho jinhe app ke log badal sakte hain.**
+- Ek baar mein zyada se zyada 50 rows. Card 15 minute tak chalta hai; tab tak sheet kisi ne badal di to
+  kuch nahi likha jaata, naya card banta hai.
+- **Undo:** jawab ke neeche "Undo" button, aur sidebar mein **Sheet changes** page (apne badlaav; admin ko
+  sabke). Undo tabhi hota hai jab beech mein kisi ne wahi cell na badla ho.
+- Reports aur scheduled runs kabhi sheet nahi badalte.
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
@@ -152,6 +170,8 @@ judta hai; code chalane ke har mahine kaafi ghante free milte hain.
 - [ ] Plugins page pe Google Drive "juda hai"; FMS sheet jodne ke baad FMS Bot se "kaunse tasks pending hain?" puchho.
 - [ ] "Sign in with Google" se login; neeche account menu mein apna email dikhe. Apni Drive ki ek sheet ka naam leke total poochho.
 - [ ] Gmail (bahar wale) account se login try karo: "not allowed" aana chahiye.
+- [ ] Google login + Drive jod ke ek test sheet mein ek cell badlwao: card mein pehle/baad dikhe, "Haan, badlo" ke baad sheet mein value aaye, phir Sheet changes page se Undo karo.
+- [ ] Password login se wahi poochho: card nahi aana chahiye, "Google se login karo" aana chahiye.
 
 ## Dhyan rakho
 

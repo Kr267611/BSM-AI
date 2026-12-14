@@ -182,6 +182,21 @@ class GoogleBackend:
         self._tree_at = 0
         return {"updated_range": data.get("updatedRange"), "updated_cells": data.get("updatedCells", 0)}
 
+    def batch_get(self, sid: str, ranges: list[str], render: str) -> list[list[list]]:
+        """render: FORMATTED_VALUE | FORMULA | UNFORMATTED_VALUE. One grid per range."""
+        params = [("ranges", r) for r in ranges] + [
+            ("majorDimension", "ROWS"), ("valueRenderOption", render),
+            ("dateTimeRenderOption", "FORMATTED_STRING" if render == "FORMATTED_VALUE" else "SERIAL_NUMBER")]
+        data = self._send("GET", f"{SHEETS}/{sid}/values:batchGet", params=params).json()
+        return [vr.get("values", []) for vr in data.get("valueRanges", [])]
+
+    def batch_set(self, sid: str, data: list[dict]) -> dict:
+        out = self._send("POST", f"{SHEETS}/{sid}/values:batchUpdate", json={
+            "valueInputOption": "USER_ENTERED",
+            "data": [{"range": d["range"], "majorDimension": "ROWS", "values": d["values"]} for d in data]}).json()
+        self._tree_at = 0
+        return {"updated_cells": out.get("totalUpdatedCells", 0)}
+
     def append(self, sid: str, tab: str, values: list) -> dict:
         rng = _quote_tab(tab)
         data = self._send("POST", f"{SHEETS}/{sid}/values/{quote(rng, safe='')}:append",
@@ -328,6 +343,13 @@ class SampleBackend:
                 n += 1
         self._touch(sid)
         return {"updated_range": rng, "updated_cells": n}
+
+    def batch_get(self, sid: str, ranges: list[str], render: str) -> list[list[list]]:
+        # The sample keeps formulas as their text and never calculates them.
+        return [self.values(sid, r, render == "UNFORMATTED_VALUE") for r in ranges]
+
+    def batch_set(self, sid: str, data: list[dict]) -> dict:
+        return {"updated_cells": sum(self.update(sid, d["range"], d["values"])["updated_cells"] for d in data)}
 
     def append(self, sid: str, tab: str, values: list) -> dict:
         grid = self.sheets[sid]["tabs"].get(tab)
@@ -532,6 +554,28 @@ def sheet_append_row(spreadsheet_id: str, tab: str, values: list[str]) -> dict:
     if not values:
         raise ToolError("values khaali hai")
     return {"status": "appended", "spreadsheet": f["name"], **B.append(spreadsheet_id, tab, [str(v) for v in values])}
+
+
+@server.tool(annotations=READ)
+def sheet_cells_get(spreadsheet_id: str, ranges: list[str]) -> dict:
+    """Exact cells padho: har range ki values, formulas aur raw numbers. Ranges jaise "Sheet1!A1:D20"."""
+    _file(spreadsheet_id, GSHEET)
+    if not ranges:
+        raise ToolError("ranges khaali hai")
+    vals, forms, raws = (B.batch_get(spreadsheet_id, ranges, r)
+                         for r in ("FORMATTED_VALUE", "FORMULA", "UNFORMATTED_VALUE"))
+    return {"ranges": [{"range": r, "values": [[_fmt(c) for c in row] for row in v],
+                        "formulas": [[_fmt(c) for c in row] for row in f], "raw": w}
+                       for r, v, f, w in zip(ranges, vals, forms, raws)]}
+
+
+@server.tool(annotations=WRITE)
+def sheet_cells_set(spreadsheet_id: str, data: list[dict]) -> dict:
+    """Kai ranges ek saath likho (sirf app ka sheet-edit flow chalata hai). data: [{"range": "Sheet1!B5", "values": [["82"]]}]."""
+    _file(spreadsheet_id, GSHEET)
+    if not data or not all(isinstance(d, dict) and d.get("range") and isinstance(d.get("values"), list) for d in data):
+        raise ToolError('data jaisa [{"range": "Sheet1!B5", "values": [["82"]]}] hona chahiye')
+    return B.batch_set(spreadsheet_id, data)
 
 
 def main() -> None:

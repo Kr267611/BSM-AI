@@ -71,6 +71,9 @@ class Server:
 
 
 SERVERS: dict[str, Server] = {}
+# Server tools the agent never sees: sheet writes go only through sheet_edit_preview/apply, which show the
+# exact cells on the card and check who may write.
+AGENT_HIDDEN = {"gdrive__sheet_cells_set", "gdrive__sheet_update_cells", "gdrive__sheet_append_row"}
 # Called after a write tool (not read-only) succeeds: fn(server_id, tool_name, args)
 AFTER_WRITE: list[Callable[[str, str, dict], Awaitable[None]]] = []
 
@@ -326,6 +329,8 @@ def agent_tools() -> list:
         if not s.client:
             continue
         for t in s.tools:
+            if tool_name(s.id, t.name) in AGENT_HIDDEN:
+                continue
             read_only = _read_only(t)
 
             async def run(args: dict, _sid=s.id, _tool=t.name, _ro=read_only) -> dict:

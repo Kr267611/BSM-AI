@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, store, tools, tracing
+from . import auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, sheet_edit, store, tools, tracing
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -268,6 +268,31 @@ def conversations(request: Request):
 def _own(request: Request, conv_id: str) -> None:
     if not store.owns_conversation(conv_id, _user(request)):
         raise HTTPException(404, "Chat not found")
+
+
+@app.get("/api/sheet-changes")
+def sheet_changes(request: Request):
+    """Sheet edits made through the agent: your own, or everyone's for admins. Newest first."""
+    user = _user(request)
+    who = "" if auth.is_admin(user) else "AND c.user_email=%s"
+    rows = store.rows(
+        "SELECT c.id, c.plan_id, c.user_email, c.spreadsheet_id, p.spreadsheet_name, c.tab, c.cell, c.before_value, "
+        "c.before_formula, c.after, c.at, c.undone_at, c.undo_of FROM sheet_changes c "
+        f"LEFT JOIN sheet_plans p ON p.plan_id = c.plan_id WHERE 1=1 {who} ORDER BY c.at DESC, c.id LIMIT 200",
+        () if not who else (user,))
+    return rows
+
+
+@app.post("/api/sheet-changes/{plan_id}/undo")
+async def undo_sheet_change(plan_id: str, request: Request):
+    user = _user(request)
+    refused = sheet_edit.can_write(user)
+    if refused:
+        raise HTTPException(403, refused)
+    plan = store.rows("SELECT user_email FROM sheet_plans WHERE plan_id=%s", (plan_id,))
+    if not plan or (plan[0]["user_email"] != user and not auth.is_admin(user)):
+        raise HTTPException(404, "Ye badlaav nahi mila")
+    return await sheet_edit.undo(plan_id, sheet_edit.IO, user)
 
 
 FILE_DOWNLOAD_TIMEOUT = 60  # seconds

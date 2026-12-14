@@ -138,7 +138,7 @@ export type AgentEvent =
   | { type: "llm"; step: number; model: string; thinking: string; text: string; input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: number; notes: string[] }
   | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown>; needs_approval: boolean }
   | { type: "tool_result"; id: string; ok: boolean; result?: Record<string, unknown>; rows?: number; ms?: number; error?: string }
-  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string }
+  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | null }
   | { type: "approval_result"; approval_id: string; decision: string }
   | { type: "file"; step: number; file_id: string; name: string; mime: string }
   | { type: "answer"; text: string }
@@ -146,6 +146,36 @@ export type AgentEvent =
   | { type: "done"; steps: number; rows_read: number; seconds: number; cost_inr: number; input_tokens: number; output_tokens: number; models: string[]; message_id: string };
 
 export type RunSummary = Extract<AgentEvent, { type: "done" }>;
+export type SheetCardRow = {
+  cell: string;
+  row: number;
+  key: string;
+  column: string;
+  before_value: string;
+  before_formula: string;
+  after: string;
+};
+export type SheetCard = { plan_id: string; spreadsheet: string; tab: string; rows: SheetCardRow[]; count: number; warnings: string[] };
+export type SheetChange = {
+  id: string;
+  plan_id: string;
+  user_email: string;
+  spreadsheet_name: string | null;
+  tab: string;
+  cell: string;
+  before_value: string;
+  before_formula: string;
+  after: string;
+  at: number;
+  undone_at: number | null;
+  undo_of: string | null;
+};
+export type SheetUndoResult = { status: string; message?: string; undone?: number };
+
+export function undoSheetPlan(planId: string) {
+  return post<SheetUndoResult>(`/api/sheet-changes/${planId}/undo`, {});
+}
+
 export type AgentFile = Omit<Extract<AgentEvent, { type: "file" }>, "type" | "step">;
 
 /** Download a file the agent made (Excel, PDF, ...). Needs the login token, so it is fetched, not linked. */

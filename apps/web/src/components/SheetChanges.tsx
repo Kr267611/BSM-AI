@@ -1,0 +1,68 @@
+"use client";
+
+import { useState } from "react";
+import { Undo2 } from "lucide-react";
+import { undoSheetPlan } from "@/lib/api";
+import type { Turn } from "@/lib/turns";
+
+/** Undo for a sheet edit, by plan id. Shows the result in place. */
+export function UndoPlanButton({ planId, done = false }: { planId: string; done?: boolean }) {
+  const [state, setState] = useState<"idle" | "busy" | "done">(done ? "done" : "idle");
+  const [note, setNote] = useState("");
+
+  async function undo() {
+    setState("busy");
+    setNote("");
+    try {
+      const r = await undoSheetPlan(planId);
+      if (r.status === "applied") {
+        setState("done");
+        setNote(`Undo hua: ${r.undone ?? 0} cells wapas`);
+      } else {
+        setState("idle");
+        setNote(r.message || "Undo nahi hua");
+      }
+    } catch (e) {
+      setState("idle");
+      setNote(e instanceof Error ? e.message : "Undo nahi hua");
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <button
+        onClick={undo}
+        disabled={state !== "idle"}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-[13px] text-ink-2 hover:bg-paper disabled:opacity-60"
+      >
+        <Undo2 size={13} /> {state === "busy" ? "Undo ho raha hai…" : state === "done" ? "Undo ho gaya" : "Undo"}
+      </button>
+      {note && <span className="text-[12.5px] text-ink-2">{note}</span>}
+    </span>
+  );
+}
+
+/** Under an answer that wrote to a sheet: what was written, with Undo. */
+export function SheetUndo({ turn }: { turn: Turn }) {
+  const applied = turn.steps.filter(
+    (s) => s.kind === "tool" && s.name === "sheet_edit_apply" && s.result?.status === "applied" && typeof s.result?.plan_id === "string",
+  );
+  if (!applied.length) return null;
+  return (
+    <div className="mt-2 space-y-1.5">
+      {applied.map((s) => {
+        const r = (s.kind === "tool" ? s.result : undefined) ?? {};
+        const errors = Array.isArray(r.errors) ? (r.errors as { cell: string; value: string }[]) : [];
+        return (
+          <div key={String(r.plan_id)} className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+            <span>
+              Sheet &ldquo;{String(r.spreadsheet ?? "")}&rdquo; mein {String(r.written ?? 0)} cells likhe.
+              {errors.length > 0 && <span className="text-bad"> {errors.map((e) => `${e.cell}: ${e.value}`).join(", ")}</span>}
+            </span>
+            <UndoPlanButton planId={String(r.plan_id)} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}

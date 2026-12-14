@@ -12,6 +12,8 @@ const TOOL_LABEL: Record<string, { label: (i: Record<string, unknown>) => string
   sql_query: { label: () => "Ran an SQL query", icon: Database },
   docs_search: { label: (i) => `Searched documents: “${String(i.query ?? "").slice(0, 60)}”`, icon: FileSearch },
   wa_send: { label: () => "WhatsApp message", icon: MessageCircle },
+  sheet_edit_preview: { label: (i) => `Sheet badlaav ka plan: ${String(i.spreadsheet ?? "")}`, icon: Sheet },
+  sheet_edit_apply: { label: () => "Sheet mein likhna", icon: Sheet },
   skill_read: { label: (i) => `Read skill: ${String(i.skill ?? "")}`, icon: BookOpen },
   gdrive__drive_list: { label: () => "Listed files in the Google Drive folder", icon: FolderOpen },
   gdrive__drive_search: { label: (i) => `Searched Drive: “${String(i.query ?? "").slice(0, 60)}”`, icon: FolderOpen },
@@ -173,6 +175,13 @@ function ToolRow({ step, color }: { step: ToolStep; color: string }) {
           )}
           {show ? <ChevronDown size={13} className="text-ink-3" /> : <ChevronRight size={13} className="text-ink-3" />}
         </button>
+        {Array.isArray(result?.steps) && (
+          <ul className="mt-1 space-y-0.5 text-ink-2">
+            {(result.steps as unknown[]).map((line, i) => (
+              <li key={i}>{String(line)}</li>
+            ))}
+          </ul>
+        )}
         {show && (
           <div className="mt-2 space-y-2">
             {sql && (

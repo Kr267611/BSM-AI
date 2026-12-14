@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import db, google_login, mcp_hub, mydrive, rag, store
+from . import db, google_login, mcp_hub, mydrive, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -32,6 +32,10 @@ class Tool:
     needs_approval: bool = False
     plugin: str | None = "warehouse"  # None = always on (no plugin switch)
     arun: Callable[[dict], Awaitable[dict]] | None = None  # async tools (MCP)
+    card: Callable[[dict], dict | None] | None = None  # what the approval card shows (from saved state)
+    fixed_input: bool = False  # the approval card cannot change this tool's input
+    precheck: Callable[[dict], str | None] | None = None  # a refusal message means: no card, don't run
+    on_reject: Callable[[dict], None] | None = None
 
     async def call(self, args: dict) -> dict:
         if self.arun:
@@ -192,6 +196,47 @@ MYDRIVE_TOOLS: dict[str, Tool] = {
 }
 
 
+_CHANGE = {"type": "object", "properties": {
+    "rows": {"type": "object", "description": 'Kaunsi rows: {"match": {"<column>": "<value>"}} ya '
+             '{"where": "<column> <op> <value>"} (op: = != < <= > >= contains) ya {"new_row": true}'},
+    "set": {"type": "object", "description": 'Har column ki nayi value ya formula: {"Status": "Review"} ya '
+            '{"Total": "=B{row}*0.4+C{row}*0.6"}; {row} = us row ka number'}},
+    "required": ["rows", "set"]}
+
+
+async def _sheet_preview(args: dict) -> dict:
+    return await sheet_edit.preview(args, sheet_edit.IO, google_login.CURRENT_USER.get() or "")
+
+
+async def _sheet_apply(args: dict) -> dict:
+    return await sheet_edit.apply(args, sheet_edit.IO, google_login.CURRENT_USER.get() or "")
+
+
+SHEET_TOOLS: dict[str, Tool] = {
+    "sheet_edit_preview": Tool(ToolSpec(
+        "sheet_edit_preview",
+        "Shared folder ki Google Sheet mein badlaav ka plan banao (kuch likhta nahi). User ki baat ko sheet ke naam, "
+        "rows aur columns mein likho; cell address kabhi mat do. Result 'needs_input' ho to options dekh ke user se "
+        "poochho ya sahi heading/naam se dobara chalao. 'ready' ho to plan_id sheet_edit_apply ko do.",
+        {"type": "object", "properties": {
+            "spreadsheet": {"type": "string", "description": "Sheet ka naam (ya id)"},
+            "tab": {"type": "string", "description": "Tab ka naam (khaali = pehla tab)"},
+            "header_row": {"type": "integer", "description": "Headings kis row mein hain (default 1)"},
+            "changes": {"type": "array", "items": _CHANGE}},
+         "required": ["spreadsheet", "changes"], "additionalProperties": False}),
+        run=None, arun=_sheet_preview, plugin=f"mcp_{sheet_edit.SERVER}"),
+    "sheet_edit_apply": Tool(ToolSpec(
+        "sheet_edit_apply",
+        "sheet_edit_preview ka plan sheet mein likho. User ko card dikhta hai; wo approve kare tabhi likha jaata hai.",
+        {"type": "object", "properties": {"plan_id": {"type": "string"}}, "required": ["plan_id"],
+         "additionalProperties": False}),
+        run=None, arun=_sheet_apply, needs_approval=True, plugin=f"mcp_{sheet_edit.SERVER}",
+        card=lambda a: sheet_edit.card(str(a.get("plan_id") or "")), fixed_input=True,
+        precheck=lambda a: sheet_edit.can_write(google_login.CURRENT_USER.get() or ""),
+        on_reject=lambda a: sheet_edit.reject(str(a.get("plan_id") or ""))),
+}
+
+
 def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> list[Tool]:
     """Tools of enabled plugins; `plugins` (a bot's list) narrows it further.
     A person signed in with Google also gets read-only tools for their own Drive."""
@@ -200,7 +245,8 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
         enabled &= set(plugins)
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = list(MYDRIVE_TOOLS.values()) if has_drive else []
-    return [t for t in [*TOOLS.values(), *own, *mcp_hub.agent_tools()] if t.plugin is None or t.plugin in enabled]
+    return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *mcp_hub.agent_tools()]
+            if t.plugin is None or t.plugin in enabled]
 
 
 def for_model(result: dict) -> str:

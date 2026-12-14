@@ -28,6 +28,7 @@ import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
+import { SheetUndo } from "./SheetChanges";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
 
 function subscribeName(onChange: () => void) {
@@ -361,7 +362,8 @@ function UserBubble({ text }: { text: string }) {
 function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
   const [open, setOpen] = useState<boolean | null>(null); // null = automatic (open while running)
   const approval = pendingApproval(turn);
-  const showSteps = open ?? (turn.status === "running" && !approval);
+  // Steps stay open while waiting for approval, so the person sees what led to the card.
+  const showSteps = open ?? turn.status === "running";
 
   return (
     <article className="min-w-0">
@@ -374,6 +376,7 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
         </div>
       )}
       {turn.files && turn.files.length > 0 && <FileButtons files={turn.files} />}
+      <SheetUndo turn={turn} />
       {turn.status === "done" && turn.messageId && <AnswerActions turn={turn} question={question} />}
     </article>
   );
