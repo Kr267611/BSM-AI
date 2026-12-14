@@ -29,7 +29,7 @@ import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
 import { SheetUndo } from "./SheetChanges";
-import { Sunrise } from "./Sunrise";
+import { HomeScene } from "./HomeScene";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
 
 function subscribeName(onChange: () => void) {
@@ -163,6 +163,9 @@ export function Chat() {
         aria-hidden
         className={`bsm-glow pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[60%] ${empty ? "" : "opacity-60"} ${running ? "is-busy" : ""}`}
       />
+      {/* Stays mounted from the home screen into the conversation, so sending the first message doesn't replay the ship sailing in;
+          in a conversation it sits under a dark veil so the answers stay easy to read. */}
+      <HomeScene dim={!empty} />
       <header className="flex items-center justify-between gap-2 border-b border-line bg-surface/70 px-3 py-2.5 backdrop-blur md:gap-4 md:px-6 md:py-3">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
           <MenuButton />
@@ -208,7 +211,6 @@ export function Chat() {
 
       {empty ? (
         <div className="bsm-on-scene flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
-          <Sunrise />
           {/* Phones: greeting in the middle, input at the bottom (thumb reach). Desktop: both centred. */}
           <div className="flex flex-1 items-center md:flex-none">
             <Greeting />

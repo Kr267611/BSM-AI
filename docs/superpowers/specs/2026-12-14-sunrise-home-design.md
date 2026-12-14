@@ -28,3 +28,12 @@ morning mist under a bright sun. The photo itself is not used (licensed, waterma
 the scene is redrawn in code in that style: 7 ridge layers, pale and hazy far away, deep blue-green up front, drifting
 mist between them, a white sun with slowly turning rays. Load sequence: night and stars fade, the sun climbs from
 behind the far ridges. Text on the bright sky gets a soft shadow (`bsm-on-scene`).
+
+## Update 2 (2026-12-14): cargo ship
+
+The user then asked to replace the mountains with a scene in the style of a holographic ship-inspection UI they
+showed: a cargo ship carrying Bhaskar Silk Mills containers. Drawn in code (`components/HomeScene.tsx`), not copied:
+a top-down ship on a dark sea in cyan wireframe, "BHASKAR SILK MILLS PVT LTD" painted on the hull and "BHASKAR SILK
+MILLS" on the containers, one container highlighted orange with target marks. The ship sails in on load; afterwards
+the sea flows past, the wake trails, the ship rocks gently and a scan line sweeps the deck. The scene now stays behind
+the whole chat (not just the empty page) under a dark veil once a conversation starts, so answers stay readable.
