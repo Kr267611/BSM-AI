@@ -370,3 +370,37 @@ td.text-right,
     animation: none !important;
   }
 }
+
+/* Home-screen sunrise (components/Sunrise.tsx). Each element's own style is the finished morning; these play the
+   way there once (fill-mode backwards), then only the mist, the sun's glow and its rays keep moving. */
+@keyframes bsm-sun-up { from { transform: translate(0, 0); } }
+@keyframes bsm-sun-lift { from { opacity: 0.9; } }
+@keyframes bsm-sun-stars-out { from { opacity: 1; } }
+@keyframes bsm-sun-breathe { from { opacity: 0.8; } to { opacity: 1; } }
+@keyframes bsm-sun-spin { to { transform: rotate(360deg); } }
+@keyframes bsm-sun-drift { from { transform: translateX(-70px); } to { transform: translateX(70px); } }
+.bsm-sun-night { animation: bsm-sun-lift 5.5s ease-in-out 200ms backwards; }
+.bsm-sun-stars { animation: bsm-sun-stars-out 4.5s ease-in 600ms backwards; }
+.bsm-sun-rise {
+  transform: translate(0, -520px); /* phones: high in the middle, above the greeting */
+  animation: bsm-sun-up 6.5s cubic-bezier(0.22, 0.7, 0.2, 1) 300ms backwards;
+}
+@media (min-width: 768px) {
+  .bsm-sun-rise { transform: translate(380px, -540px); } /* wider screens: high on the right, clear of the text */
+}
+.bsm-sun-pulse { animation: bsm-sun-breathe 5s ease-in-out 7s infinite alternate; }
+.bsm-sun-rays { animation: bsm-sun-spin 140s linear infinite; }
+.bsm-sun-mist { animation: bsm-sun-drift 26s ease-in-out infinite alternate; }
+.bsm-sun-mist-slow { animation-duration: 38s; animation-direction: alternate-reverse; }
+/* Text over the bright sky keeps a soft shadow so it stays readable. */
+.bsm-on-scene { text-shadow: 0 1px 14px rgb(4 12 28 / 0.55); }
+@media (prefers-reduced-motion: reduce) {
+  .bsm-sun-night,
+  .bsm-sun-stars,
+  .bsm-sun-rise,
+  .bsm-sun-pulse,
+  .bsm-sun-rays,
+  .bsm-sun-mist {
+    animation: none !important;
+  }
+}

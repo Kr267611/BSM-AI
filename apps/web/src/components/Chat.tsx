@@ -29,6 +29,7 @@ import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
 import { SheetUndo } from "./SheetChanges";
+import { Sunrise } from "./Sunrise";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
 
 function subscribeName(onChange: () => void) {
@@ -206,8 +207,8 @@ export function Chat() {
       )}
 
       {empty ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
-          <SilkThreads />
+        <div className="bsm-on-scene flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
+          <Sunrise />
           {/* Phones: greeting in the middle, input at the bottom (thumb reach). Desktop: both centred. */}
           <div className="flex flex-1 items-center md:flex-none">
             <Greeting />
@@ -305,47 +306,6 @@ function Starters({ onPick }: { onPick: (q: string) => void }) {
         </button>
       ))}
     </div>
-  );
-}
-
-/** Fine silk threads that draw themselves in, then drift slowly in the light at the bottom of the home screen. */
-const THREADS = [
-  "M-60 300 C 240 170, 480 390, 730 260 S 1200 130, 1500 250",
-  "M-60 340 C 300 240, 540 370, 780 300 S 1180 210, 1500 310",
-  "M-60 250 C 200 340, 520 150, 820 240 S 1250 340, 1500 200",
-  "M-60 370 C 260 310, 620 400, 900 330 S 1240 270, 1500 360",
-];
-
-function SilkThreads() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 1440 420"
-      preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[48%] w-full"
-    >
-      <defs>
-        <linearGradient id="bsm-thread" x1="0" x2="1">
-          <stop offset="0" stopColor="#7aa8ff" stopOpacity="0" />
-          <stop offset="0.5" stopColor="#a9c6ff" stopOpacity="0.6" />
-          <stop offset="1" stopColor="#7aa8ff" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {THREADS.map((d, i) => (
-        <g key={i} className="bsm-thread-drift" style={{ animationDuration: `${16 + i * 5}s`, animationDelay: `${-i * 3}s` }}>
-          <path
-            d={d}
-            pathLength={1}
-            fill="none"
-            stroke="url(#bsm-thread)"
-            strokeWidth={i % 2 ? 1 : 1.5}
-            vectorEffect="non-scaling-stroke"
-            className="bsm-draw"
-            style={{ animationDelay: `${250 + i * 160}ms`, animationDuration: "2.2s" }}
-          />
-        </g>
-      ))}
-    </svg>
   );
 }
 
