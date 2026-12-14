@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, sheet_edit, store, tools, tracing
+from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, sheet_edit, store, tools, tracing
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -186,8 +186,14 @@ def google_disconnect(request: Request):
 
 # ---- chat -----------------------------------------------------------------
 
+class SheetRef(BaseModel):
+    id: str
+    name: str = ""
+
+
 class ChatIn(BaseModel):
     message: str
+    sheets: list[SheetRef] | None = None  # None = keep the chat's attached sheets; [] = remove them
     conversation_id: str | None = None
     model: str = "auto"
     bot: str | None = None
@@ -204,6 +210,9 @@ async def chat(body: ChatIn, request: Request):
     signed_in = google_login.get_user(email) if email else None
     user_name = orchestrator.clean_name((signed_in or {}).get("name") or body.user_name)
     store.add_message(conv_id, "user", text)
+    if body.sheets is not None:
+        attached_sheets.save(conv_id, attached_sheets.clean([s.model_dump() for s in body.sheets]))
+    sheets = attached_sheets.load(conv_id)
 
     async def events():
         steps: list[dict] = []
@@ -211,7 +220,7 @@ async def chat(body: ChatIn, request: Request):
         trace = tracing.Trace("chat", conv_id, email, bot_id, text)
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
-            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email):
+            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets):
                 trace.see(ev)
                 if ev["type"] == "answer":
                     answer = ev["text"]
@@ -325,7 +334,8 @@ def conversation(conv_id: str, request: Request):
     for m in msgs:
         m["meta"] = json.loads(m["meta"] or "{}")
     conv = store.rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))
-    return {"id": conv_id, "bot": (conv[0]["bot_id"] if conv else None) or store.DEFAULT_BOT, "messages": msgs}
+    return {"id": conv_id, "bot": (conv[0]["bot_id"] if conv else None) or store.DEFAULT_BOT, "messages": msgs,
+            "sheets": attached_sheets.load(conv_id)}
 
 
 class ConvPatch(BaseModel):
@@ -347,6 +357,7 @@ def delete_conversation(conv_id: str, request: Request):
     _own(request, conv_id)
     store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv_id,))
     store.execute("DELETE FROM conversations WHERE id=%s", (conv_id,))
+    attached_sheets.forget(conv_id)
     orchestrator.HISTORY.pop(conv_id, None)
     return {"ok": True}
 
@@ -756,6 +767,12 @@ async def _drive_call(tool: str, args: dict) -> dict:
         return await mcp_hub.call(drive_sync.SERVER, tool, args)
     except ToolInputError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/drive/sheet-picker")
+async def drive_sheet_picker():
+    """Every Google Sheet the Drive connector can see, newest first: the list behind the + button."""
+    return await attached_sheets.picker()
 
 
 @app.get("/api/drive/files")

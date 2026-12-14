@@ -200,9 +200,19 @@ export async function downloadFile(fileId: string, name: string): Promise<void> 
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/** A Google Sheet attached to a chat with the + button. */
+export type AttachedSheet = { id: string; name: string };
+
 /** POST /api/chat and read the Server-Sent Events stream. */
 export async function streamChat(
-  body: { message: string; conversation_id?: string | null; model: string; bot?: string | null; user_name?: string },
+  body: {
+    message: string;
+    conversation_id?: string | null;
+    model: string;
+    bot?: string | null;
+    user_name?: string;
+    sheets?: AttachedSheet[];
+  },
   onEvent: (ev: AgentEvent) => void,
   signal?: AbortSignal,
 ) {

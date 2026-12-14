@@ -21,7 +21,7 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { api, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { api, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
 import { applyEvent, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
 import { ModelPicker } from "./ModelPicker";
@@ -30,6 +30,7 @@ import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
 import { SheetUndo } from "./SheetChanges";
 import { HomeScene } from "./HomeScene";
+import { MAX_SHEETS, SheetChips, SheetPicker } from "./SheetPicker";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
 
 function subscribeName(onChange: () => void) {
@@ -65,6 +66,8 @@ export function Chat() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [model, setModel] = useState("auto");
   const [health, setHealth] = useState<Health | null>(null);
+  // Sheets attached with the + button; they belong to the chat and go with every question.
+  const [sheets, setSheets] = useState<AttachedSheet[]>([]);
   const [offline, setOffline] = useState(false);
   const convId = useRef<string | null>(convParam);
   const ownConv = useRef<string | null>(null);
@@ -83,13 +86,17 @@ export function Chat() {
   useEffect(() => {
     convId.current = convParam;
     if (!convParam) {
-      if (!running) setTurns([]);
+      if (!running) {
+        setTurns([]);
+        setSheets([]);
+      }
       return;
     }
     if (ownConv.current === convParam) return;
-    api<{ bot: string; messages: StoredMessage[] }>(`/api/conversations/${convParam}`)
-      .then(({ bot: b, messages }) => {
+    api<{ bot: string; messages: StoredMessage[]; sheets?: AttachedSheet[] }>(`/api/conversations/${convParam}`)
+      .then(({ bot: b, messages, sheets: attached }) => {
         setConvBot(b);
+        setSheets(attached ?? []);
         setTurns(
           messages.map((m) => {
             if (m.role === "user") return { key: m.id, role: "user", text: m.content, status: "done", steps: [] } as Turn;
@@ -119,7 +126,7 @@ export function Chat() {
       abort.current = new AbortController();
       try {
         await streamChat(
-          { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined },
+          { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets },
           (ev) => {
             if (ev.type === "conversation") {
               setConvBot(ev.bot);
@@ -146,8 +153,14 @@ export function Chat() {
         }));
       }
     },
-    [model, router, running, botId],
+    [model, router, running, botId, sheets],
   );
+
+  const attach = {
+    sheets,
+    onAdd: (s: AttachedSheet) => setSheets((prev) => (prev.some((x) => x.id === s.id) || prev.length >= MAX_SHEETS ? prev : [...prev, s])),
+    onRemove: (id: string) => setSheets((prev) => prev.filter((x) => x.id !== id)),
+  };
 
   function pickModel(id: string) {
     setModel(id);
@@ -222,6 +235,7 @@ export function Chat() {
               onSend={() => send(input)}
               onStop={() => abort.current?.abort()}
               running={running}
+              attach={attach}
               centered
               starters={<Starters onPick={send} />}
             />
@@ -244,6 +258,7 @@ export function Chat() {
             onSend={() => send(input)}
             onStop={() => abort.current?.abort()}
             running={running}
+            attach={attach}
           />
         </>
       )}
@@ -451,6 +466,7 @@ function Composer(props: {
   onSend: () => void;
   onStop: () => void;
   running: boolean;
+  attach: { sheets: AttachedSheet[]; onAdd: (s: AttachedSheet) => void; onRemove: (id: string) => void };
   centered?: boolean;
   starters?: ReactNode;
 }) {
@@ -472,7 +488,10 @@ function Composer(props: {
       {props.starters && <div className="md:hidden">{props.starters}</div>}
       {/* A 1px frame that turns into a slow-moving silk sheen while the box has focus. */}
       <div className="bsm-sheen mx-auto w-full max-w-[860px] rounded-2xl p-px">
-      <div className="flex items-end gap-2 rounded-[15px] bg-surface p-2 pl-4">
+      <div className="rounded-[15px] bg-surface p-2">
+      <SheetChips sheets={props.attach.sheets} onRemove={props.attach.onRemove} />
+      <div className="flex items-end gap-1.5">
+        <SheetPicker selected={props.attach.sheets} onAdd={props.attach.onAdd} />
         <label htmlFor="composer" className="sr-only">
           Ask a question
         </label>
@@ -488,7 +507,7 @@ function Composer(props: {
               props.onSend();
             }
           }}
-          placeholder="Ask anything…"
+          placeholder={props.attach.sheets.length ? "Ask about the attached sheets…" : "Ask anything…"}
           className={`max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none placeholder:text-ink-3 md:text-[15px] ${props.centered ? "md:min-h-[64px]" : ""}`}
         />
         {props.running ? (
@@ -505,6 +524,7 @@ function Composer(props: {
             <ArrowUp size={18} />
           </button>
         )}
+      </div>
       </div>
       </div>
       {props.starters && <div className="hidden md:block">{props.starters}</div>}

@@ -264,6 +264,12 @@ def mydrive_sheet_total(args: dict) -> dict:
     file_id = _file_id(args.get("file_id", ""))
     tab, _, values = _sheet_values(file_id, str(args.get("tab", "")).strip())
     cols, rows = _split_header(values, int(args.get("header_row") or 0))
+    return total(tab, cols, rows, args)
+
+
+def total(tab: str, cols: list[str], rows: list[list[str]], args: dict) -> dict:
+    """Exact sums (optionally per group, optionally filtered) over a sheet's rows; shared by every sheet-total tool."""
+    rows = [r + [""] * (len(cols) - len(r)) for r in rows]
     sum_names = args.get("sum_columns") or []
     if isinstance(sum_names, str):
         sum_names = [sum_names]

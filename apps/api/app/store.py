@@ -54,11 +54,13 @@ CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, name TEXT, picture TEX
     created_at DOUBLE PRECISION, last_login DOUBLE PRECISION);
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, updated_at);
+CREATE TABLE IF NOT EXISTS conversation_sheets (conversation_id TEXT, sheet_id TEXT, name TEXT,
+    added_at DOUBLE PRECISION, PRIMARY KEY (conversation_id, sheet_id));
 """
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes"}
+              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes", "conversation_sheets"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",

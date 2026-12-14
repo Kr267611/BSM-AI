@@ -14,7 +14,7 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import catalog, drive_sync, google_login, mcp_hub, router, sheet_edit, store, tools
+from . import attached_sheets, catalog, drive_sync, google_login, mcp_hub, router, sheet_edit, store, tools
 from .config import COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT, MONTHLY_BUDGET_INR
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -135,7 +135,7 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
 
 
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
-              user_name: str = "", user_email: str = "") -> AsyncIterator[dict]:
+              user_name: str = "", user_email: str = "", sheets: list[dict] | None = None) -> AsyncIterator[dict]:
     # Tools that read the person's own Drive find out who they are from this.
     google_login.CURRENT_USER.set(user_email)
     sheet_edit.RUN.set({"run_id": uuid.uuid4().hex[:12], "previews": 0})
@@ -151,6 +151,8 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     if model_choice == "auto" and bot.get("model") and bot["model"] != "auto":
         model_choice = bot["model"]
     route = await router.classify(user_text, conv_id, chosen=model_choice != "auto")
+    if sheets and route["intent"] == "chat":  # with a sheet attached, even "total batao" is a question about data
+        route = {**route, "intent": "data"}
     model, reason = router.pick_model(model_choice, route)
     total_cost += route.get("cost_inr", 0.0)
     provider = get_provider(model["provider"])
@@ -164,6 +166,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     specs = [t.spec for t in active_tools]
     by_name = {t.spec.name: t for t in active_tools}
     system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
+    system += await attached_sheets.prompt_section(sheets)
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}

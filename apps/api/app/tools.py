@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import db, google_login, mcp_hub, mydrive, rag, sheet_edit, store
+from . import attached_sheets, db, google_login, mcp_hub, mydrive, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -195,6 +195,25 @@ MYDRIVE_TOOLS: dict[str, Tool] = {
          "required": ["file_id"], "additionalProperties": False}), mydrive.mydrive_sheet_total, plugin=None),
 }
 
+# Exact totals over a sheet attached to the chat with the + button (shared BSM AI folder, via the Drive connector).
+ATTACHED_TOOLS = {
+    "attached_sheet_total": Tool(ToolSpec(
+        "attached_sheet_total",
+        "Chat se judi Google Sheet ka pakka hisaab: columns ka SUM aur rows ki ginti, chaho to group_by (jaise "
+        "party-wise) aur filter ke saath. Judi sheet ke har total/sum ke liye yahi chalao; khud jod-ghata mat karo. "
+        "Column ke naam sheet ki headings se exactly do.",
+        {"type": "object", "properties": {
+            "spreadsheet_id": {"type": "string", "description": "Judi hui sheet ka spreadsheet_id"},
+            "tab": {"type": "string"},
+            "sum_columns": {"type": "array", "items": {"type": "string"}, "description": "Jinka total chahiye"},
+            "group_by": {"type": "string", "description": "Is column ke hisaab se alag-alag total"},
+            "filter_column": {"type": "string"},
+            "filter_value": {"type": "string", "description": "filter_column mein ye text ho to hi gino"},
+            "header_row": {"type": "integer"}},
+         "required": ["spreadsheet_id"], "additionalProperties": False}),
+        None, arun=attached_sheets.sheet_total, plugin="mcp_gdrive"),
+}
+
 
 _CHANGE = {"type": "object", "properties": {
     "rows": {"type": "object", "description": 'Kaunsi rows: {"match": {"<column>": "<value>"}} ya '
@@ -245,7 +264,7 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
         enabled &= set(plugins)
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = list(MYDRIVE_TOOLS.values()) if has_drive else []
-    return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *mcp_hub.agent_tools()]
+    return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools()]
             if t.plugin is None or t.plugin in enabled]
 
 
