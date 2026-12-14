@@ -104,6 +104,15 @@ def _decrypt(text: str) -> str:
     return _fernet().decrypt(text.encode()).decode()
 
 
+def _readable(text: str) -> bool:
+    """False for a token saved under another APP_SECRET (e.g. before it was set): it can never be used."""
+    try:
+        _decrypt(text)
+        return True
+    except InvalidToken:
+        return False
+
+
 # ---- state (CSRF) -------------------------------------------------------------
 
 def make_state(next_path: str, consent: bool) -> tuple[str, str]:
@@ -169,6 +178,9 @@ def finish(code: str, request_base: str) -> dict:
 
     granted = set(str(tok.get("scope", "")).split())
     existing = get_user(email)
+    if existing and existing.get("refresh_token") and not _readable(existing["refresh_token"]):
+        disconnect(email, revoke=False)  # drop it, so this sign-in asks Google for a new one
+        existing = get_user(email)
     refresh = tok.get("refresh_token") or ""
     now = time.time()
     store.execute(
@@ -214,6 +226,9 @@ def access_token(email: str) -> str:
     try:
         refresh = _decrypt(u["refresh_token"])
     except InvalidToken:
+        # Saved under another APP_SECRET: forget it, so the next sign-in shows Google's consent screen
+        # and saves a fresh one (otherwise Google sends no new refresh token and this repeats forever).
+        disconnect(email, revoke=False)
         raise GoogleError("Saved Google access can't be read (the server secret changed). Sign in with Google again.")
     r = requests.post(TOKEN_URL, data={"client_id": client_id(), "client_secret": client_secret(),
                                        "refresh_token": refresh, "grant_type": "refresh_token"}, timeout=TIMEOUT)

@@ -20,12 +20,14 @@ class Resp:
 
 @pytest.fixture
 def fake_google(monkeypatch):
-    who = {"email": EMAIL}
+    who = {"email": EMAIL, "refresh": "RT-secret"}
 
     def post(url, data=None, timeout=None, **_):
         if url == google_login.TOKEN_URL and data.get("grant_type") == "authorization_code":
-            return Resp(200, {"access_token": "AT1", "refresh_token": "RT-secret", "expires_in": 3600,
-                              "scope": f"openid email profile {google_login.DRIVE_SCOPE}"})
+            tok = {"access_token": "AT1", "expires_in": 3600, "scope": f"openid email profile {google_login.DRIVE_SCOPE}"}
+            if who["refresh"]:  # Google sends a refresh token only on the consent screen
+                tok["refresh_token"] = who["refresh"]
+            return Resp(200, tok)
         if url == google_login.REVOKE_URL:
             return Resp(200, {})
         raise AssertionError(url)
@@ -68,6 +70,33 @@ def test_google_login_and_private_chats(client, fake_google):
     assert client.get(f"/api/conversations/{conv}", headers=P).status_code == 404
     store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv,))
     store.execute("DELETE FROM conversations WHERE id=%s", (conv,))
+
+
+def _secret_changes(monkeypatch):
+    """What a server restart without APP_SECRET does: a new random secret, empty access cache."""
+    monkeypatch.setattr(auth, "APP_SECRET", b"a-different-secret-after-restart")
+    google_login._access.clear()
+
+
+def test_unreadable_drive_token_is_dropped(client, fake_google, monkeypatch):
+    google_login_flow(client)
+    _secret_changes(monkeypatch)
+    with pytest.raises(google_login.GoogleError, match="Sign in with Google again"):
+        google_login.access_token(EMAIL)
+    assert store.rows("SELECT refresh_token FROM users WHERE email=%s", (EMAIL,))[0]["refresh_token"] == ""
+    assert not google_login.drive_connected(EMAIL)
+
+
+def test_google_login_replaces_unreadable_drive_token(client, fake_google, monkeypatch):
+    google_login_flow(client)
+    _secret_changes(monkeypatch)
+    fake_google["refresh"] = ""  # a normal sign-in: Google skips consent, so no new refresh token
+    user = google_login.finish("good", "http://testserver")
+    assert user["needs_consent"] is True  # the saved token can't be read, so ask for consent again
+    fake_google["refresh"] = "RT-new"
+    google_login.finish("good", "http://testserver")
+    row = store.rows("SELECT refresh_token FROM users WHERE email=%s", (EMAIL,))[0]
+    assert google_login._decrypt(row["refresh_token"]) == "RT-new"
 
 
 def test_outside_email_refused(client, fake_google):
