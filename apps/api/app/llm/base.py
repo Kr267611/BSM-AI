@@ -35,6 +35,7 @@ class Usage:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    web_searches: int = 0  # Claude's web search tool, billed per search
 
 
 @dataclass
@@ -47,6 +48,7 @@ class LLMResult:
     thinking: str = ""
     raw: Any = None
     notes: list[str] = field(default_factory=list)
+    files: list[dict] = field(default_factory=list)  # files the model made: {file_id, name, mime}
 
 
 class LLMError(Exception):

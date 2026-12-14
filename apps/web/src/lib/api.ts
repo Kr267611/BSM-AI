@@ -140,11 +140,35 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; ok: boolean; result?: Record<string, unknown>; rows?: number; ms?: number; error?: string }
   | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string }
   | { type: "approval_result"; approval_id: string; decision: string }
+  | { type: "file"; step: number; file_id: string; name: string; mime: string }
   | { type: "answer"; text: string }
   | { type: "error"; message: string }
   | { type: "done"; steps: number; rows_read: number; seconds: number; cost_inr: number; input_tokens: number; output_tokens: number; models: string[]; message_id: string };
 
 export type RunSummary = Extract<AgentEvent, { type: "done" }>;
+export type AgentFile = Omit<Extract<AgentEvent, { type: "file" }>, "type" | "step">;
+
+/** Download a file the agent made (Excel, PDF, ...). Needs the login token, so it is fetched, not linked. */
+export async function downloadFile(fileId: string, name: string): Promise<void> {
+  const res = await fetch(`${API_URL}/api/files/${encodeURIComponent(fileId)}`, { headers: authHeaders(), cache: "no-store" });
+  keepFreshToken(res);
+  if (!res.ok) {
+    handleUnauthorized(res);
+    let detail = `${res.status}`;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {}
+    throw new Error(String(detail));
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** POST /api/chat and read the Server-Sent Events stream. */
 export async function streamChat(

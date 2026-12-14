@@ -7,19 +7,22 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import asyncio
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
 from . import auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, store, tools, tracing
 from .errors import ToolInputError
-from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR
+from .llm.base import LLMError
+from .llm.registry import get_provider
+from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTAL_BUDGET_INR, USD_INR, has_key
 
 
 log = logging.getLogger("bsm")
@@ -218,6 +221,9 @@ async def chat(body: ChatIn, request: Request):
                     answer = ev["message"]
                 else:
                     steps.append(ev)
+                if ev["type"] == "file":  # remember whose chat made it, so only they can download it
+                    store.execute("INSERT INTO files VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (file_id) DO NOTHING",
+                                  (ev["file_id"], conv_id, ev.get("step"), ev["name"], ev["mime"], time.time()))
                 if ev["type"] == "done":
                     mid = store.add_message(conv_id, "assistant", answer, {"steps": steps, "summary": done})
                     ev = {**ev, "message_id": mid}
@@ -262,6 +268,29 @@ def conversations(request: Request):
 def _own(request: Request, conv_id: str) -> None:
     if not store.owns_conversation(conv_id, _user(request)):
         raise HTTPException(404, "Chat not found")
+
+
+FILE_DOWNLOAD_TIMEOUT = 60  # seconds
+
+
+@app.get("/api/files/{file_id}")
+async def download_file(file_id: str, request: Request):
+    """A file the agent made in one of your chats (Excel, PDF, ...), fetched from Claude."""
+    row = store.rows("SELECT * FROM files WHERE file_id=%s", (file_id,))
+    if not row:
+        raise HTTPException(404, "File not found")
+    _own(request, row[0]["conversation_id"])
+    if not has_key("anthropic"):
+        raise HTTPException(503, "Files are kept by Claude: set ANTHROPIC_API_KEY to download them.")
+    try:
+        data, _, mime = await asyncio.wait_for(get_provider("anthropic").download(file_id), FILE_DOWNLOAD_TIMEOUT)
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "Claude did not send the file in time. Try again.")
+    except LLMError as e:
+        raise HTTPException(502, str(e))
+    name = row[0]["name"] or file_id
+    return Response(data, media_type=row[0]["mime"] or mime,
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
 @app.get("/api/conversations/{conv_id}")

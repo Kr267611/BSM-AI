@@ -159,8 +159,9 @@ def tier_candidates(tier: str) -> list[str]:
     return out
 
 
-def cost_inr(model: dict, input_tokens: int, output_tokens: int, cache_read: int = 0, cache_write: int = 0) -> float:
-    from .config import USD_INR
+def cost_inr(model: dict, input_tokens: int, output_tokens: int, cache_read: int = 0, cache_write: int = 0,
+             web_searches: int = 0) -> float:
+    from .config import USD_INR, WEB_SEARCH_USD
 
     cr = model.get("cache_read_usd")
     cr = model["input_usd"] if cr is None else cr
@@ -169,5 +170,5 @@ def cost_inr(model: dict, input_tokens: int, output_tokens: int, cache_read: int
         + output_tokens * model["output_usd"]
         + cache_read * cr
         + cache_write * model["input_usd"] * 1.25
-    ) / 1_000_000
+    ) / 1_000_000 + web_searches * WEB_SEARCH_USD
     return round(usd * USD_INR, 4)

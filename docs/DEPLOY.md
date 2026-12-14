@@ -126,6 +126,22 @@ Langfuse har sawaal ko ek timeline mein dikhata hai: har model call (tokens, kha
 4. Ek sawaal puchho, 1-2 minute mein Langfuse → **Tracing** mein dikhna chahiye. Na dikhe to Render Logs mein
    `LANGFUSE-FAIL` dhoondho (galat key ya region).
 
+## 7. Claude ki skills (Excel/Word/PDF, code, internet)
+
+Render mein `ANTHROPIC_API_KEY` lagte hi, jab Claude jawab de raha ho, ye teen cheezein chalu ho jaati hain:
+
+- **File banana:** Excel, Word, PowerPoint, PDF. Jawab ke neeche download button aata hai; file sirf usi
+  chat wala login download kar sakta hai.
+- **Code chalana:** bade hisaab, data ki safai, chart (Anthropic ke sandbox mein Python).
+- **Internet search aur web page padhna:** bazaar rate, khabar. Search mein company ke numbers ya party ke
+  naam nahi bheje jaate (Claude ko ye niyam diya gaya hai).
+
+Band karna ho to Render mein: `CLAUDE_CODE_EXEC=0` (file + code band) ya `CLAUDE_WEB_SEARCH=0` (internet band).
+Gemini/Groq jawab de rahe hon to ye teeno nahi chalte.
+
+Kharcha: tokens pehle jaisa; har internet search ka alag (`WEB_SEARCH_USD`, default $0.01) Usage page mein
+judta hai; code chalane ke har mahine kaafi ghante free milte hain.
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).

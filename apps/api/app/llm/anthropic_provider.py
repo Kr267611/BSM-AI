@@ -1,12 +1,88 @@
 """Claude models through the official Anthropic SDK."""
 
+import inspect
+from datetime import datetime, timedelta, timezone
+
 import anthropic
 
+from .. import config
 from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage
 
 # Models where the API can re-run a refused request on a fallback model
 # inside the same call (server-side fallback, routed by refusal category).
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
+
+# Anthropic's ready-made skills, run inside the code execution container.
+SKILLS = ("xlsx", "docx", "pptx", "pdf")
+# A server tool loop that stops early ("pause_turn") is resumed at most this many times per step.
+MAX_RESUMES = 5
+
+FILES_NOTE = ("Tum code chala sakte ho (code_execution) aur Excel/Word/PowerPoint/PDF file bana sakte ho (xlsx, docx, "
+              "pptx, pdf skills). User file, report ya sheet maange, ya data 20 rows se bada ho, to file banao; "
+              "chhota jawab chat mein table hi rahe. Bade hisaab aur chart code se karo. File ka naam saaf rakho, "
+              "jaise 'Outstanding Dec 2026.xlsx'; app jawab ke neeche download button khud dikhata hai, link mat likho.")
+WEB_NOTE = ("Tum internet search (web_search) aur web page padh (web_fetch) sakte ho, sirf bahar ki jaankari ke liye "
+            "(bazaar rate, khabar, sarkari niyam). Internet search/fetch mein kabhi company ke numbers, party ke naam, "
+            "phone/email ya koi andar ki baat mat daalo; sirf general shabd. Jawab mein source ka naam do.")
+
+
+def server_tools() -> list[dict]:
+    """Claude's server tools switched on in settings (Anthropic runs them, not this app)."""
+    out = []
+    if config.CLAUDE_CODE_EXEC:
+        out.append({"type": "code_execution_20260521", "name": "code_execution"})
+    if config.CLAUDE_WEB_SEARCH:
+        out += [{"type": "web_search_20260318", "name": "web_search"},
+                {"type": "web_fetch_20260318", "name": "web_fetch"}]
+    return out
+
+
+def container_for(messages: list[dict]) -> dict | None:
+    """The skills for code execution, plus this chat's container (files made earlier stay usable)."""
+    if not config.CLAUDE_CODE_EXEC:
+        return None
+    out: dict = {"skills": [{"type": "anthropic", "skill_id": s, "version": "latest"} for s in SKILLS]}
+    for m in reversed(messages):
+        raw = m.get("raw") or {}
+        if m.get("role") == "assistant" and raw.get("provider") == "anthropic" and raw.get("container"):
+            if _still_alive(raw.get("container_expires")):
+                out["id"] = raw["container"]
+            break
+    return out
+
+
+def _still_alive(expires: str | None) -> bool:
+    """A container is kept about 30 days; an expired one makes Claude refuse the request, so start a new one."""
+    if not expires:
+        return True
+    try:
+        when = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return when - datetime.now(timezone.utc) > timedelta(minutes=10)
+
+
+def _file_ids(node) -> list[str]:
+    """Every file_id inside a code execution result block, in order."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        if isinstance(node.get("file_id"), str):
+            found.append(node["file_id"])
+        for v in node.values():
+            found += _file_ids(v)
+    elif isinstance(node, list):
+        for v in node:
+            found += _file_ids(v)
+    return found
+
+
+def _server_note(block: dict) -> str:
+    name, args = block.get("name", ""), block.get("input") or {}
+    if name == "web_search":
+        return f"Internet search: {args.get('query', '')}".strip()
+    if name == "web_fetch":
+        return f"Web page padha: {args.get('url', '')}".strip()
+    return "Code chalaya"
 
 
 def _to_claude(messages: list[dict]) -> list[dict]:
@@ -47,18 +123,54 @@ class AnthropicProvider:
         self.client = anthropic.AsyncAnthropic()
 
     async def complete(self, model, system, messages, tools: list[ToolSpec], effort="medium") -> LLMResult:
+        system_blocks = [{"type": "text", "text": system}]
+        extra = [n for n, on in ((FILES_NOTE, config.CLAUDE_CODE_EXEC), (WEB_NOTE, config.CLAUDE_WEB_SEARCH)) if on]
+        if extra:
+            system_blocks.append({"type": "text", "text": "\n\n".join(extra)})
         kwargs = dict(
             model=model,
             max_tokens=16000,
-            system=[{"type": "text", "text": system}],
-            messages=_to_claude(messages),
+            system=system_blocks,
             cache_control={"type": "ephemeral"},  # caches the stable prefix: tools + system + history
             thinking={"type": "adaptive", "display": "summarized"},
             output_config={"effort": effort},
         )
-        if tools:
-            kwargs["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools]
+        all_tools = [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools]
+        all_tools += server_tools()
+        if all_tools:
+            kwargs["tools"] = all_tools
+        container = container_for(messages)
 
+        sent = _to_claude(messages)
+        blocks: list[dict] = []
+        totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
+                  "cache_creation_input_tokens": 0, "web_search_requests": 0}
+        container_id = (container or {}).get("id")
+        container_expires = None
+        for attempt in range(MAX_RESUMES + 1):
+            if container is not None:
+                kwargs["container"] = {**container, **({"id": container_id} if container_id else {})}
+            data = await self._call(model, {**kwargs, "messages": sent})
+            content = data.get("content", [])
+            blocks += content
+            u = data.get("usage") or {}
+            for k in totals:
+                if k == "web_search_requests":
+                    totals[k] += (u.get("server_tool_use") or {}).get(k) or 0
+                else:
+                    totals[k] += u.get(k) or 0
+            container_id = (data.get("container") or {}).get("id") or container_id
+            container_expires = (data.get("container") or {}).get("expires_at") or container_expires
+            if data.get("stop_reason") != "pause_turn":
+                break
+            # The server stopped its tool loop early: send the paused turn back unchanged and it carries on.
+            sent = sent + [{"role": "assistant", "content": content}]
+        else:
+            raise LLMError(f"Claude ka kaam {MAX_RESUMES} baar ruk ke bhi poora nahi hua.")
+        data = {**data, "content": blocks}
+        return await self._result(model, data, totals, container_id, container_expires)
+
+    async def _call(self, model, kwargs) -> dict:
         try:
             if model in FALLBACK_MODELS:
                 resp = await self.client.beta.messages.create(
@@ -80,11 +192,38 @@ class AnthropicProvider:
             raise LLMError(f"Claude server error ({e.status_code}). Thodi der baad try karo.") from e
         except anthropic.APIConnectionError as e:
             raise LLMError("Claude API tak connection nahi hua. Internet check karo.") from e
+        return resp.to_dict()
 
-        data = resp.to_dict()
-        text_parts, thinking_parts, calls, notes = [], [], [], []
+    async def _meta(self, file_id: str) -> tuple[str, str]:
+        try:
+            m = await self.client.files.retrieve_metadata(file_id)
+            return m.filename or file_id, getattr(m, "mime_type", None) or "application/octet-stream"
+        except anthropic.APIError:
+            return file_id, "application/octet-stream"
+
+    async def download(self, file_id: str) -> tuple[bytes, str, str]:
+        """A file Claude made in code execution: (bytes, filename, mime)."""
+        name, mime = await self._meta(file_id)
+        try:
+            resp = await self.client.files.download(file_id)
+            data = resp.read()
+            if inspect.isawaitable(data):
+                data = await data
+        except anthropic.APIError as e:
+            raise LLMError(f"File Claude se download nahi hui: {e}") from e
+        return data, name, mime
+
+    async def _result(self, model, data: dict, totals: dict, container_id: str | None,
+                      container_expires: str | None = None) -> LLMResult:
+        text_parts, thinking_parts, calls, notes, file_ids = [], [], [], [], []
         for block in data.get("content", []):
-            t = block.get("type")
+            t = block.get("type") or ""
+            if t == "server_tool_use":
+                note = _server_note(block)
+                if note not in notes:
+                    notes.append(note)
+            elif t.endswith("_tool_result"):
+                file_ids += [f for f in _file_ids(block.get("content")) if f not in file_ids]
             if t == "text":
                 text_parts.append(block.get("text", ""))
             elif t == "thinking":
@@ -95,12 +234,17 @@ class AnthropicProvider:
             elif t == "fallback":
                 notes.append(f"{block.get('from', {}).get('model')} ne mana kiya, {block.get('to', {}).get('model')} ne jawab diya")
 
-        u = data.get("usage") or {}
+        files = []
+        for fid in file_ids:
+            name, mime = await self._meta(fid)
+            files.append({"file_id": fid, "name": name, "mime": mime})
+            notes.append(f"File banayi: {name}")
         usage = Usage(
-            input_tokens=u.get("input_tokens") or 0,
-            output_tokens=u.get("output_tokens") or 0,
-            cache_read_tokens=u.get("cache_read_input_tokens") or 0,
-            cache_write_tokens=u.get("cache_creation_input_tokens") or 0,
+            input_tokens=totals["input_tokens"],
+            output_tokens=totals["output_tokens"],
+            cache_read_tokens=totals["cache_read_input_tokens"],
+            cache_write_tokens=totals["cache_creation_input_tokens"],
+            web_searches=totals["web_search_requests"],
         )
         stop_reason = data.get("stop_reason")
         stop = {"tool_use": "tool_use", "max_tokens": "max_tokens", "refusal": "refusal"}.get(stop_reason, "end")
@@ -113,6 +257,8 @@ class AnthropicProvider:
             stop=stop,
             served_model=data.get("model", model),
             thinking="\n".join(thinking_parts),
-            raw={"provider": "anthropic", "content": data.get("content", [])},
+            raw={"provider": "anthropic", "content": data.get("content", []), "container": container_id,
+                 "container_expires": str(container_expires) if container_expires else None},
             notes=notes,
+            files=files,
         )

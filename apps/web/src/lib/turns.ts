@@ -1,4 +1,4 @@
-import type { AgentEvent, Provider, RunSummary, SqlResult } from "./api";
+import type { AgentEvent, AgentFile, Provider, RunSummary, SqlResult } from "./api";
 
 export type LlmStep = {
   kind: "llm";
@@ -50,6 +50,7 @@ export type Turn = {
   summary?: RunSummary;
   messageId?: string;
   thinkingStep?: number; // step currently waiting on the model
+  files?: AgentFile[]; // files the agent made, shown as download buttons
 };
 
 export function newAssistantTurn(key: string): Turn {
@@ -110,6 +111,11 @@ export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
         ...turn,
         steps: turn.steps.map((s) => (s.kind === "approval" && s.approval_id === ev.approval_id ? { ...s, decision: ev.decision } : s)),
       };
+    case "file": {
+      const files = turn.files ?? [];
+      if (files.some((f) => f.file_id === ev.file_id)) return turn;
+      return { ...turn, files: [...files, { file_id: ev.file_id, name: ev.name, mime: ev.mime }] };
+    }
     case "answer":
       return { ...turn, text: ev.text };
     case "error":

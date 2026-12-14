@@ -184,3 +184,82 @@ def test_google_login_is_renewed_with_same_email():
 def test_auth_config_says_if_logins_survive_restart(client):
     c = client.get("/api/auth/config").json()
     assert c["login_days"] == 7 and c["login_survives_restart"] is True
+
+
+def _chat_with_file(client, monkeypatch, headers, file_id="file_t1"):
+    async def fake(*a, **k):
+        yield {"type": "llm", "step": 1, "model": "Claude", "thinking": "", "text": "", "input_tokens": 1,
+               "cached_tokens": 0, "output_tokens": 1, "cost_inr": 0.0, "notes": []}
+        yield {"type": "file", "step": 1, "file_id": file_id, "name": "Outstanding Dec.xlsx", "mime": "application/x"}
+        yield {"type": "answer", "text": "Excel bana di."}
+        yield {"type": "done", "steps": 1, "rows_read": 0, "seconds": 1.0, "cost_inr": 0.0, "models": ["Claude"]}
+
+    class FakeClaude:
+        async def download(self, fid):
+            return b"xlsx-bytes-" + fid.encode(), "Outstanding Dec.xlsx", "application/x"
+
+    from app import main
+    monkeypatch.setattr(orchestrator, "run", fake)
+    monkeypatch.setattr(main, "get_provider", lambda name: FakeClaude())
+    monkeypatch.setattr(main, "has_key", lambda provider: True)
+    out = client.post("/api/chat", json={"message": "excel bana do"}, headers=headers).text
+    return json.loads(out.split("data: ")[1])["conversation_id"]
+
+
+def _forget(conv):
+    store.execute("DELETE FROM files WHERE conversation_id=%s", (conv,))
+    store.execute("DELETE FROM runs WHERE conversation_id=%s", (conv,))
+    store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv,))
+    store.execute("DELETE FROM conversations WHERE id=%s", (conv,))
+
+
+def test_file_event_saved_and_downloadable(client, monkeypatch):
+    P = pw_headers(client)
+    conv = _chat_with_file(client, monkeypatch, P)
+    r = client.get("/api/files/file_t1", headers=P)
+    assert r.status_code == 200 and r.content == b"xlsx-bytes-file_t1"
+    assert r.headers["content-type"].startswith("application/x")
+    assert "attachment" in r.headers["content-disposition"] and "Outstanding%20Dec.xlsx" in r.headers["content-disposition"]
+    # the saved chat replays the file step, so the button comes back after a reload
+    steps = client.get(f"/api/conversations/{conv}", headers=P).json()["messages"][-1]["meta"]["steps"]
+    assert any(s["type"] == "file" and s["file_id"] == "file_t1" for s in steps)
+    _forget(conv)
+
+
+def test_file_download_other_user_blocked(client, monkeypatch, fake_google):
+    P = pw_headers(client)
+    conv = _chat_with_file(client, monkeypatch, P, "file_t2")
+    other = {"authorization": f"Bearer {google_login_flow(client)['token'][0]}"}
+    assert client.get("/api/files/file_t2", headers=other).status_code == 404
+    _forget(conv)
+
+
+def test_unknown_file_404(client):
+    assert client.get("/api/files/file_nope", headers=pw_headers(client)).status_code == 404
+
+
+def test_download_without_claude_key_says_so(client, monkeypatch):
+    from app import main
+    P = pw_headers(client)
+    conv = _chat_with_file(client, monkeypatch, P, "file_t3")
+    monkeypatch.setattr(main, "has_key", lambda provider: False)
+    r = client.get("/api/files/file_t3", headers=P)
+    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
+    _forget(conv)
+
+
+def test_download_that_hangs_gives_up(client, monkeypatch):
+    from app import main
+    P = pw_headers(client)
+    conv = _chat_with_file(client, monkeypatch, P, "file_t4")
+
+    class Slow:
+        async def download(self, fid):
+            import asyncio
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(main, "get_provider", lambda name: Slow())
+    monkeypatch.setattr(main, "FILE_DOWNLOAD_TIMEOUT", 0.2)
+    r = client.get("/api/files/file_t4", headers=P)
+    assert r.status_code == 504
+    _forget(conv)

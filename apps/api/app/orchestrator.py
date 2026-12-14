@@ -217,7 +217,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
         served = catalog.find(res.served_model) or model
         cost = catalog.cost_inr(served, res.usage.input_tokens, res.usage.output_tokens,
-                                res.usage.cache_read_tokens, res.usage.cache_write_tokens)
+                                res.usage.cache_read_tokens, res.usage.cache_write_tokens, res.usage.web_searches)
         store.record_usage(conv_id, served["id"], served["provider"], "agent", res.usage, cost)
         total_cost += cost
         total_in += res.usage.input_tokens + res.usage.cache_read_tokens
@@ -228,6 +228,8 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                "text": res.text if res.tool_calls else "", "input_tokens": res.usage.input_tokens,
                "cached_tokens": res.usage.cache_read_tokens, "output_tokens": res.usage.output_tokens,
                "cost_inr": cost, "notes": res.notes}
+        for f in res.files:  # files Claude made (Excel, PDF, ...): shown as download buttons
+            yield {"type": "file", "step": steps, "file_id": f["file_id"], "name": f["name"], "mime": f["mime"]}
 
         if res.stop == "refusal" or (not res.tool_calls and not (res.text or "").strip()):
             # A refusal or an empty reply: let the next model try before giving up (not kept in the history).

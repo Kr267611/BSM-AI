@@ -29,6 +29,11 @@ MAX_SECONDS = _f("AGENT_MAX_SECONDS", 120)
 # One model call gets this long; then the next model takes over (so a hung model never stalls a question).
 MODEL_TIMEOUT = _f("MODEL_TIMEOUT_SECONDS", 45)
 MAX_COST_INR_PER_RUN = _f("AGENT_MAX_COST_INR_PER_RUN", 60)
+# Claude's own server tools (only used when a Claude model answers):
+# code execution with the xlsx/docx/pptx/pdf skills, and web search + fetch. "0" turns one off.
+CLAUDE_CODE_EXEC = os.getenv("CLAUDE_CODE_EXEC", "1").strip() != "0"
+CLAUDE_WEB_SEARCH = os.getenv("CLAUDE_WEB_SEARCH", "1").strip() != "0"
+WEB_SEARCH_USD = _f("WEB_SEARCH_USD", 0.01)  # per search
 SQL_ROW_LIMIT = 500
 ROWS_TO_MODEL = 40  # rows of a result the model sees; the UI gets the full preview
 

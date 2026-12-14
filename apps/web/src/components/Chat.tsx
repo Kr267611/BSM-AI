@@ -8,7 +8,11 @@ import {
   BadgeCheck,
   BookOpen,
   Copy,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
   IndianRupee,
+  Presentation,
   ListChecks,
   ShoppingCart,
   Square,
@@ -17,7 +21,7 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { api, post, streamChat, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { api, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
 import { applyEvent, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
 import { ModelPicker } from "./ModelPicker";
@@ -369,8 +373,58 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
           <Markdown text={turn.text} />
         </div>
       )}
+      {turn.files && turn.files.length > 0 && <FileButtons files={turn.files} />}
       {turn.status === "done" && turn.messageId && <AnswerActions turn={turn} question={question} />}
     </article>
+  );
+}
+
+function fileIcon(name: string) {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["xlsx", "xls", "csv"].includes(ext)) return FileSpreadsheet;
+  if (["pptx", "ppt"].includes(ext)) return Presentation;
+  if (["docx", "doc", "pdf", "txt", "md"].includes(ext)) return FileText;
+  return FileDown;
+}
+
+/** Files the agent made in this answer; each button downloads one. */
+function FileButtons({ files }: { files: AgentFile[] }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function get(f: AgentFile) {
+    setBusy(f.file_id);
+    setError(null);
+    try {
+      await downloadFile(f.file_id, f.name);
+    } catch (e) {
+      setError(`${f.name} download nahi hui: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="mt-3">
+      <div className="flex flex-wrap gap-2">
+        {files.map((f) => {
+          const Icon = fileIcon(f.name);
+          return (
+            <button
+              key={f.file_id}
+              onClick={() => get(f)}
+              disabled={busy === f.file_id}
+              className="flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13.5px] text-ink hover:border-indigo hover:bg-paper disabled:opacity-60"
+            >
+              <Icon size={16} className="flex-none text-indigo" />
+              <span className="truncate">{f.name}</span>
+              <span className="flex-none text-[12px] text-ink-3">{busy === f.file_id ? "Downloading…" : "Download"}</span>
+            </button>
+          );
+        })}
+      </div>
+      {error && <p className="mt-1.5 text-[12.5px] text-bad">{error}</p>}
+    </div>
   );
 }
 

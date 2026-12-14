@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS memory (id TEXT PRIMARY KEY, text TEXT, created_at DO
 CREATE TABLE IF NOT EXISTS verified_queries (id TEXT PRIMARY KEY, question TEXT, sql TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, title TEXT, columns TEXT, rows TEXT, sql TEXT,
     created_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS files (file_id TEXT PRIMARY KEY, conversation_id TEXT, step INTEGER, name TEXT,
+    mime TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, name TEXT, question TEXT, schedule TEXT, channel TEXT,
     enabled INTEGER, last_run DOUBLE PRECISION, last_result TEXT);
 CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, name TEXT, sql TEXT, op TEXT, threshold DOUBLE PRECISION,
@@ -50,7 +52,7 @@ CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, 
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills", "users", "runs", "eval_runs"}
+              "skills", "users", "runs", "eval_runs", "files"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",
