@@ -5,11 +5,13 @@ The routing policy (intent -> tier) and the tier order live in catalog.py and
 are editable from the Models page.
 """
 
+import asyncio
 import json
 import re
+import time
 
 from . import catalog, store
-from .config import ROUTER_MODE
+from .config import ROUTER_MODE, ROUTER_TIMEOUT
 from .llm.registry import get_provider
 
 ACTION_WORDS = {"bhejo", "send", "whatsapp", "reminder", "remind", "message", "append", "likho", "update"}
@@ -49,26 +51,39 @@ ROUTER_PROMPT = (
 )
 
 
-async def classify(text: str, conv_id: str | None) -> dict:
+async def classify(text: str, conv_id: str | None, chosen: bool = False) -> dict:
+    """Sort the question before answering. The answer waits for this, so the AI router runs only when it can help:
+    not when the person picked a model themselves, not for a short greeting, and never for more than ROUTER_TIMEOUT."""
     base = rules(text)
-    if ROUTER_MODE == "rules":
+    if ROUTER_MODE == "rules" or chosen:
+        return base
+    if base["intent"] == "chat" and len(text) <= SHORT_CHAT:
         return base
     model = _cheapest_real_model()
     if not model:
         return base
+    started = time.monotonic()
     try:
-        res = await get_provider(model["provider"]).complete(
-            model["id"], ROUTER_PROMPT, [{"role": "user", "content": text}], [], effort="low"
+        res = await asyncio.wait_for(
+            get_provider(model["provider"]).complete(
+                model["id"], ROUTER_PROMPT, [{"role": "user", "content": text}], [], effort="low"
+            ),
+            timeout=ROUTER_TIMEOUT,
         )
         cost = catalog.cost_inr(model, res.usage.input_tokens, res.usage.output_tokens, res.usage.cache_read_tokens)
         store.record_usage(conv_id, model["id"], model["provider"], "router", res.usage, cost)
         match = re.search(r"\{.*\}", res.text, re.S)
         data = json.loads(match.group(0)) if match else {}
         if data.get("intent") in {"chat", "data", "docs", "action"}:
-            return {"intent": data["intent"], "complex": bool(data.get("complex")), "by": model["label"], "cost_inr": cost}
-    except Exception:  # router must never block the answer; fall back to rules
+            return {"intent": data["intent"], "complex": bool(data.get("complex")), "by": model["label"], "cost_inr": cost,
+                    "seconds": round(time.monotonic() - started, 1)}
+    except Exception:  # slow or failing router must never block the answer; fall back to rules
         pass
     return base
+
+
+# Greetings and small talk this short ("hyy", "or bhai kya haal") never need a model to sort them.
+SHORT_CHAT = 40
 
 
 def next_model(route: dict, tried: set[str]) -> dict | None:

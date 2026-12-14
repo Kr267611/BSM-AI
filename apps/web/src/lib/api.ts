@@ -133,7 +133,7 @@ export const BOTS_CHANGED = "bsm:bots";
 
 export type AgentEvent =
   | { type: "conversation"; conversation_id: string; bot: string }
-  | { type: "route"; intent: string; complex: boolean; router: string; model: string; model_label: string; provider: Provider; reason: string; bot: string; bot_name: string }
+  | { type: "route"; intent: string; complex: boolean; router: string; router_seconds?: number | null; model: string; model_label: string; provider: Provider; reason: string; bot: string; bot_name: string }
   | { type: "step_start"; step: number; model: string }
   | { type: "llm"; step: number; model: string; thinking: string; text: string; input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: number; notes: string[] }
   | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown>; needs_approval: boolean }

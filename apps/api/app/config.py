@@ -38,6 +38,8 @@ SQL_ROW_LIMIT = 500
 ROWS_TO_MODEL = 40  # rows of a result the model sees; the UI gets the full preview
 
 ROUTER_MODE = os.getenv("ROUTER_MODE", "auto").lower()
+# The answer waits for the AI router; past this many seconds it is skipped and simple rules sort the question.
+ROUTER_TIMEOUT = _f("ROUTER_TIMEOUT_SECONDS", 4)
 COMPANY_NAME = os.getenv("COMPANY_NAME", "BHASKAR SILK MILLS")
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
 

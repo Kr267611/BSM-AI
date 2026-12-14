@@ -85,7 +85,7 @@ export function StepList({ turn }: { turn: Turn }) {
           <div className="-mt-0.5 text-[13px] text-ink-2">
             <span className="font-medium text-ink">Router:</span> question type “{turn.route.intent}”
             {turn.route.complex ? " (mushkil)" : ""}, isliye <span className="font-medium text-ink">{turn.route.model_label}</span>.
-            <span className="text-ink-3"> ({turn.route.reason}{turn.route.router !== "rules" ? `, router: ${turn.route.router}` : ""})</span>
+            <span className="text-ink-3"> ({turn.route.reason}{turn.route.router !== "rules" ? `, router: ${turn.route.router}${turn.route.router_seconds != null ? ` ${turn.route.router_seconds}s` : ""}` : ""})</span>
           </div>
         </li>
       )}

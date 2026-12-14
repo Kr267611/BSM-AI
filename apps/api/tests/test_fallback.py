@@ -29,7 +29,7 @@ def agent(monkeypatch):
     """Model A answers first; Model B is the only backup. Returns a setter for A's and B's behaviour."""
     providers = {"pa": Fake(None), "pb": Fake(lambda: _ret(reply("B ka jawab", model="model-b")))}
 
-    async def classify(text, conv_id):
+    async def classify(text, conv_id, chosen=False):
         return {"intent": "chat", "complex": False, "by": "rules"}
 
     monkeypatch.setattr(router, "classify", classify)

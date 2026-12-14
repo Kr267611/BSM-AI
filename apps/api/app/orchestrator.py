@@ -150,13 +150,13 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     bot = store.get_bot(bot_id)
     if model_choice == "auto" and bot.get("model") and bot["model"] != "auto":
         model_choice = bot["model"]
-    route = await router.classify(user_text, conv_id)
+    route = await router.classify(user_text, conv_id, chosen=model_choice != "auto")
     model, reason = router.pick_model(model_choice, route)
     total_cost += route.get("cost_inr", 0.0)
     provider = get_provider(model["provider"])
     yield {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
            "model": model["id"], "model_label": model["label"], "provider": model["provider"], "reason": reason,
-           "bot": bot["id"], "bot_name": bot["name"]}
+           "router_seconds": route.get("seconds"), "bot": bot["id"], "bot_name": bot["name"]}
 
     history = HISTORY.setdefault(conv_id, [])
     history.append({"role": "user", "content": user_text})
