@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import Link from "next/link";
 import {
   ArrowUp,
+  AudioLines,
   BadgeCheck,
   BookOpen,
   Copy,
@@ -31,6 +32,8 @@ import { ApprovalCard } from "./ApprovalCard";
 import { SheetUndo } from "./SheetChanges";
 import { HomeScene } from "./HomeScene";
 import { MAX_SHEETS, SheetChips, SheetPicker } from "./SheetPicker";
+import { MicButton, SpeakButton } from "./Voice";
+import { VoiceMode } from "./VoiceMode";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
 
 function subscribeName(onChange: () => void) {
@@ -69,6 +72,7 @@ export function Chat() {
   // Sheets attached with the + button; they belong to the chat and go with every question.
   const [sheets, setSheets] = useState<AttachedSheet[]>([]);
   const [offline, setOffline] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const convId = useRef<string | null>(convParam);
   const ownConv = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -115,13 +119,18 @@ export function Chat() {
   }, [turns]);
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string): Promise<Turn | null> => {
       const message = text.trim();
-      if (!message || running) return;
+      if (!message || running) return null;
       setInput("");
       const key = crypto.randomUUID();
       setTurns((prev) => [...prev, { key: `u-${key}`, role: "user", text: message, status: "done", steps: [] }, newAssistantTurn(key)]);
-      const update = (fn: (t: Turn) => Turn) => setTurns((prev) => prev.map((t) => (t.key === key ? fn(t) : t)));
+      // `latest` mirrors this answer so the caller (voice mode) gets the finished turn back.
+      let latest = newAssistantTurn(key);
+      const update = (fn: (t: Turn) => Turn) => {
+        latest = fn(latest);
+        setTurns((prev) => prev.map((t) => (t.key === key ? fn(t) : t)));
+      };
 
       abort.current = new AbortController();
       try {
@@ -152,6 +161,7 @@ export function Chat() {
           text: stopped ? t.text || "You stopped it." : `Could not reach the server: ${e instanceof Error ? e.message : e}`,
         }));
       }
+      return latest;
     },
     [model, router, running, botId, sheets],
   );
@@ -179,6 +189,7 @@ export function Chat() {
       {/* Stays mounted from the home screen into the conversation, so sending the first message doesn't replay the ship sailing in;
           in a conversation it sits under a dark veil so the answers stay easy to read. */}
       <HomeScene dim={!empty} />
+      {voiceOpen && <VoiceMode ask={send} onClose={() => setVoiceOpen(false)} />}
       <header className="flex items-center justify-between gap-2 border-b border-line bg-surface/70 px-3 py-2.5 backdrop-blur md:gap-4 md:px-6 md:py-3">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
           <MenuButton />
@@ -236,6 +247,7 @@ export function Chat() {
               onStop={() => abort.current?.abort()}
               running={running}
               attach={attach}
+              onVoice={() => setVoiceOpen(true)}
               centered
               starters={<Starters onPick={send} />}
             />
@@ -259,6 +271,7 @@ export function Chat() {
             onStop={() => abort.current?.abort()}
             running={running}
             attach={attach}
+            onVoice={() => setVoiceOpen(true)}
           />
         </>
       )}
@@ -430,6 +443,7 @@ function AnswerActions({ turn, question }: { turn: Turn; question: string }) {
       <button className={btn} onClick={() => navigator.clipboard.writeText(turn.text)}>
         <Copy size={14} /> Copy
       </button>
+      <SpeakButton text={turn.text} className={btn} />
       {sql && (
         <>
           <button
@@ -467,10 +481,12 @@ function Composer(props: {
   onStop: () => void;
   running: boolean;
   attach: { sheets: AttachedSheet[]; onAdd: (s: AttachedSheet) => void; onRemove: (id: string) => void };
+  onVoice: () => void;
   centered?: boolean;
   starters?: ReactNode;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const [voiceError, setVoiceError] = useState("");
   // Focus the home input on desktop only: on a phone it would pop the keyboard over the greeting.
   useEffect(() => {
     if (props.centered && matchMedia("(min-width: 768px)").matches) ref.current?.focus();
@@ -490,6 +506,11 @@ function Composer(props: {
       <div className="bsm-sheen mx-auto w-full max-w-[860px] rounded-2xl p-px">
       <div className="rounded-[15px] bg-surface p-2">
       <SheetChips sheets={props.attach.sheets} onRemove={props.attach.onRemove} />
+      {voiceError && (
+        <p role="alert" className="px-2 pb-1 text-[12.5px] text-bad">
+          {voiceError}
+        </p>
+      )}
       <div className="flex items-end gap-1.5">
         <SheetPicker selected={props.attach.sheets} onAdd={props.attach.onAdd} />
         <label htmlFor="composer" className="sr-only">
@@ -510,9 +531,27 @@ function Composer(props: {
           placeholder={props.attach.sheets.length ? "Ask about the attached sheets…" : "Ask anything…"}
           className={`max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none placeholder:text-ink-3 md:text-[15px] ${props.centered ? "md:min-h-[64px]" : ""}`}
         />
+        <MicButton
+          disabled={props.running}
+          onError={setVoiceError}
+          onText={(text) => {
+            props.onChange(props.value.trim() ? `${props.value.trimEnd()} ${text}` : text);
+            ref.current?.focus();
+          }}
+        />
         {props.running ? (
           <button onClick={props.onStop} aria-label="Stop" className="grid size-10 place-items-center rounded-xl bg-ink text-paper hover:bg-ink-2">
             <Square size={14} fill="currentColor" />
+          </button>
+        ) : !props.value.trim() ? (
+          // Empty box: the send button becomes "voice mode" (talk with the AI), like Claude and ChatGPT.
+          <button
+            onClick={props.onVoice}
+            aria-label="Voice mode"
+            title="Voice mode: bolke baat karo"
+            className="grid size-10 place-items-center rounded-xl bg-indigo text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-indigo-deep active:scale-90"
+          >
+            <AudioLines size={18} />
           </button>
         ) : (
           <button

@@ -80,6 +80,47 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
   return res.json() as Promise<T>;
 }
 
+/** Sends a 🎤 recording to the server and gets back the spoken words as text. */
+export async function transcribeAudio(audio: Blob): Promise<string> {
+  const res = await fetch(`${API_URL}/api/voice/transcribe`, {
+    method: "POST",
+    headers: { "content-type": audio.type || "audio/webm", ...authHeaders() },
+    body: audio,
+    cache: "no-store",
+  });
+  keepFreshToken(res);
+  if (!res.ok) {
+    handleUnauthorized(res);
+    let detail = `Voice error ${res.status}`;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {}
+    throw new Error(String(detail));
+  }
+  return ((await res.json()) as { text: string }).text;
+}
+
+/** Which voice reads answers aloud in voice mode: ElevenLabs (server key set) or the browser's own. */
+export function voiceConfig() {
+  return api<{ tts: "elevenlabs" | "browser" }>("/api/voice/config");
+}
+
+/** The text as ElevenLabs speech (mp3). Throws if the server has no ElevenLabs key or it fails. */
+export async function speakAudio(text: string): Promise<Blob> {
+  const res = await fetch(`${API_URL}/api/voice/speak`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ text }),
+    cache: "no-store",
+  });
+  keepFreshToken(res);
+  if (!res.ok) {
+    handleUnauthorized(res);
+    throw new Error(`Speech error ${res.status}`);
+  }
+  return res.blob();
+}
+
 export const post = <T = unknown>(path: string, body?: unknown) =>
   api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 export const put = <T = unknown>(path: string, body: unknown) =>

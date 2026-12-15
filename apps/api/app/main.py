@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, sheet_edit, store, tools, tracing
+from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -253,6 +253,35 @@ async def chat(body: ChatIn, request: Request):
 
 def _sse(ev: dict) -> str:
     return f"data: {json.dumps(ev, default=str, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/voice/transcribe")
+async def transcribe_voice(request: Request):
+    """Body is the raw recording from the 🎤 button; returns the spoken words as text."""
+    try:
+        text = await voice.transcribe(await request.body(), request.headers.get("content-type", ""))
+    except voice.VoiceError as e:
+        raise HTTPException(e.status, e.message)
+    return {"text": text}
+
+
+class SpeakIn(BaseModel):
+    text: str
+
+
+@app.get("/api/voice/config")
+def voice_config():
+    return voice.config()
+
+
+@app.post("/api/voice/speak")
+async def speak_voice(body: SpeakIn):
+    """The answer read aloud (mp3) in the ElevenLabs voice, for voice mode."""
+    try:
+        audio = await voice.speak(body.text)
+    except voice.VoiceError as e:
+        raise HTTPException(e.status, e.message)
+    return Response(content=audio, media_type="audio/mpeg")
 
 
 class ApprovalIn(BaseModel):
