@@ -12,13 +12,13 @@ from zoneinfo import ZoneInfo
 
 import asyncio
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -41,6 +41,7 @@ def _embed_docs() -> None:
 async def lifespan(_: FastAPI):
     seed.build()
     store.init()
+    office_pc.init()
     tracing.init()
     evals.init()
     evals.mark_stale()
@@ -477,7 +478,7 @@ def models():
     disabled = set(store.disabled_models())
     since = time.time() - 30 * 86400
     usage = {r["model"]: r for r in store.rows(
-        "SELECT model, COUNT(*) AS calls, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, "
+        "SELECT model, COUNT(*) AS calls, SUM(input_tokens + COALESCE(cache_read_tokens,0) + COALESCE(cache_write_tokens,0)) AS input_tokens, SUM(output_tokens) AS output_tokens, "
         "SUM(cost_inr) AS cost_inr FROM usage WHERE ts >= %s GROUP BY model", (since,))}
     out = []
     for m in catalog.all_models():
@@ -521,7 +522,9 @@ def set_routing(body: RoutingIn):
 def usage():
     total = store.rows("SELECT COALESCE(SUM(cost_inr),0) AS s, COUNT(*) AS calls FROM usage")[0]
     by_model = store.rows("SELECT model, provider, COUNT(*) AS calls, SUM(cost_inr) AS cost_inr, "
-                          "SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens "
+                          "SUM(input_tokens + COALESCE(cache_read_tokens,0) + COALESCE(cache_write_tokens,0)) AS input_tokens, SUM(output_tokens) AS output_tokens, "
+                          "SUM(COALESCE(cache_read_tokens,0)) AS cache_read_tokens, "
+                          "SUM(COALESCE(cache_write_tokens,0)) AS cache_write_tokens "
                           "FROM usage GROUP BY model, provider ORDER BY cost_inr DESC")
     by_purpose = store.rows("SELECT purpose, COUNT(*) AS calls, SUM(cost_inr) AS cost_inr FROM usage GROUP BY purpose")
     days = _daily(store.rows("SELECT ts, cost_inr FROM usage WHERE ts >= %s", (time.time() - 30 * 86400,)))
@@ -726,12 +729,14 @@ def check_watches():
 def plugins():
     out = store.rows("SELECT * FROM plugins ORDER BY enabled DESC, name")
     live = {s.plugin_id for s in mcp_hub.SERVERS.values()}
-    out = [p for p in out if not p["id"].startswith("mcp_") or p["id"] in live]
+    pcs = {f"pc_{d}" for d in office_pc.active_ids()}
+    out = [p for p in out if (not p["id"].startswith("mcp_") or p["id"] in live) and (not p["id"].startswith("pc_") or p["id"] in pcs)]
     for p in out:
         p["tools"], p["needs_approval"] = json.loads(p["tools"]), json.loads(p["needs_approval"])
         settings = json.loads(p.pop("settings") or "{}")  # raw settings never leave the server
         p["mcp"] = {k: settings.get(k) for k in ("error", "kind", "builtin", "mode", "setup_hint", "url_host")} \
             if p["id"].startswith("mcp_") else None
+        p["pc"] = office_pc.status(p["id"][3:]) if p["id"].startswith("pc_") else None
     return out
 
 
@@ -751,6 +756,45 @@ def reconnect_plugin(pid: str):
     if not pid.startswith("mcp_") or not mcp_hub.request_reconnect(pid[4:]):
         raise HTTPException(404, "This MCP server is not running")
     return {"ok": True}
+
+
+# ---- office PC connector (apps/pc_connector) ----------------------------------
+
+class PcDeviceIn(BaseModel):
+    name: str
+
+
+@app.post("/api/pc/devices")
+def add_pc_device(body: PcDeviceIn, request: Request):
+    """Pair an office PC. The key is shown only in this reply."""
+    _admin(request)
+    return office_pc.create_device(body.name)
+
+
+@app.get("/api/pc/devices")
+def pc_devices(request: Request):
+    _admin(request)
+    return office_pc.list_devices()
+
+
+@app.delete("/api/pc/devices/{device_id}")
+async def remove_pc_device(device_id: str, request: Request):
+    _admin(request)
+    if not await asyncio.to_thread(office_pc.revoke_device, device_id):
+        raise HTTPException(404, "Office PC not found")
+    await office_pc.disconnect(device_id)
+    return {"ok": True}
+
+
+@app.websocket("/api/pc/connect")
+async def pc_connect(ws: WebSocket):
+    """The office PC dials in here with its device key (the PC never accepts connections)."""
+    key = auth.bearer(ws.headers.get("authorization"))
+    device = await asyncio.to_thread(office_pc.device_for_key, key)
+    if not device:
+        await ws.close(code=office_pc.REVOKED)
+        return
+    await office_pc.serve(ws, device)
 
 
 # ---- MCP servers (added from the Plugins page) ------------------------------

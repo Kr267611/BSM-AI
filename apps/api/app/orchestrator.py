@@ -15,7 +15,7 @@ from datetime import date
 from typing import AsyncIterator
 
 from . import attached_sheets, catalog, drive_sync, google_login, mcp_hub, router, sheet_edit, store, tools
-from .config import COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT, MONTHLY_BUDGET_INR
+from .config import CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT, MONTHLY_BUDGET_INR
 from .llm.base import LLMError
 from .llm.registry import get_provider
 
@@ -33,6 +33,16 @@ DATA_DICTIONARY = """Tables (PostgreSQL, schema warehouse; plain table names wor
 - fms_tasks(task_id, order_no, process, step, doer, hod, planned_date, actual_date [NULL = not done])
 Dates are DATE: aaj = CURRENT_DATE; din ka farak = CURRENT_DATE - due_date (integer).
 Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
+
+
+CLAUDE_ONLY_REFUSED = "Office PC ka kaam sirf Claude model pe hota hai. Model chooser me Claude chuno."
+CLAUDE_ONLY_NOTE = ("\n\nOffice PC (company ke computer ki files/kaam) is model pe band hai: wo sirf Claude model pe chalta hai. "
+                    "User office PC ki file ya kaam maange to bolo: model chooser me Claude chuno.")
+
+
+def visible_specs(active: list, provider: str) -> list:
+    """Tools the model may see: company-PC tools only on Claude (free models may train on what they get)."""
+    return [t.spec for t in active if provider == "anthropic" or not t.claude_only]
 
 
 def system_prompt(bot: dict | None = None, user_name: str = "", own_drive: bool = False) -> str:
@@ -163,10 +173,10 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     history = HISTORY.setdefault(conv_id, [])
     history.append({"role": "user", "content": user_text})
     active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
-    specs = [t.spec for t in active_tools]
     by_name = {t.spec.name: t for t in active_tools}
-    system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
-    system += await attached_sheets.prompt_section(sheets, user_email)
+    base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
+    base_system += await attached_sheets.prompt_section(sheets, user_email)
+    has_claude_only = any(t.claude_only for t in active_tools)
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}
@@ -189,7 +199,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
             final_text = f"Main {MAX_STEPS} steps ki limit tak pahunch gaya. Sawaal ko chhota karke dobara puchho."
             break
         if time.monotonic() - started > MAX_SECONDS:
-            final_text = "Time limit (2 minute) cross ho gayi. Sawaal ko chhota karke dobara puchho."
+            final_text = f"Time limit ({MAX_SECONDS / 60:.0f} minute) cross ho gayi. Sawaal ko chhota karke dobara puchho."
             break
         if total_cost > MAX_COST_INR_PER_RUN:
             final_text = f"Is sawaal ka kharcha ₹{MAX_COST_INR_PER_RUN:.0f} ki limit cross kar gaya, isliye ruk gaya."
@@ -197,8 +207,12 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
         steps += 1
         yield {"type": "step_start", "step": steps, "model": model["label"]}
+        on_claude = model["provider"] == "anthropic"
+        specs = visible_specs(active_tools, model["provider"])  # recomputed: a fallback may change the provider
+        system = base_system + (CLAUDE_ONLY_NOTE if has_claude_only and not on_claude else "")
         # Any failure (hang, limit, network, unexpected error) hands the step to the next model with a key.
-        wait = min(MODEL_TIMEOUT, max(5.0, MAX_SECONDS - (time.monotonic() - started)))
+        per_call = CLAUDE_TIMEOUT if model["provider"] == "anthropic" else MODEL_TIMEOUT
+        wait = min(per_call, max(5.0, MAX_SECONDS - (time.monotonic() - started)))
         why = ""
         try:
             res = await asyncio.wait_for(provider.complete(model["id"], system, history, specs, effort=effort), timeout=wait)
@@ -265,6 +279,11 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
             if tool is None:
                 results.append({"id": call.id, "name": call.name, "content": f"Tool '{call.name}' maujood nahi.", "is_error": True})
                 yield {"type": "tool_result", "id": call.id, "ok": False, "error": "unknown tool"}
+                continue
+
+            if tool.claude_only and not on_claude:  # never send company-PC data to a non-Claude model
+                results.append({"id": call.id, "name": call.name, "content": CLAUDE_ONLY_REFUSED, "is_error": True})
+                yield {"type": "tool_result", "id": call.id, "ok": False, "error": CLAUDE_ONLY_REFUSED}
                 continue
 
             args = call.input

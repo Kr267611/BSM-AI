@@ -25,9 +25,11 @@ USD_INR = _f("USD_INR", 88)
 TOTAL_BUDGET_INR = _f("TOTAL_BUDGET_INR", 200_000)
 MONTHLY_BUDGET_INR = _f("MONTHLY_BUDGET_INR", 16_000)
 MAX_STEPS = int(_f("AGENT_MAX_STEPS", 15))
-MAX_SECONDS = _f("AGENT_MAX_SECONDS", 120)
+MAX_SECONDS = _f("AGENT_MAX_SECONDS", 600)  # one question; time waiting for an approval does not count
 # One model call gets this long; then the next model takes over (so a hung model never stalls a question).
 MODEL_TIMEOUT = _f("MODEL_TIMEOUT_SECONDS", 45)
+# Claude with thinking, code execution or web search can work for minutes inside one call
+CLAUDE_TIMEOUT = _f("CLAUDE_TIMEOUT_SECONDS", 300)
 MAX_COST_INR_PER_RUN = _f("AGENT_MAX_COST_INR_PER_RUN", 60)
 # Claude's own server tools (only used when a Claude model answers):
 # code execution with the xlsx/docx/pptx/pdf skills, and web search + fetch. "0" turns one off.

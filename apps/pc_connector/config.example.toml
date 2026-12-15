@@ -1,0 +1,32 @@
+# BSM Connector ki settings. Is file ko copy karke "config.toml" naam do, phir neeche bharo.
+# Jo folder ya task yahan nahi likha, BSM AI use dekh ya chala nahi sakta.
+
+# BSM AI ka address (badalna nahi hai)
+server = "wss://bsm-ai.onrender.com/api/pc/connect"
+
+# Connectors page pe "Add office PC" dabane pe jo key mili, wo yahan daalo.
+# Ye key password jaisi hai: kisi ko mat bhejo, git me mat daalo.
+key = "bsmpc_PASTE_KEY_HERE"
+
+# Chat me is PC ka naam (khaali chhodo to Windows wala naam)
+pc_name = "Accounts PC"
+
+# BSM AI sirf in folders ki files dekh aur padh sakta hai (badal nahi sakta).
+# Bayein taraf naam (chat me yahi dikhega), daayein taraf folder ka poora path.
+[folders]
+Accounts = 'D:\Accounts\Reports'
+Dispatch = 'D:\Dispatch'
+
+# ---- Kaam (tasks): abhi koi nahi ----
+# Har task chalane se pehle chat me approval card aata hai, aur card ka input badla nahi ja sakta.
+# Command ek list hai (shell nahi chalta). {naam} ki jagah user ka diya hua input aata hai.
+# Example (zarurat ho tab "#" hata ke chalu karo):
+#
+# [tasks.daybook_export]
+# description = "Kisi din ki daybook Excel me nikaalo"
+# command = ['C:\BSM\export_daybook.exe', '--date', '{date}']
+# timeout = 120                                # second, 300 tak
+# output_folder = 'D:\Accounts\Exports'        # task jo nayi file yahan banaye, uski jhalak chat me aati hai
+# [[tasks.daybook_export.inputs]]
+# name = "date"
+# kind = "date"                                # text | date (YYYY-MM-DD) | choice

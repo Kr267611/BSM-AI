@@ -5,6 +5,7 @@ import {
   Boxes,
   Building2,
   Check,
+  Copy,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -12,6 +13,7 @@ import {
   Link2,
   Mail,
   MessageCircle,
+  Monitor,
   Plug,
   Plus,
   RefreshCw,
@@ -32,6 +34,8 @@ type Plugin = {
   tools: string[];
   needs_approval: string[];
   mcp: { error: string; kind: string; builtin: boolean; mode: string; setup_hint: string; url_host: string } | null;
+  /** An office PC running BSM Connector (apps/pc_connector). */
+  pc: { online: boolean; last_seen: number | null; pc_name: string } | null;
 };
 
 type SheetSync = {
@@ -75,6 +79,10 @@ const ICONS: Record<string, LucideIcon> = {
 
 /** Status chip: what a person needs to know, nothing about how it is wired. */
 function status(p: Plugin): { label: string; cls: string } {
+  if (p.pc) {
+    if (!p.enabled) return { label: "Turned off", cls: "bg-paper text-ink-3" };
+    return p.pc.online ? { label: "Online", cls: "bg-ok-soft text-ok" } : { label: "Offline", cls: "bg-attn-soft text-attn" };
+  }
   if (p.mcp?.error || p.status === "error") return { label: "Not working", cls: "bg-bad-soft text-bad" };
   if (p.status === "demo") return { label: "Sample data", cls: "bg-attn-soft text-attn" };
   if (p.status === "connected") return p.enabled ? { label: "Connected", cls: "bg-ok-soft text-ok" } : { label: "Turned off", cls: "bg-paper text-ink-3" };
@@ -88,6 +96,14 @@ export default function PluginsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [adding, setAdding] = useState(false);
+  const [addingPc, setAddingPc] = useState(false);
+  const [admin, setAdmin] = useState(false);
+
+  useEffect(() => {
+    api<{ admin?: boolean }>("/api/me")
+      .then((m) => setAdmin(Boolean(m.admin)))
+      .catch(() => setAdmin(false));
+  }, []);
 
   const load = useCallback(() => {
     api<Plugin[]>("/api/plugins").then(setPlugins).catch((e) => setError(e.message));
@@ -119,9 +135,12 @@ export default function PluginsPage() {
   }
 
   async function remove(p: Plugin) {
-    if (!confirm(`Remove ${p.name}? BSM AI will stop using it.`)) return;
+    const what = p.pc
+      ? `Remove ${p.name}? Its key stops working at once, and BSM AI can no longer reach that computer.`
+      : `Remove ${p.name}? BSM AI will stop using it.`;
+    if (!confirm(what)) return;
     try {
-      await del(`/api/mcp/servers/${p.id.slice(4)}`);
+      await del(p.pc ? `/api/pc/devices/${p.id.slice(3)}` : `/api/mcp/servers/${p.id.slice(4)}`);
       load();
     } catch (e) {
       setError(msg(e));
@@ -137,9 +156,16 @@ export default function PluginsPage() {
       title="Connectors"
       intro="Connect your software and files. BSM AI reads them to answer you, and asks for your approval before it writes or sends anything."
       actions={
-        <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
-          <Plus size={16} /> Add connector
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {admin && (
+            <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => setAddingPc(true)}>
+              <Monitor size={16} /> Add office PC
+            </button>
+          )}
+          <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
+            <Plus size={16} /> Add connector
+          </button>
+        </div>
       }
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
@@ -152,8 +178,9 @@ export default function PluginsPage() {
         <ul className="grid gap-3 md:grid-cols-2">
           {usable.map((p) => {
             const s = status(p);
-            const Icon = ICONS[p.id] ?? Plug;
+            const Icon = p.pc ? Monitor : (ICONS[p.id] ?? Plug);
             const broken = !!p.mcp?.error || p.status === "error";
+            const removable = (p.mcp && !p.mcp.builtin) || (p.pc && admin);
             return (
               <li key={p.id} className="flex gap-3.5 rounded-xl border border-line bg-surface p-4">
                 <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
@@ -170,15 +197,24 @@ export default function PluginsPage() {
                     )}
                   </div>
                   <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{p.description}</p>
-                  {(broken || (p.mcp && !p.mcp.builtin)) && (
+                  {p.pc && (
+                    <p className="mt-1.5 text-[13px] text-ink-3">
+                      {p.pc.online
+                        ? `Connected from ${p.pc.pc_name || "the office PC"}.`
+                        : p.pc.last_seen
+                          ? `Last seen ${timeAgo(p.pc.last_seen)}. Start BSM Connector on that computer.`
+                          : "Not connected yet. Set up BSM Connector on that computer with its key."}
+                    </p>
+                  )}
+                  {(broken || removable) && (
                     <div className="mt-3 flex gap-2">
                       {broken && (
                         <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => retry(p)}>
                           <RefreshCw size={14} /> Try again
                         </button>
                       )}
-                      {p.mcp && !p.mcp.builtin && (
-                        <button className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(p)}>
+                      {removable && (
+                        <button aria-label={`Remove ${p.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(p)}>
                           Remove
                         </button>
                       )}
@@ -212,6 +248,14 @@ export default function PluginsPage() {
           onDone={(n) => {
             setAdding(false);
             setNotice(n);
+            load();
+          }}
+        />
+      )}
+      {addingPc && (
+        <AddPcDialog
+          onClose={() => {
+            setAddingPc(false);
             load();
           }}
         />
@@ -523,6 +567,82 @@ function AddConnectorDialog({ onClose, onDone }: { onClose: () => void; onDone: 
           </button>
           <button type="submit" className={btnPrimary} disabled={busy}>
             {busy ? "Connecting..." : "Connect"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+
+/** Pair an office PC: name it, then show its key once with the setup steps. */
+function AddPcDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [key, setKey] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await post<{ id: string; name: string; key: string }>("/api/pc/devices", { name });
+      setKey(r.key);
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (key) {
+    return (
+      <Dialog title="Office PC added" onClose={onClose}>
+        <p className="text-[13.5px] text-ink-2">This is the key for {name}. It is shown only now: copy it before you close this window.</p>
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
+          <code className="min-w-0 flex-1 break-all text-[12.5px]">{key}</code>
+          <button
+            className={`${btnGhost} inline-flex flex-none items-center gap-1.5`}
+            onClick={() => navigator.clipboard.writeText(key).then(() => setCopied(true))}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+        <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
+          <li>Copy the <code>apps/pc_connector</code> folder to that computer. It needs Python 3.11 or newer.</li>
+          <li>Copy <code>config.example.toml</code> to <code>config.toml</code>. Paste this key, and list the folders BSM AI may read.</li>
+          <li>Double-click <code>start-connector.bat</code>. This page shows the PC as Online when it connects.</li>
+        </ol>
+        <p className="mt-3 text-[13px] text-ink-3">Office PC files go only to Claude models. Treat the key like a password.</p>
+        <div className="mt-6 flex justify-end">
+          <button className={btnPrimary} onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title="Add office PC" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="text-[13.5px] text-ink-2">
+          Let BSM AI read chosen folders on an office computer. You pick the folders on that computer; nothing else is reachable.
+        </p>
+        <label className="mt-4 grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Name
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} placeholder="e.g. Accounts PC" />
+        </label>
+        {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" className={btnGhost} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className={btnPrimary} disabled={busy}>
+            {busy ? "Adding..." : "Get key"}
           </button>
         </div>
       </form>

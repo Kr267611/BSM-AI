@@ -122,3 +122,23 @@ def test_empty_reply_kept_when_no_other_model(agent):
     agent["pa"].behave = lambda: _ret(reply(""))
     agent["pb"].behave = lambda: _ret(reply(""))
     assert answer(run()) == "(khaali jawab)"
+
+
+def test_claude_gets_longer_wait_than_free_models(agent, monkeypatch):
+    """Claude with thinking or code execution can take minutes in one call: it is not cut at the free-model timeout."""
+    claude = {**A, "provider": "anthropic"}
+    monkeypatch.setattr(router, "pick_model", lambda choice, route: (claude, "test"))
+    monkeypatch.setattr(orchestrator, "MODEL_TIMEOUT", 0.2)
+    monkeypatch.setattr(orchestrator, "CLAUDE_TIMEOUT", 3)
+
+    async def slow():
+        await asyncio.sleep(0.6)
+        return reply("Claude ka jawab", model="model-a")
+    agent["anthropic"] = Fake(slow)
+    ev = run()
+    assert answer(ev) == "Claude ka jawab" and handovers(ev) == []
+
+
+def test_question_time_limit_is_ten_minutes():
+    from app import config
+    assert config.MAX_SECONDS >= 600

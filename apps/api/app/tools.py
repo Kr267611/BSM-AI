@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import attached_sheets, db, google_login, mcp_hub, mydrive, rag, sheet_edit, store
+from . import attached_sheets, db, google_login, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -36,6 +36,7 @@ class Tool:
     fixed_input: bool = False  # the approval card cannot change this tool's input
     precheck: Callable[[dict], str | None] | None = None  # a refusal message means: no card, don't run
     on_reject: Callable[[dict], None] | None = None
+    claude_only: bool = False  # company data that must not reach free models (they may train on it)
 
     async def call(self, args: dict) -> dict:
         if self.arun:
@@ -264,7 +265,8 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
         enabled &= set(plugins)
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = list(MYDRIVE_TOOLS.values()) if has_drive else []
-    return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools()]
+    return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
+                             *office_pc.agent_tools()]
             if t.plugin is None or t.plugin in enabled]
 
 
@@ -272,7 +274,8 @@ def for_model(result: dict) -> str:
     """What the model sees: a capped JSON version (cost control). The UI gets the full result."""
     if "rows" in result and len(result["rows"]) > ROWS_TO_MODEL:
         capped = {**result, "rows": result["rows"][:ROWS_TO_MODEL],
-                  "note": f"Sirf pehli {ROWS_TO_MODEL} rows dikhayi hain ({result['row_count']} mein se). Aggregate query use karo."}
+                  "note": f"Sirf pehli {ROWS_TO_MODEL} rows dikhayi hain ({result.get('row_count', len(result['rows']))} mein se). "
+                          + ("Aggregate query use karo." if "row_count" in result else "Baaki rows ke liye max_rows ya sheet badal ke padho.")}
         return json.dumps(capped, default=str, ensure_ascii=False)
     return json.dumps(result, default=str, ensure_ascii=False)
 
