@@ -171,3 +171,11 @@ def test_card_shows_only_your_own_plan(drive):
     pid = plan([{"action": "trash", "file": "Dec Report"}])
     assert drive_edit.card(pid, USER)["count"] == 1
     assert drive_edit.card(pid, OTHER) is None
+
+
+def test_google_errors_are_explained():
+    off = drive_edit.HttpError(403, '{"error": {"message": "Google Docs API has not been used in project 1 before '
+                                    'or it is disabled.", "status": "PERMISSION_DENIED"}}')
+    assert "Google Cloud" in drive_edit._explain(off) and "ijazat" not in drive_edit._explain(off)
+    odd = drive_edit.HttpError(400, '{"error": {"message": "Invalid requests[0].replaceAllText"}}')
+    assert "Invalid requests[0].replaceAllText" in drive_edit._explain(odd)

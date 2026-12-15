@@ -83,13 +83,17 @@ def _http(email: str, method: str, url: str, *, params=None, json=None, raw: boo
 
 def _explain(e: HttpError) -> str:
     detail = e.detail.lower()
+    off = google_login.api_off_message(e.detail)
+    if off:
+        return off
     if "scope" in detail:
         return RELOGIN
     if e.status in (403, 404):
         return NO_RIGHTS
     if e.status == 429:
         return "Google abhi busy hai (bahut saari requests). Thodi der baad dobara try karo."
-    return f"Google ne error diya ({e.status}). Thodi der baad dobara try karo."
+    log.warning("Google error %s: %s", e.status, e.detail)
+    return f"Google ne mana kiya ({e.status}): {google_login.google_reason(e.detail)}"
 
 
 def can_edit(email: str) -> str | None:

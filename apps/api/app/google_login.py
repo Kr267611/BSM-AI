@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -225,6 +226,26 @@ def can_edit_drive(email: str) -> bool:
     """Signed in with Google and allowed the app to change their Drive files (older sign-ins lack it)."""
     u = get_user(email)
     return bool(u and u.get("refresh_token") and EDIT_SCOPE in (u.get("scope") or "").split())
+
+
+API_OFF = re.compile(r"has not been used|is disabled|service_disabled|accessNotConfigured", re.I)
+
+
+def google_reason(text: str) -> str:
+    """Google's own error message from a JSON error body (or the raw text)."""
+    try:
+        reason = str(json.loads(text).get("error", {}).get("message") or "")
+    except (ValueError, AttributeError):
+        reason = ""
+    return (reason or str(text or ""))[:300]
+
+
+def api_off_message(text: str) -> str | None:
+    """When a Google API is switched off in the Cloud project: what to tell the person."""
+    if not API_OFF.search(text or ""):
+        return None
+    return ("Google Cloud mein zaroori API band hai (admin ko 'APIs & Services > Library' mein enable karni hogi): "
+            + google_reason(text))
 
 
 def access_token(email: str) -> str:

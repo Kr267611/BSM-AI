@@ -10,6 +10,7 @@
 import csv
 import io
 import json
+import logging
 import re
 import time
 import uuid
@@ -24,6 +25,7 @@ from . import db, google_login, store
 from .errors import ToolInputError
 
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
+DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink"
 GSHEET = "application/vnd.google-apps.spreadsheet"
 TIMEOUT = 60
@@ -50,6 +52,9 @@ SHEET_EPOCH = date(1899, 12, 30)
 CONVERSATION: ContextVar[str] = ContextVar("bsm_sheet_conversation", default="")  # set per chat run
 
 
+log = logging.getLogger(__name__)
+
+
 class SheetError(ToolInputError):
     """A Hinglish message safe to show to the person."""
 
@@ -65,12 +70,17 @@ def _http(email: str, method: str, url: str, *, json: dict | None = None, data: 
         raise SheetError(str(e))
     r = requests.request(method, url, json=json, data=data, timeout=TIMEOUT,
                          headers={"authorization": f"Bearer {token}", **(headers or {})})
+    off = google_login.api_off_message(r.text) if r.status_code == 403 else None
+    if off:
+        raise SheetError(off)
     if r.status_code in (401, 403):
         raise SheetError(RELOGIN)
     if r.status_code == 429:
         raise SheetError("Google abhi busy hai (bahut saari requests). Ek minute baad dobara try karo.")
     if r.status_code >= 300:
-        raise SheetError(f"Google ne sheet nahi banne di ({r.status_code}). Thodi der baad dobara try karo.")
+        reason = google_login.google_reason(r.text)
+        log.warning("Google %s %s -> %s: %s", method, url.split("?")[0], r.status_code, reason)
+        raise SheetError(f"Google ne mana kiya ({r.status_code}): {reason[:300]}")
     return r.json() if r.text else {}
 
 
@@ -313,15 +323,22 @@ def create(email: str, title: str, tabs: list[dict], conversation_id: str = "") 
                 "frozenRowCount": 1}}} for t in built]}
     made = _http(email, "POST", SHEETS, json=body)
     sid, url = made.get("spreadsheetId", ""), made.get("spreadsheetUrl", "")
-    ids = [s["properties"]["sheetId"] for s in made.get("sheets", [])]
-    final = []
-    for gid, t in zip(ids, built):
-        chunks, last = _requests(gid, t)
-        for reqs in chunks:
-            _http(email, "POST", f"{SHEETS}/{sid}:batchUpdate", json={"requests": reqs})
-        final += last
-    if final:
-        _http(email, "POST", f"{SHEETS}/{sid}:batchUpdate", json={"requests": final})
+    ids = [s["properties"].get("sheetId", 0) for s in made.get("sheets", [])]
+    try:
+        final = []
+        for gid, t in zip(ids, built):
+            chunks, last = _requests(gid, t)
+            for reqs in chunks:
+                _http(email, "POST", f"{SHEETS}/{sid}:batchUpdate", json={"requests": reqs})
+            final += last
+        if final:
+            _http(email, "POST", f"{SHEETS}/{sid}:batchUpdate", json={"requests": final})
+    except SheetError:
+        try:  # don't leave a half-made sheet in their Drive (Trash, so it can still be found)
+            _http(email, "PATCH", f"{DRIVE_FILES}/{sid}", json={"trashed": True})
+        except SheetError:
+            log.warning("could not trash half-made sheet %s", sid)
+        raise
     summary = [{"name": t["name"], "rows": len(t["rows"]), "truncated": t["truncated"]} for t in built]
     _record(email, title, url, sid, conversation_id, summary)
     return {"url": url, "spreadsheet_id": sid, "title": title, "tabs": summary}

@@ -128,3 +128,49 @@ def test_sql_tab_capped_at_limit(monkeypatch):
     monkeypatch.setattr(gsheets, "ROW_LIMIT", 3)
     tabs = gsheets.build_tabs([{"name": "Nums", "sql": "SELECT g AS n FROM generate_series(1, 5) g"}])
     assert tabs[0]["columns"] == ["n"] and len(tabs[0]["rows"]) == 3 and tabs[0]["truncated"] is True
+
+
+def test_google_400_says_what_google_disliked(monkeypatch):
+    class R:
+        status_code = 400
+        text = '{"error": {"code": 400, "message": "Invalid requests[1].setBasicFilter: bad range"}}'
+
+        def json(self):
+            return json.loads(self.text)
+
+    monkeypatch.setattr(google_login, "access_token", lambda email: "tok")
+    monkeypatch.setattr(gsheets.requests, "request", lambda *a, **k: R())
+    with pytest.raises(gsheets.SheetError, match=r"Invalid requests\[1\]\.setBasicFilter: bad range"):
+        gsheets._http(USER, "POST", gsheets.SHEETS, json={})
+
+
+def test_half_made_sheet_goes_to_trash(google, monkeypatch):
+    real = gsheets._http
+
+    def failing(email, method, url, **kw):
+        out = real(email, method, url, **kw)
+        if url.endswith(":batchUpdate"):
+            raise gsheets.SheetError("Google ne mana kiya (400): bad")
+        return out
+
+    monkeypatch.setattr(gsheets, "_http", failing)
+    with pytest.raises(gsheets.SheetError, match="bad"):
+        gsheets.create(USER, "X", [{"name": "T", "columns": ["a"], "rows": [[1]]}])
+    trash = [c for c in google if c["method"] == "PATCH"]
+    assert trash and trash[0]["url"].endswith("/files/SHEET1") and trash[0]["json"] == {"trashed": True}
+
+
+def test_api_switched_off_in_google_cloud_is_said_plainly(monkeypatch):
+    class R:
+        status_code = 403
+        text = ('{"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "Google Sheets API has not been '
+                'used in project 123 before or it is disabled.", "details": [{"reason": "SERVICE_DISABLED"}]}}')
+
+        def json(self):
+            return json.loads(self.text)
+
+    monkeypatch.setattr(google_login, "access_token", lambda email: "tok")
+    monkeypatch.setattr(gsheets.requests, "request", lambda *a, **k: R())
+    with pytest.raises(gsheets.SheetError, match="Google Cloud") as e:
+        gsheets._http(USER, "POST", gsheets.SHEETS, json={})
+    assert "dobara Google se login" not in str(e.value)
