@@ -18,7 +18,6 @@ import {
   ShoppingCart,
   Square,
   SquarePen,
-  Table2,
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
@@ -29,6 +28,7 @@ import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
+import { OpenInSheets, ReportCard, SheetCards } from "./ReportCard";
 import { SheetUndo } from "./SheetChanges";
 import { HomeScene } from "./HomeScene";
 import { MAX_SHEETS, SheetChips, SheetPicker } from "./SheetPicker";
@@ -367,6 +367,8 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
         </div>
       )}
       {turn.files && turn.files.length > 0 && <FileButtons files={turn.files} />}
+      <SheetCards turn={turn} />
+      {turn.status === "done" && <ReportCard turn={turn} question={question} />}
       <SheetUndo turn={turn} />
       {turn.status === "done" && turn.messageId && <AnswerActions turn={turn} question={question} />}
     </article>
@@ -420,8 +422,8 @@ function FileButtons({ files }: { files: AgentFile[] }) {
         {files.map((f) => {
           const Icon = fileIcon(f.name);
           return (
+            <span key={f.file_id} className="inline-flex max-w-full flex-wrap items-start gap-2">
             <button
-              key={f.file_id}
               onClick={() => get(f)}
               disabled={busy === f.file_id}
               className="flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13.5px] text-ink hover:border-indigo hover:bg-paper disabled:opacity-60"
@@ -430,6 +432,8 @@ function FileButtons({ files }: { files: AgentFile[] }) {
               <span className="truncate">{f.name}</span>
               <span className="flex-none text-[12px] text-ink-3">{busy === f.file_id ? "Downloading…" : "Download"}</span>
             </button>
+            <OpenInSheets file={f} />
+            </span>
           );
         })}
       </div>
@@ -463,15 +467,6 @@ function AnswerActions({ turn, question }: { turn: Turn; question: string }) {
       <SpeakButton text={turn.text} className={btn} />
       {sql && (
         <>
-          <button
-            className={btn}
-            onClick={async () => {
-              await post("/api/artifacts", { title: question.slice(0, 90), columns: sql.columns, rows: sql.rows, sql: sql.sql ?? "" });
-              setSaved("Table saved");
-            }}
-          >
-            <Table2 size={14} /> Save table
-          </button>
           {sql.sql && (
             <button
               className={btn}

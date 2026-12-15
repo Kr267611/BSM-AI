@@ -34,11 +34,11 @@ const MAIN: { href: string; label: string; icon: Icon }[] = [
   { href: "/plugins", label: "Connectors", icon: Plug },
   { href: "/skills", label: "Skills", icon: BookOpen },
   { href: "/sheet-changes", label: "Sheet changes", icon: History },
+  { href: "/artifacts", label: "Saved reports", icon: Table2 },
 ];
 
 /** Admin pages, in the account menu at the bottom (like Settings in Claude). */
 const SETTINGS: { href: string; label: string; icon: Icon }[] = [
-  { href: "/artifacts", label: "Saved tables", icon: Table2 },
   { href: "/reports", label: "Reports & alerts", icon: BellRing },
   { href: "/memory", label: "Memory", icon: Brain },
   { href: "/models", label: "Models & routing", icon: Cpu },

@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS memory (id TEXT PRIMARY KEY, text TEXT, created_at DO
 CREATE TABLE IF NOT EXISTS verified_queries (id TEXT PRIMARY KEY, question TEXT, sql TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, title TEXT, columns TEXT, rows TEXT, sql TEXT,
     created_at DOUBLE PRECISION);
+ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS sheet_url TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS sheets_made (id TEXT PRIMARY KEY, user_email TEXT, title TEXT, url TEXT,
+    spreadsheet_id TEXT, conversation_id TEXT, tabs TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS files (file_id TEXT PRIMARY KEY, conversation_id TEXT, step INTEGER, name TEXT,
     mime TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS sheet_plans (plan_id TEXT PRIMARY KEY, run_id TEXT, user_email TEXT,
@@ -62,7 +65,7 @@ ALTER TABLE conversation_sheets ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DE
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes", "conversation_sheets"}
+              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes", "conversation_sheets", "sheets_made"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",

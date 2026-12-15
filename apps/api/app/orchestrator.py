@@ -14,7 +14,7 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import attached_sheets, catalog, drive_sync, google_login, mcp_hub, office_pc, router, sheet_edit, store, tools
+from . import attached_sheets, catalog, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS)
 from .errors import ToolInputError
@@ -155,6 +155,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
               user_name: str = "", user_email: str = "", sheets: list[dict] | None = None) -> AsyncIterator[dict]:
     # Tools that read the person's own Drive find out who they are from this.
     google_login.CURRENT_USER.set(user_email)
+    gsheets.CONVERSATION.set(conv_id)  # sheets the agent makes are listed with this chat
     sheet_edit.RUN.set({"run_id": uuid.uuid4().hex[:12], "previews": 0})
     screen = office_pc.new_session()  # filled in when the user approves screen control of an office PC
     office_pc.SCREEN.set(screen)

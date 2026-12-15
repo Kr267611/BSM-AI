@@ -71,7 +71,9 @@ Google Cloud mein usi project mein (`bsm-ai`), company ke Google Workspace admin
 1. **APIs & Services → OAuth consent screen** (ya "Google Auth Platform → Branding"):
    - User type: **Internal** (sirf `@bhaskarsilkmills.in` wale log; Google verification ki zarurat nahi).
    - App name `BSM AI`, support email company ka. Save.
-2. **Data access → Add or remove scopes** → `.../auth/drive.readonly` tick karo → Update → Save.
+2. **Data access → Add or remove scopes** → `.../auth/drive.readonly` aur `.../auth/drive.file` dono tick karo → Update → Save.
+   - `drive.file` se AI user ki Drive mein **nayi** Google Sheet bana sakta hai (reports, "Google Sheet" button, Claude ki Excel ko Sheet mein kholna). Is permission se app sirf apni banayi files chhu sakti hai, baaki Drive nahi.
+   - Ye scope baad mein joda hai, isliye jo log pehle se login hain unhe ek baar dobara "Sign in with Google" karna hoga. Sheet banate waqt chat khud "Google se login karo" ka button dikhata hai.
 3. **Clients** (ya **Credentials → Create credentials → OAuth client ID**):
    - Application type: **Web application**, naam `BSM AI web`.
    - **Authorized redirect URIs** mein ye daalo:

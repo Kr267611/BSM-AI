@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -360,6 +360,34 @@ async def download_file(file_id: str, request: Request):
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
+SHEET_FILES = (".xlsx", ".xls", ".csv")
+
+
+@app.post("/api/files/{file_id}/to-sheet")
+async def file_to_sheet(file_id: str, request: Request):
+    """An Excel file Claude made, opened as a Google Sheet in your own Drive."""
+    row = store.rows("SELECT * FROM files WHERE file_id=%s", (file_id,))
+    if not row:
+        raise HTTPException(404, "File not found")
+    _own(request, row[0]["conversation_id"])
+    name = row[0]["name"] or file_id
+    if not name.lower().endswith(SHEET_FILES):
+        raise HTTPException(400, "Sirf Excel ya CSV file Google Sheet mein khulti hai.")
+    if not has_key("anthropic"):
+        raise HTTPException(503, "Files are kept by Claude: set ANTHROPIC_API_KEY to use them.")
+    try:
+        data, _, mime = await asyncio.wait_for(get_provider("anthropic").download(file_id), FILE_DOWNLOAD_TIMEOUT)
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "Claude did not send the file in time. Try again.")
+    except LLMError as e:
+        raise HTTPException(502, str(e))
+    try:
+        return await asyncio.to_thread(gsheets.from_file, _user(request), data, name, row[0]["mime"] or mime,
+                                       row[0]["conversation_id"])
+    except gsheets.SheetError as e:
+        raise _sheet_error(e)
+
+
 @app.get("/api/conversations/{conv_id}")
 def conversation(conv_id: str, request: Request):
     _own(request, conv_id)
@@ -615,9 +643,114 @@ def artifacts():
 
 @app.post("/api/artifacts")
 def add_artifact(body: ArtifactIn):
-    store.execute("INSERT INTO artifacts VALUES (%s,%s,%s,%s,%s,%s)",
-                  (_new_id(), body.title, json.dumps(body.columns), json.dumps(body.rows, default=str), body.sql, time.time()))
+    aid = _new_id()
+    store.execute("INSERT INTO artifacts (id, title, columns, rows, sql, created_at) VALUES (%s,%s,%s,%s,%s,%s)",
+                  (aid, body.title, json.dumps(body.columns), json.dumps(body.rows, default=str), body.sql, time.time()))
+    return {"ok": True, "id": aid}
+
+
+class ArtifactPatch(BaseModel):
+    sheet_url: str
+
+
+@app.patch("/api/artifacts/{aid}")
+def patch_artifact(aid: str, body: ArtifactPatch):
+    """Remember the Google Sheet made from a saved report."""
+    if not body.sheet_url.startswith("https://docs.google.com/spreadsheets/"):
+        raise HTTPException(400, "Sirf Google Sheet ka link save hota hai.")
+    store.execute("UPDATE artifacts SET sheet_url=%s WHERE id=%s", (body.sheet_url, aid))
     return {"ok": True}
+
+
+def _artifact(aid: str) -> dict:
+    found = store.rows("SELECT * FROM artifacts WHERE id=%s", (aid,))
+    if not found:
+        raise HTTPException(404, "Saved report nahi mili")
+    a = found[0]
+    a["columns"], a["rows"] = json.loads(a["columns"]), json.loads(a["rows"])
+    return a
+
+
+@app.get("/api/artifacts/{aid}/csv")
+def artifact_csv(aid: str):
+    a = _artifact(aid)
+    name = re.sub(r"[^\w\- ]+", "", a["title"] or "").strip()[:60] or "report"
+    return Response(gsheets.csv_bytes(a["columns"], a["rows"]), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.csv')}"})
+
+
+@app.post("/api/artifacts/{aid}/sheet")
+def artifact_sheet(aid: str, request: Request):
+    """A Google Sheet of a saved report (its saved rows), remembered on the report."""
+    a = _artifact(aid)
+    try:
+        out = gsheets.create(_user(request), a["title"], [{"name": "Report", "columns": a["columns"], "rows": a["rows"]}])
+    except gsheets.SheetError as e:
+        raise _sheet_error(e)
+    store.execute("UPDATE artifacts SET sheet_url=%s WHERE id=%s", (out["url"], aid))
+    return out
+
+
+# ---- reports: CSV and Google Sheet from a chat answer -------------------------------
+
+def _report_sql(request: Request, message_id: str, step_id: str) -> tuple[str, str]:
+    """(sql, title) of a database step in one of the caller's own saved answers. The client never sends SQL."""
+    msg = store.rows("SELECT conversation_id, meta, created_at FROM messages WHERE id=%s AND role='assistant'",
+                     (message_id,))
+    if not msg or not store.owns_conversation(msg[0]["conversation_id"], _user(request)):
+        raise HTTPException(404, "Report nahi mili")
+    steps = json.loads(msg[0]["meta"] or "{}").get("steps") or []
+    call = next((s for s in steps if s.get("type") == "tool_call" and s.get("id") == step_id
+                 and s.get("name") == "sql_query"), None)
+    if not call or not (call.get("input") or {}).get("sql"):
+        raise HTTPException(404, "Report nahi mili")
+    asked = store.rows("SELECT content FROM messages WHERE conversation_id=%s AND role='user' AND created_at<=%s "
+                       "ORDER BY created_at DESC LIMIT 1", (msg[0]["conversation_id"], msg[0]["created_at"]))
+    title = re.sub(r"\s+", " ", asked[0]["content"] if asked else "").strip()[:90] or "BSM AI report"
+    return call["input"]["sql"], title
+
+
+def _sheet_error(e: Exception) -> HTTPException:
+    return HTTPException(400, str(e))
+
+
+@app.get("/api/exports/csv")
+def report_csv(message: str, step: str, request: Request):
+    sql, title = _report_sql(request, message, step)
+    try:
+        cols, rows, _ = gsheets.sql_rows(sql)
+    except gsheets.SheetError as e:
+        raise _sheet_error(e)
+    name = re.sub(r"[^\w\- ]+", "", title).strip()[:60] or "report"
+    return Response(gsheets.csv_bytes(cols, rows), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.csv')}"})
+
+
+class ReportSheetIn(BaseModel):
+    message: str
+    step: str
+    title: str = ""
+
+
+@app.post("/api/exports/sheet")
+def report_sheet(body: ReportSheetIn, request: Request):
+    sql, title = _report_sql(request, body.message, body.step)
+    conv = store.rows("SELECT conversation_id FROM messages WHERE id=%s", (body.message,))[0]["conversation_id"]
+    try:
+        return gsheets.create(_user(request), body.title or title, [{"name": "Report", "sql": sql}], conv)
+    except gsheets.SheetError as e:
+        raise _sheet_error(e)
+
+
+@app.get("/api/exports")
+def exports_list(request: Request):
+    """Saved reports (shared, as Saved tables were) and the Google Sheets made for you."""
+    saved = artifacts()
+    sheets = store.rows("SELECT id, title, url, tabs, conversation_id, created_at FROM sheets_made WHERE user_email=%s "
+                        "AND user_email <> '' ORDER BY created_at DESC LIMIT 200", (_user(request).lower(),))
+    for s in sheets:
+        s["tabs"] = json.loads(s["tabs"] or "[]")
+    return {"saved": saved, "sheets": sheets}
 
 
 @app.delete("/api/artifacts/{aid}")

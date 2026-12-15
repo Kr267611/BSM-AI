@@ -222,7 +222,32 @@ export type AgentFile = Omit<Extract<AgentEvent, { type: "file" }>, "type" | "st
 
 /** Download a file the agent made (Excel, PDF, ...). Needs the login token, so it is fetched, not linked. */
 export async function downloadFile(fileId: string, name: string): Promise<void> {
-  const res = await fetch(`${API_URL}/api/files/${encodeURIComponent(fileId)}`, { headers: authHeaders(), cache: "no-store" });
+  return downloadAuthed(`/api/files/${encodeURIComponent(fileId)}`, name);
+}
+
+/** A CSV of a database answer (server re-runs the query; up to 10,000 rows). */
+export function downloadAnswerCsv(messageId: string, stepId: string, name: string): Promise<void> {
+  return downloadAuthed(`/api/exports/csv?message=${encodeURIComponent(messageId)}&step=${encodeURIComponent(stepId)}`, name);
+}
+
+/** A CSV of a saved report. */
+export function downloadSavedCsv(id: string, name: string): Promise<void> {
+  return downloadAuthed(`/api/artifacts/${encodeURIComponent(id)}/csv`, name);
+}
+
+/** A new Google Sheet in the user's own Drive. */
+export type SheetMade = { url: string; title: string; spreadsheet_id?: string; tabs?: { name: string; rows: number; truncated?: boolean }[] };
+
+/** The server's words when Google needs the user to sign in again (new-file permission). */
+export const RELOGIN_HINT = "dobara Google se login";
+
+export function googleReloginUrl(): string {
+  const here = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search;
+  return `${API_URL}/api/auth/google/start?consent=1&next=${encodeURIComponent(here)}`;
+}
+
+async function downloadAuthed(path: string, name: string): Promise<void> {
+  const res = await fetch(`${API_URL}${path}`, { headers: authHeaders(), cache: "no-store" });
   keepFreshToken(res);
   if (!res.ok) {
     handleUnauthorized(res);

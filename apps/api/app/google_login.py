@@ -39,7 +39,8 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
-SCOPES = f"openid email profile {DRIVE_SCOPE}"
+FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"  # create new sheets; touches only files the app made
+SCOPES = f"openid email profile {DRIVE_SCOPE} {FILE_SCOPE}"
 STATE_MAX_AGE = 15 * 60
 STATE_COOKIE = "bsm_oauth"
 TIMEOUT = 20
@@ -211,6 +212,12 @@ def get_user(email: str) -> dict | None:
 def drive_connected(email: str) -> bool:
     u = get_user(email)
     return bool(u and u.get("refresh_token") and DRIVE_SCOPE in (u.get("scope") or "").split())
+
+
+def can_create_files(email: str) -> bool:
+    """Signed in with Google and allowed the app to make new files (older sign-ins lack it)."""
+    u = get_user(email)
+    return bool(u and u.get("refresh_token") and FILE_SCOPE in (u.get("scope") or "").split())
 
 
 def access_token(email: str) -> str:

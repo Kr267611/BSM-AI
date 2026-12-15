@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentFile, Provider, RunSummary, SheetCard, SqlResult } from "./api";
+import type { AgentEvent, AgentFile, Provider, RunSummary, SheetCard, SheetMade, SqlResult } from "./api";
 
 export type LlmStep = {
   kind: "llm";
@@ -139,6 +139,24 @@ export function lastSqlResult(turn: Turn): SqlResult | null {
     }
   }
   return null;
+}
+
+/** The last successful database step of an answer (its id is what the CSV / Sheet buttons send). */
+export function lastSqlStep(turn: Turn): ToolStep | null {
+  for (let i = turn.steps.length - 1; i >= 0; i--) {
+    const s = turn.steps[i];
+    if (s.kind === "tool" && s.name === "sql_query" && s.status === "ok" && s.result && "columns" in s.result) return s;
+  }
+  return null;
+}
+
+/** Google Sheets the agent made in this answer. */
+export function sheetsMade(turn: Turn): SheetMade[] {
+  return turn.steps.flatMap((s) =>
+    s.kind === "tool" && s.name === "mydrive_create_sheet" && s.status === "ok" && typeof s.result?.url === "string"
+      ? [s.result as unknown as SheetMade]
+      : [],
+  );
 }
 
 export function pendingApproval(turn: Turn): ApprovalStep | null {

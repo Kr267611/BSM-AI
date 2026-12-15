@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import attached_sheets, db, google_login, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
+from . import attached_sheets, db, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -194,6 +194,28 @@ MYDRIVE_TOOLS: dict[str, Tool] = {
             "filter_value": {"type": "string", "description": "filter_column mein ye text ho to hi gino"},
             "header_row": {"type": "integer"}},
          "required": ["file_id"], "additionalProperties": False}), mydrive.mydrive_sheet_total, plugin=None),
+    "mydrive_create_sheet": Tool(ToolSpec(
+        "mydrive_create_sheet",
+        "User ki apni Google Drive mein NAYI Google Sheet banao (report, list, hisaab). Company data ke tab mein 'sql' "
+        f"do (read-only SELECT): server khud poori query chala ke rows bharta hai (max {gsheets.ROW_LIMIT:,} rows), tum "
+        "rows copy mat karo. Doosre data (Drive file, PC) ke liye 'columns' + 'rows' do. Header bold/freeze, filter, "
+        "column width aur ₹/date format apne aap lagte hain; 'formats' se badal sakte ho. 'formulas' se total ya "
+        "calculation (jaise {cell: 'D2', formula: '=B2*C2', fill_down: true}). Purani sheet badalni ho to ye NAHI. "
+        "User ke maangne pe hi banao.",
+        {"type": "object", "properties": {
+            "title": {"type": "string", "description": "Sheet ka naam, jaise 'Outstanding Dec 2026'"},
+            "tabs": {"type": "array", "maxItems": gsheets.MAX_TABS, "items": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "Tab ka naam"},
+                "sql": {"type": "string", "description": "Company data ke liye read-only SELECT (rows ki jagah)"},
+                "columns": {"type": "array", "items": {"type": "string"}},
+                "rows": {"type": "array", "items": {"type": "array", "items": {}}},
+                "formats": {"type": "object", "description": "Column ka naam -> rupee|number|percent|date|text",
+                            "additionalProperties": {"type": "string", "enum": list(gsheets.KINDS)}},
+                "formulas": {"type": "array", "items": {"type": "object", "properties": {
+                    "cell": {"type": "string"}, "formula": {"type": "string"}, "fill_down": {"type": "boolean"}},
+                    "required": ["cell", "formula"]}}},
+                "required": ["name"]}}},
+         "required": ["title", "tabs"], "additionalProperties": False}), gsheets.tool_create, plugin=None),
 }
 
 # Exact totals over a sheet attached to the chat with the + button (shared BSM AI folder, via the Drive connector).
