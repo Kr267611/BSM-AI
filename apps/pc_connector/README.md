@@ -30,6 +30,31 @@ Ye chhota program office ke computer pe chalta hai. Isse BSM AI chat me poochh s
    "Start in": `C:\BSM\pc_connector`.
 5. **Settings:** "If the task fails, restart every 1 minute" on karo. OK dabao.
 
+## Screen control (mouse aur keyboard): shuru me band
+
+Chalu karne pe BSM AI is PC ki screen dekh sakta hai aur mouse/keyboard chala sakta hai, jaise ERP kholna,
+report nikaalna, Excel me export karna. Do switch dono chalu hone chahiye:
+
+1. Is PC ki `config.toml` me ye jodo, phir BSM Connector band karke dobara chalu karo:
+   ```toml
+   [screen]
+   enabled = true
+   ```
+2. Connectors page pe is PC ke card me admin **Screen control** switch chalu kare.
+
+Chat me kaise chalta hai:
+- Sirf Claude model pe. AI pehle plan batata hai, aur **ek approval** ke baad us sawaal ke liye screen chalata hai.
+- Chat me screen ki taaza photo dikhti hai. **Stop** dabao to ruk jaata hai.
+- PC pe baitha koi bhi mouse hilaye to AI us sawaal ke liye ruk jaata hai (sirf dekh sakta hai, chala nahi sakta).
+- Ek sawaal me 50 kadam, 15 minute aur ₹150 tak (har kadam me screenshot jaata hai, isliye kharcha zyada hai).
+
+Niyam (AI ko bataye gaye hain, par ye taala nahi hai, isliye chalte waqt nazar rakho):
+- Password, OTP ya PIN AI type nahi karega: login aap khud karo.
+- Save, Submit, Delete ya koi entry se pehle AI ruk ke poochhega. Abhi ka kaam: dekhna, report kholna, export.
+- Is PC pe alag Windows user rakho jisme sirf zaroori programs hon, aur koi password save na ho.
+
+Sirf main screen chalti hai (doosri monitor nahi).
+
 ## Band ya hatana
 
 - Thodi der ke liye: Connectors page pe us PC ka switch band karo.

@@ -101,18 +101,21 @@ def _to_claude(messages: list[dict]) -> list[dict]:
                 if m.get("text"):
                     content.append({"type": "text", "text": m["text"]})
                 for tc in m.get("tool_calls", []):
-                    content.append({"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.input})
+                    block = {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.input}
+                    if getattr(tc, "toolset", None):
+                        block["toolset_name"] = tc.toolset
+                    content.append(block)
                 if not content:
                     content = [{"type": "text", "text": "(no text)"}]
             out.append({"role": "assistant", "content": content})
         elif role == "tool":
-            out.append({
-                "role": "user",
-                "content": [
-                    {"type": "tool_result", "tool_use_id": r["id"], "content": r["content"], "is_error": r["is_error"]}
-                    for r in m["results"]
-                ],
-            })
+            blocks = []
+            for r in m["results"]:
+                block = {"type": "tool_result", "tool_use_id": r["id"], "content": r["content"], "is_error": r["is_error"]}
+                if r.get("toolset"):  # Claude's computer toolset: the result must name it again
+                    block["toolset_name"] = r["toolset"]
+                blocks.append(block)
+            out.append({"role": "user", "content": blocks})
     return out
 
 
@@ -122,7 +125,9 @@ class AnthropicProvider:
     def __init__(self) -> None:
         self.client = anthropic.AsyncAnthropic()
 
-    async def complete(self, model, system, messages, tools: list[ToolSpec], effort="medium") -> LLMResult:
+    async def complete(self, model, system, messages, tools: list[ToolSpec], effort="medium",
+                       computer: dict | None = None) -> LLMResult:
+        """computer: the computer toolset entry while an office PC screen session is open."""
         system_blocks = [{"type": "text", "text": system}]
         extra = [n for n, on in ((FILES_NOTE, config.CLAUDE_CODE_EXEC), (WEB_NOTE, config.CLAUDE_WEB_SEARCH)) if on]
         if extra:
@@ -137,6 +142,8 @@ class AnthropicProvider:
         )
         all_tools = [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools]
         all_tools += server_tools()
+        if computer:
+            all_tools.append(computer)
         if all_tools:
             kwargs["tools"] = all_tools
         container = container_for(messages)
@@ -230,7 +237,8 @@ class AnthropicProvider:
                 if block.get("thinking"):
                     thinking_parts.append(block["thinking"])
             elif t == "tool_use":
-                calls.append(ToolCall(id=block["id"], name=block["name"], input=block.get("input") or {}))
+                calls.append(ToolCall(id=block["id"], name=block["name"], input=block.get("input") or {},
+                                      toolset=block.get("toolset_name")))
             elif t == "fallback":
                 notes.append(f"{block.get('from', {}).get('model')} ne mana kiya, {block.get('to', {}).get('model')} ne jawab diya")
 

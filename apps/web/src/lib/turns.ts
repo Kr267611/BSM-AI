@@ -52,6 +52,7 @@ export type Turn = {
   messageId?: string;
   thinkingStep?: number; // step currently waiting on the model
   files?: AgentFile[]; // files the agent made, shown as download buttons
+  screen?: { image: string; pc: string }; // latest office PC screenshot (live only, never saved)
 };
 
 export function newAssistantTurn(key: string): Turn {
@@ -117,6 +118,8 @@ export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
       if (files.some((f) => f.file_id === ev.file_id)) return turn;
       return { ...turn, files: [...files, { file_id: ev.file_id, name: ev.name, mime: ev.mime }] };
     }
+    case "screen":
+      return ev.image ? { ...turn, screen: { image: ev.image, pc: ev.pc ?? "" } } : turn;
     case "answer":
       return { ...turn, text: ev.text };
     case "error":

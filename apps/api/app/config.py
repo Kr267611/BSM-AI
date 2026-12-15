@@ -31,6 +31,10 @@ MODEL_TIMEOUT = _f("MODEL_TIMEOUT_SECONDS", 45)
 # Claude with thinking, code execution or web search can work for minutes inside one call
 CLAUDE_TIMEOUT = _f("CLAUDE_TIMEOUT_SECONDS", 300)
 MAX_COST_INR_PER_RUN = _f("AGENT_MAX_COST_INR_PER_RUN", 60)
+# While an office PC screen session runs (every step carries a screenshot, so it needs more room)
+SCREEN_MAX_STEPS = int(_f("SCREEN_MAX_STEPS", 50))
+SCREEN_MAX_SECONDS = _f("SCREEN_MAX_SECONDS", 900)
+SCREEN_MAX_COST_INR = _f("SCREEN_MAX_COST_INR", 150)
 # Claude's own server tools (only used when a Claude model answers):
 # code execution with the xlsx/docx/pptx/pdf skills, and web search + fetch. "0" turns one off.
 CLAUDE_CODE_EXEC = os.getenv("CLAUDE_CODE_EXEC", "1").strip() != "0"

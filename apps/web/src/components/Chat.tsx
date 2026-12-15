@@ -360,6 +360,7 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
       <RunSummaryBar turn={turn} open={showSteps} onToggle={() => setOpen(!showSteps)} />
       {showSteps && <StepList turn={turn} />}
       {approval && <ApprovalCard key={approval.approval_id} approval={approval} />}
+      {turn.screen && <ScreenView screen={turn.screen} live={turn.status === "running"} />}
       {turn.text && (
         <div className={`mt-3 ${turn.status === "error" ? "rounded-lg border border-bad/30 bg-bad-soft px-4 py-3 text-bad" : ""}`}>
           <Markdown text={turn.text} />
@@ -369,6 +370,22 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
       <SheetUndo turn={turn} />
       {turn.status === "done" && turn.messageId && <AnswerActions turn={turn} question={question} />}
     </article>
+  );
+}
+
+/** The office PC's latest screenshot while BSM AI uses its screen; Stop (in the composer) ends it. */
+function ScreenView({ screen, live }: { screen: { image: string; pc: string }; live: boolean }) {
+  return (
+    <figure className="mt-3 max-w-[420px] overflow-hidden rounded-xl border border-line bg-surface">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL, nothing for next/image to optimise */}
+      <img src={screen.image} alt={`Screen of ${screen.pc || "the office PC"}`} className="block w-full" />
+      <figcaption className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-ink-3">
+        {live && <span className="size-2 flex-none animate-pulse rounded-full bg-bad" aria-hidden />}
+        {live
+          ? `BSM AI is using ${screen.pc || "the office PC"}. Press Stop to end it; moving the mouse there also stops it.`
+          : `Last screen of ${screen.pc || "the office PC"}.`}
+      </figcaption>
+    </figure>
   );
 }
 

@@ -9,7 +9,7 @@ import os
 
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI, AuthenticationError, RateLimitError
 
-from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage
+from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage, content_text
 
 
 def _to_openai(system: str, messages: list[dict]) -> list[dict]:
@@ -28,7 +28,7 @@ def _to_openai(system: str, messages: list[dict]) -> list[dict]:
             out.append(msg)
         elif role == "tool":
             for r in m["results"]:
-                out.append({"role": "tool", "tool_call_id": r["id"], "content": r["content"]})
+                out.append({"role": "tool", "tool_call_id": r["id"], "content": content_text(r["content"])})
     return out
 
 

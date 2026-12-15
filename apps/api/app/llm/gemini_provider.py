@@ -7,7 +7,7 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage
+from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage, content_text
 
 
 def _to_gemini(messages: list[dict]) -> list:
@@ -30,7 +30,7 @@ def _to_gemini(messages: list[dict]) -> list:
                 contents.append(types.Content(role="model", parts=parts))
         elif role == "tool":
             contents.append(types.Content(role="user", parts=[
-                types.Part.from_function_response(name=r["name"], response={"result": r["content"]}) for r in m["results"]
+                types.Part.from_function_response(name=r["name"], response={"result": content_text(r["content"])}) for r in m["results"]
             ]))
     return contents
 

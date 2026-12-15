@@ -187,3 +187,29 @@ def test_plugins_lists_pc_row_with_online(client):
         assert row["pc"]["online"] is True and row["pc"]["pc_name"] == "ACCOUNTS-PC"
     client.delete(f"/api/pc/devices/{d['id']}", headers=H)
     assert all(p["id"] != f"pc_{d['id']}" for p in client.get("/api/plugins", headers=H).json())
+
+
+def test_screen_switch_off_by_default_admin_only(client, monkeypatch):
+    d = new_device(client, "Screen PC")
+    H = admin(client)
+    assert office_pc.screen_switch(d["id"]) is False
+    with connect(client, d["key"]) as ws:
+        ws.send_json({**hello(), "screen": {"width": 1920, "height": 1080, "off": ["hold_key"]}})
+        wait_tools(d["id"])
+        row = next(p for p in client.get("/api/plugins", headers=H).json() if p["id"] == f"pc_{d['id']}")
+        assert row["pc"]["screen_ready"] is True and row["pc"]["screen_enabled"] is False
+        assert f"pc_{d['id']}__screen_control" not in tools_of(d["id"])
+        r = client.put(f"/api/pc/devices/{d['id']}/screen", json={"enabled": True}, headers=H)
+        assert r.status_code == 200 and office_pc.screen_switch(d["id"]) is True
+        assert f"pc_{d['id']}__screen_control" in tools_of(d["id"])
+    monkeypatch.setenv("ADMIN_EMAILS", "boss@bhaskarsilkmills.in")
+    assert client.put(f"/api/pc/devices/{d['id']}/screen", json={"enabled": False}, headers=H).status_code == 403
+
+
+def test_hello_without_screen_has_no_screen(client):
+    d = new_device(client, "Plain PC")
+    with connect(client, d["key"]) as ws:
+        ws.send_json(hello())
+        wait_tools(d["id"])
+        assert office_pc.LINKS[d["id"]].screen is None
+        assert office_pc.status(d["id"])["screen_ready"] is False

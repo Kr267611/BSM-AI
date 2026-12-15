@@ -21,7 +21,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { api, del, patch, post, timeAgo } from "@/lib/api";
+import { api, del, patch, post, put, timeAgo } from "@/lib/api";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
 
 type Plugin = {
@@ -35,7 +35,7 @@ type Plugin = {
   needs_approval: string[];
   mcp: { error: string; kind: string; builtin: boolean; mode: string; setup_hint: string; url_host: string } | null;
   /** An office PC running BSM Connector (apps/pc_connector). */
-  pc: { online: boolean; last_seen: number | null; pc_name: string } | null;
+  pc: { online: boolean; last_seen: number | null; pc_name: string; screen_ready?: boolean; screen_enabled?: boolean } | null;
 };
 
 type SheetSync = {
@@ -134,6 +134,16 @@ export default function PluginsPage() {
     load();
   }
 
+  async function setScreen(p: Plugin, enabled: boolean) {
+    if (enabled && !confirm(`Let BSM AI see and use the screen of ${p.name}? It asks for approval once per question, and only Claude models can do it.`)) return;
+    try {
+      await put(`/api/pc/devices/${p.id.slice(3)}/screen`, { enabled });
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
   async function remove(p: Plugin) {
     const what = p.pc
       ? `Remove ${p.name}? Its key stops working at once, and BSM AI can no longer reach that computer.`
@@ -205,6 +215,19 @@ export default function PluginsPage() {
                           ? `Last seen ${timeAgo(p.pc.last_seen)}. Start BSM Connector on that computer.`
                           : "Not connected yet. Set up BSM Connector on that computer with its key."}
                     </p>
+                  )}
+                  {p.pc && admin && (
+                    <div className="mt-3 flex items-start justify-between gap-3 rounded-lg bg-paper px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-medium">Screen control</p>
+                        <p className="text-[12.5px] leading-relaxed text-ink-3">
+                          {p.pc.screen_ready || !p.pc.online
+                            ? "BSM AI can look at this computer's screen and use its mouse and keyboard, after your approval in the chat."
+                            : "Turned off in this computer's config.toml. Add [screen] enabled = true there and restart BSM Connector."}
+                        </p>
+                      </div>
+                      <Toggle on={!!p.pc.screen_enabled} onChange={(v) => setScreen(p, v)} label={`Screen control for ${p.name}`} />
+                    </div>
                   )}
                   {(broken || removable) && (
                     <div className="mt-3 flex gap-2">

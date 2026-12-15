@@ -14,8 +14,10 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import attached_sheets, catalog, drive_sync, google_login, mcp_hub, router, sheet_edit, store, tools
-from .config import CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT, MONTHLY_BUDGET_INR
+from . import attached_sheets, catalog, drive_sync, google_login, mcp_hub, office_pc, router, sheet_edit, store, tools
+from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
+                     MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS)
+from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
 
@@ -36,6 +38,8 @@ Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 
 
 CLAUDE_ONLY_REFUSED = "Office PC ka kaam sirf Claude model pe hota hai. Model chooser me Claude chuno."
+NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."  # exact text the API expects
+NO_SCREEN = "Screen control chalu nahi hai: pehle office PC ka screen_control tool chalao (user approval dega)."
 CLAUDE_ONLY_NOTE = ("\n\nOffice PC (company ke computer ki files/kaam) is model pe band hai: wo sirf Claude model pe chalta hai. "
                     "User office PC ki file ya kaam maange to bolo: model chooser me Claude chuno.")
 
@@ -134,6 +138,9 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
     if name == "wa_send":
         to = args.get("to") or []
         return f"WhatsApp message {len(to)} logon ko jaayega: {', '.join(map(str, to[:6]))}"
+    if name.startswith("pc_") and name.endswith("__screen_control"):
+        pc = office_pc.device_name(name[3:].split("__")[0])
+        return f"BSM AI office PC '{pc}' ki screen chalayega (mouse aur keyboard). Plan: {args.get('plan', '')}"
     if name == "gdrive__sheet_update_cells":
         return f"Google Sheet mein {args.get('range')} badlega: {args.get('values')}"
     if name == "gdrive__sheet_append_row":
@@ -149,6 +156,8 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     # Tools that read the person's own Drive find out who they are from this.
     google_login.CURRENT_USER.set(user_email)
     sheet_edit.RUN.set({"run_id": uuid.uuid4().hex[:12], "previews": 0})
+    screen = office_pc.new_session()  # filled in when the user approves screen control of an office PC
+    office_pc.SCREEN.set(screen)
     started = time.monotonic()
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0
     models_used: list[str] = []
@@ -195,14 +204,19 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                      "bot": bot["id"], "bot_name": bot["name"]}
 
     while True:
-        if steps >= MAX_STEPS:
-            final_text = f"Main {MAX_STEPS} steps ki limit tak pahunch gaya. Sawaal ko chhota karke dobara puchho."
+        # A screen session needs more room: every step carries a screenshot.
+        on_screen = bool(screen["device"])
+        step_limit = SCREEN_MAX_STEPS if on_screen else MAX_STEPS
+        time_limit = SCREEN_MAX_SECONDS if on_screen else MAX_SECONDS
+        cost_limit = SCREEN_MAX_COST_INR if on_screen else MAX_COST_INR_PER_RUN
+        if steps >= step_limit:
+            final_text = f"Main {step_limit} steps ki limit tak pahunch gaya. Sawaal ko chhota karke dobara puchho."
             break
-        if time.monotonic() - started > MAX_SECONDS:
-            final_text = f"Time limit ({MAX_SECONDS / 60:.0f} minute) cross ho gayi. Sawaal ko chhota karke dobara puchho."
+        if time.monotonic() - started > time_limit:
+            final_text = f"Time limit ({time_limit / 60:.0f} minute) cross ho gayi. Sawaal ko chhota karke dobara puchho."
             break
-        if total_cost > MAX_COST_INR_PER_RUN:
-            final_text = f"Is sawaal ka kharcha ₹{MAX_COST_INR_PER_RUN:.0f} ki limit cross kar gaya, isliye ruk gaya."
+        if total_cost > cost_limit:
+            final_text = f"Is sawaal ka kharcha ₹{cost_limit:.0f} ki limit cross kar gaya, isliye ruk gaya."
             break
 
         steps += 1
@@ -212,10 +226,15 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         system = base_system + (CLAUDE_ONLY_NOTE if has_claude_only and not on_claude else "")
         # Any failure (hang, limit, network, unexpected error) hands the step to the next model with a key.
         per_call = CLAUDE_TIMEOUT if model["provider"] == "anthropic" else MODEL_TIMEOUT
-        wait = min(per_call, max(5.0, MAX_SECONDS - (time.monotonic() - started)))
+        wait = min(per_call, max(5.0, time_limit - (time.monotonic() - started)))
+        # Claude refuses a history with computer calls unless the toolset is declared, so once a chat has used
+        # the screen it stays declared; without an approved session in this question every action is refused.
+        used_screen = any(c.toolset == "computer" for m in history for c in m.get("tool_calls") or [])
+        extra = {"computer": office_pc.toolset(screen)} if on_claude and (on_screen or used_screen) else {}
         why = ""
         try:
-            res = await asyncio.wait_for(provider.complete(model["id"], system, history, specs, effort=effort), timeout=wait)
+            res = await asyncio.wait_for(provider.complete(model["id"], system, history, specs, effort=effort, **extra),
+                                         timeout=wait)
         except asyncio.TimeoutError:
             why = f"{wait:.0f} second mein jawab nahi aaya"
         except LLMError as e:
@@ -223,6 +242,9 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         except Exception as e:  # an error the provider did not expect must not stop the question either
             print(f"MODEL-FAIL {model['id']}: {type(e).__name__}: {e}", flush=True)
             why = f"{type(e).__name__}: {str(e)[:150]}"
+        if why and on_screen:  # another model can't carry on a screen session: stop here
+            final_text = f"Claude ne jawab nahi diya ({why}), isliye screen control yahin rok diya. Dobara poochho."
+            break
         if why:
             nxt, ev = hand_over(why)
             if nxt is None:
@@ -252,7 +274,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         for f in res.files:  # files Claude made (Excel, PDF, ...): shown as download buttons
             yield {"type": "file", "step": steps, "file_id": f["file_id"], "name": f["name"], "mime": f["mime"]}
 
-        if res.stop == "refusal" or (not res.tool_calls and not (res.text or "").strip()):
+        if not on_screen and (res.stop == "refusal" or (not res.tool_calls and not (res.text or "").strip())):
             # A refusal or an empty reply: let the next model try before giving up (not kept in the history).
             nxt, ev = hand_over("jawab dene se mana kiya" if res.stop == "refusal" else "khaali jawab diya")
             if nxt is not None:
@@ -272,7 +294,13 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
             break
 
         results = []
+        computer_failed = False  # Claude's batch rule: after one computer action fails, the rest are not run
         for call in res.tool_calls:
+            if call.toolset == "computer":
+                async for ev in _computer_call(call, screen, on_claude, computer_failed, results, steps):
+                    yield ev
+                computer_failed = computer_failed or results[-1]["is_error"]
+                continue
             tool = by_name.get(call.name)
             yield {"type": "tool_call", "step": steps, "id": call.id, "name": call.name, "input": call.input,
                    "needs_approval": bool(tool and tool.needs_approval)}
@@ -340,6 +368,45 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     yield {"type": "answer", "text": final_text}
     yield {"type": "done", "steps": steps, "rows_read": rows_read, "seconds": seconds, "cost_inr": round(total_cost, 4),
            "input_tokens": total_in, "output_tokens": total_out, "models": models_used}
+
+
+async def _computer_call(call, screen: dict, on_claude: bool, earlier_failed: bool, results: list, step: int):
+    """Runs one computer toolset action on the session's PC; appends its result, yields chat events."""
+    yield {"type": "tool_call", "step": step, "id": call.id, "name": f"screen.{call.name}", "input": call.input,
+           "needs_approval": False}
+
+    def fail(text: str):
+        results.append({"id": call.id, "name": call.name, "toolset": "computer", "is_error": True,
+                        "content": [{"type": "text", "text": text}]})
+        return {"type": "tool_result", "id": call.id, "ok": False, "error": text}
+
+    if not on_claude or not screen["device"]:
+        yield fail(NO_SCREEN)
+        return
+    if earlier_failed:
+        yield fail(NOT_EXECUTED)
+        return
+    t0 = time.perf_counter()
+    try:
+        out = await office_pc.screen_call(screen, call.name, call.input)
+    except ToolInputError as e:
+        yield fail(str(e))
+        return
+    except Exception as e:
+        yield fail(f"Screen action fail hua: {type(e).__name__}")
+        return
+    ms = round((time.perf_counter() - t0) * 1000)
+    if out.get("image"):
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": out["image"]}}]
+        shown = {"screenshot": f"{out.get('width')}x{out.get('height')}"}
+    else:
+        content = [{"type": "text", "text": str(out.get("text") or "OK")[:2000]}]
+        shown = {"text": content[0]["text"]}
+    results.append({"id": call.id, "name": call.name, "toolset": "computer", "is_error": False, "content": content})
+    yield {"type": "tool_result", "id": call.id, "ok": True, "result": shown, "ms": ms}
+    if out.get("thumb") or out.get("image"):
+        yield {"type": "screen", "step": step, "pc": screen.get("pc", ""),
+               "image": "data:image/jpeg;base64," + (out.get("thumb") or out["image"])}
 
 
 def resolve_approval(approval_id: str, decision: str, edited_input: dict | None = None) -> bool:

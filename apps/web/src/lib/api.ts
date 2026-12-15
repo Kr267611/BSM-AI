@@ -182,6 +182,7 @@ export type AgentEvent =
   | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | null }
   | { type: "approval_result"; approval_id: string; decision: string }
   | { type: "file"; step: number; file_id: string; name: string; mime: string }
+  | { type: "screen"; step: number; pc?: string; image?: string }
   | { type: "answer"; text: string }
   | { type: "error"; message: string }
   | { type: "done"; steps: number; rows_read: number; seconds: number; cost_inr: number; input_tokens: number; output_tokens: number; models: string[]; message_id: string };

@@ -230,6 +230,8 @@ async def chat(body: ChatIn, request: Request):
                     done = ev
                 elif ev["type"] == "error":
                     answer = ev["message"]
+                elif ev["type"] == "screen":  # live view only: screenshots are not saved with the message
+                    steps.append({k: v for k, v in ev.items() if k != "image"})
                 else:
                     steps.append(ev)
                 if ev["type"] == "file":  # remember whose chat made it, so only they can download it
@@ -784,6 +786,19 @@ async def remove_pc_device(device_id: str, request: Request):
         raise HTTPException(404, "Office PC not found")
     await office_pc.disconnect(device_id)
     return {"ok": True}
+
+
+class PcScreenIn(BaseModel):
+    enabled: bool
+
+
+@app.put("/api/pc/devices/{device_id}/screen")
+def pc_screen_switch(device_id: str, body: PcScreenIn, request: Request):
+    """The admin's Screen control switch; the PC's own config.toml must allow it too."""
+    _admin(request)
+    if not office_pc.set_screen(device_id, body.enabled):
+        raise HTTPException(404, "Office PC not found")
+    return {"ok": True, "enabled": body.enabled}
 
 
 @app.websocket("/api/pc/connect")

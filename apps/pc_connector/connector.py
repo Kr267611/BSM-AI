@@ -1,4 +1,5 @@
-"""BSM Connector: lets BSM AI read files and run listed tasks on this office PC.
+"""BSM Connector: lets BSM AI read files and run listed tasks on this office PC,
+and, only when config.toml turns it on, see and use its screen (screen.py).
 
 The PC dials out to BSM AI (it never opens a port). Only what config.toml allows is
 reachable: named folders (read-only) and named tasks (each run is approved in the chat).
@@ -24,6 +25,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import screen as screen_mod  # noqa: E402
 
 VERSION = "1"
 MAX_LIST = 500
@@ -76,6 +80,7 @@ class Config:
     folders: dict[str, Path]
     tasks: dict[str, Task]
     log_file: Path | None = None
+    screen: "screen_mod.Screen | None" = None  # None unless [screen] enabled = true
 
 
 # ---- config ---------------------------------------------------------------------------
@@ -114,8 +119,14 @@ def load_config(path: Path) -> Config:
         out = t.get("output_folder")
         tasks[name] = Task(name, str(t.get("description", name))[:300], command, inputs, timeout, Path(out) if out else None)
     log_file = Path(raw["log_file"]) if raw.get("log_file") else Path(path).with_name("connector.log")
+    screen = None
+    if (raw.get("screen") or {}).get("enabled") is True:
+        try:
+            screen = screen_mod.Screen()
+        except Exception as e:
+            raise ConnectorError(f"screen control chalu nahi hua ({type(e).__name__}: {e}). requirements.txt dobara install karo.")
     return Config(server, key, str(raw.get("pc_name") or os.environ.get("COMPUTERNAME", "Office PC"))[:80],
-                  folders, tasks, log_file)
+                  folders, tasks, log_file, screen)
 
 
 # ---- folders --------------------------------------------------------------------------
@@ -331,6 +342,14 @@ def tool_list(cfg: Config) -> list[dict]:
     return tools
 
 
+def hello(cfg: Config) -> dict:
+    msg = {"type": "hello", "version": VERSION, "pc": cfg.pc_name, "tools": tool_list(cfg)}
+    if cfg.screen:
+        w, h = cfg.screen.b.size()
+        msg["screen"] = {"width": w, "height": h, "off": screen_mod.OFF}
+    return msg
+
+
 async def handle(cfg: Config, msg: dict) -> dict | None:
     """Answer one message from the server; None when there is nothing to answer."""
     if msg.get("type") != "call":
@@ -347,6 +366,12 @@ async def handle(cfg: Config, msg: dict) -> dict | None:
                                              args.get("max_rows") or MAX_ROWS)
         elif tool == "run_task" and cfg.tasks:
             result = await asyncio.to_thread(run_task, cfg, args.get("task", ""), args.get("inputs"))
+        elif tool == "screen" and cfg.screen:
+            try:
+                result = await asyncio.to_thread(cfg.screen.call, str(args.get("member", "")), args.get("input") or {},
+                                                 str(args.get("session", "")))
+            except screen_mod.ScreenError as e:
+                raise ConnectorError(str(e))
         else:
             raise ConnectorError(f"'{tool}' is PC pe allowed nahi")
         log.info("call %s %s ok (%.1fs)", tool, _brief(args), time.monotonic() - started)
@@ -362,13 +387,15 @@ async def handle(cfg: Config, msg: dict) -> dict | None:
 def _brief(args) -> str:
     if not isinstance(args, dict):
         return ""
+    if "member" in args:  # screen: the action only, never typed text
+        return f"member={args['member']}"
     return " ".join(f"{k}={str(v)[:60]}" for k, v in args.items() if k in ("folder", "subpath", "path", "task", "sheet"))
 
 
 # ---- the link -------------------------------------------------------------------------
 
 async def _session(cfg: Config, ws) -> None:
-    await ws.send(json.dumps({"type": "hello", "version": VERSION, "pc": cfg.pc_name, "tools": tool_list(cfg)}))
+    await ws.send(json.dumps(hello(cfg)))
     log.info("BSM AI se jud gaye (%s)", cfg.server.split("/api")[0])
 
     async def ping():

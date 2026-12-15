@@ -7,6 +7,9 @@ models mid-conversation:
   {"role": "assistant", "text": "...", "tool_calls": [ToolCall...], "raw": {"provider": ..., "content": ...}}
   {"role": "tool", "results": [{"id": ..., "name": ..., "content": "...", "is_error": False}]}
 
+A result's content is text, or (Claude's computer toolset) a list of text/image
+blocks with "toolset": "computer"; other providers read it through content_text().
+
 `raw` keeps the provider's own blocks (thinking, signatures) so the same
 provider gets them back unchanged; other providers rebuild from text/tool_calls.
 """
@@ -27,6 +30,20 @@ class ToolCall:
     id: str
     name: str
     input: dict
+    toolset: str | None = None  # "computer" for Claude's computer toolset members
+
+
+def content_text(content) -> str:
+    """A tool result as plain text: image blocks become "[screenshot]"."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for b in content or []:
+        if isinstance(b, dict) and b.get("type") == "text":
+            parts.append(str(b.get("text", "")))
+        elif isinstance(b, dict) and b.get("type") == "image":
+            parts.append("[screenshot]")
+    return "\n".join(parts)
 
 
 @dataclass

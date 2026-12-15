@@ -30,3 +30,11 @@ Dispatch = 'D:\Dispatch'
 # [[tasks.daybook_export.inputs]]
 # name = "date"
 # kind = "date"                                # text | date (YYYY-MM-DD) | choice
+
+# ---- Screen control: abhi band ----
+# Chalu karne pe BSM AI is PC ki screen dekh sakta hai aur mouse/keyboard chala sakta hai
+# (sirf Claude model pe, har sawaal pe ek approval ke baad). Connectors page pe admin ka
+# "Screen control" switch bhi chalu hona chahiye. PC pe baitha insaan mouse hilaye to AI ruk jaata hai.
+# Is PC pe alag Windows user rakho, aur koi password save mat rakho.
+# [screen]
+# enabled = true

@@ -10,7 +10,7 @@ import json
 import re
 import uuid
 
-from .base import LLMResult, ToolCall, ToolSpec, Usage
+from .base import LLMResult, ToolCall, ToolSpec, Usage, content_text
 
 PO_ROUTE_SQL = """SELECT
   CASE
@@ -134,7 +134,7 @@ class DemoProvider:
                 doers = []
                 for r in results:
                     try:
-                        data = json.loads(r["content"])
+                        data = json.loads(content_text(r["content"]))
                         if data.get("rows"):
                             doers = [row[0] for row in data["rows"]][:5]
                     except (json.JSONDecodeError, KeyError, IndexError):
@@ -156,9 +156,9 @@ class DemoProvider:
         parsed = []
         for r in results:
             try:
-                parsed.append(json.loads(r["content"]))
+                parsed.append(json.loads(content_text(r["content"])))
             except json.JSONDecodeError:
-                parsed.append({"text": r["content"]})
+                parsed.append({"text": content_text(r["content"])})
         last = parsed[-1] if parsed else {}
 
         if kind == "po":
