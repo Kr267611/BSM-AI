@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, Database, FileSearch, FileText, FolderOpen, MessageCircle, Plug, Sheet, Table, Brain } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, Database, FileSearch, FileText, FolderOpen, Globe, MessageCircle, Plug, Sheet, Table, Brain } from "lucide-react";
 import { PROVIDER_COLOR, inr } from "@/lib/api";
 import type { LlmStep, StepItem, ToolStep, Turn } from "@/lib/turns";
 import { DataTable } from "./DataTable";
@@ -18,6 +18,16 @@ const TOOL_LABEL: Record<string, { label: (i: Record<string, unknown>) => string
   mydrive_sheet_edit_apply: { label: () => "Apni sheet mein likhna", icon: Sheet },
   mydrive_change_preview: { label: () => "Drive files badlaav ka plan", icon: FolderOpen },
   mydrive_change_apply: { label: () => "Drive files badalna", icon: FolderOpen },
+  chrome_start: { label: () => "Chrome shuru", icon: Globe },
+  chrome_open: { label: () => "Chrome: site kholna", icon: Globe },
+  chrome_read: { label: () => "Chrome: page padhna", icon: Globe },
+  chrome_click: { label: () => "Chrome: click", icon: Globe },
+  chrome_type: { label: () => "Chrome: likhna", icon: Globe },
+  chrome_select: { label: () => "Chrome: option chunna", icon: Globe },
+  chrome_scroll: { label: () => "Chrome: scroll", icon: Globe },
+  chrome_key: { label: () => "Chrome: key", icon: Globe },
+  chrome_screenshot: { label: () => "Chrome: photo", icon: Globe },
+  chrome_final_click: { label: () => "Chrome: pakka button", icon: Globe },
   skill_read: { label: (i) => `Read skill: ${String(i.skill ?? "")}`, icon: BookOpen },
   gdrive__drive_list: { label: () => "Listed files in the Google Drive folder", icon: FolderOpen },
   gdrive__drive_search: { label: (i) => `Searched Drive: “${String(i.query ?? "").slice(0, 60)}”`, icon: FolderOpen },

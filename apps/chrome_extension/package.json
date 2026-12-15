@@ -1,0 +1,5 @@
+{
+  "name": "bsm-ai-chrome",
+  "private": true,
+  "scripts": { "test": "node --test tests/lib.test.js" }
+}

@@ -1,0 +1,89 @@
+// The extension's safety rules, tested without a browser: node --test tests
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const lib = require("../lib.js");
+
+test("hostOf drops www and handles junk", () => {
+  assert.equal(lib.hostOf("https://www.IndiaMART.com/leads?x=1"), "indiamart.com");
+  assert.equal(lib.hostOf("not a url"), "");
+});
+
+test("blocked: BSM AI itself, browser pages, Google account, banks, payments", () => {
+  for (const u of [
+    "https://bsm-ai-rho.vercel.app/chat",
+    "https://bsm-ai.onrender.com/api",
+    "chrome://settings",
+    "edge://extensions",
+    "chrome-extension://abc/popup.html",
+    "https://chromewebstore.google.com/detail/x",
+    "https://accounts.google.com/signin",
+    "https://myaccount.google.com/security",
+    "https://netbanking.hdfcbank.com/",
+    "https://retail.onlinesbi.sbi/",
+    "https://www.paytm.com/",
+    "file:///C:/secret.txt",
+  ]) assert.equal(lib.isBlocked(u), true, u);
+  for (const u of ["https://seller.indiamart.com/", "https://www.gst.gov.in/", "https://mail.google.com/"])
+    assert.equal(lib.isBlocked(u), false, u);
+});
+
+test("siteAllowed: approved site and its subdomains only", () => {
+  assert.equal(lib.siteAllowed("https://seller.indiamart.com/x", ["indiamart.com"]), true);
+  assert.equal(lib.siteAllowed("https://indiamart.com.evil.io/", ["indiamart.com"]), false);
+  assert.equal(lib.siteAllowed("https://example.com/", ["indiamart.com"]), false);
+});
+
+test("isSecretField: passwords, OTP, PIN, card numbers", () => {
+  const yes = [
+    { type: "password" },
+    { type: "text", autocomplete: "one-time-code" },
+    { type: "text", autocomplete: "cc-number" },
+    { type: "tel", name: "otp" },
+    { type: "text", id: "txtPassword" },
+    { type: "text", label: "Enter your 4 digit PIN" },
+    { type: "text", name: "cvv" },
+    { type: "text", label: "Card number" },
+    { type: "text", placeholder: "Enter OTP" },
+  ];
+  for (const f of yes) assert.equal(lib.isSecretField(f), true, JSON.stringify(f));
+  const no = [{ type: "text", name: "q" }, { type: "email", label: "Email" }, { type: "text", label: "Company name" },
+              { type: "text", name: "spinner_count" }, { type: "text", label: "Opinion" }];
+  for (const f of no) assert.equal(lib.isSecretField(f), false, JSON.stringify(f));
+});
+
+test("isFinal: send/submit/pay/delete/save and Hinglish words; plain links are not final", () => {
+  for (const t of ["Send", "Submit", "Pay now", "Delete", "Remove", "Post", "Publish", "Place order", "Buy",
+                   "Confirm", "Save", "Save changes", "Apply", "Approve", "Transfer", "Bhejo", "Jama karo", "Reply"])
+    assert.equal(lib.isFinal({ tag: "button", type: "button", text: t }), true, t);
+  for (const t of ["Search", "Next", "View details", "Leads", "Sent items", "Saved reports", "Filter", "Payment history"])
+    assert.equal(lib.isFinal({ tag: "a", type: "", text: t }), false, t);
+  assert.equal(lib.isFinal({ tag: "button", type: "submit", text: "Go", inForm: true, formHasSearch: false }), true);
+  assert.equal(lib.isFinal({ tag: "button", type: "submit", text: "Go", inForm: true, formHasSearch: true }), false);
+});
+
+test("textMatches: the approved button text must still be on the button", () => {
+  assert.equal(lib.textMatches("  Send   reply ", "send reply"), true);
+  assert.equal(lib.textMatches("Send", "SEND"), true);
+  assert.equal(lib.textMatches("Delete account", "Send"), false);
+  assert.equal(lib.textMatches("Send", ""), false);
+});
+
+test("isSearchField: Enter allowed only in search boxes", () => {
+  assert.equal(lib.isSearchField({ type: "search" }), true);
+  assert.equal(lib.isSearchField({ type: "text", role: "searchbox" }), true);
+  assert.equal(lib.isSearchField({ type: "text", name: "q" }), true);
+  assert.equal(lib.isSearchField({ type: "text", placeholder: "Search products" }), true);
+  assert.equal(lib.isSearchField({ type: "text", name: "message" }), false);
+});
+
+test("clip keeps text short", () => {
+  assert.equal(lib.clip("a   b\n\nc", 10), "a b c");
+  assert.equal(lib.clip("x".repeat(50), 10).length, 10);
+});
+
+test("the zip on the website matches the extension files (run: node make-zip.js)", () => {
+  const fs = require("node:fs");
+  const { build, OUT } = require("../make-zip.js");
+  assert.ok(fs.existsSync(OUT), "apps/web/public/bsm-ai-chrome.zip missing");
+  assert.ok(build().equals(fs.readFileSync(OUT)), "zip is out of date: run node make-zip.js");
+});

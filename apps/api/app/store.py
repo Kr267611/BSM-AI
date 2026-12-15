@@ -84,6 +84,11 @@ PLUGINS = [
      "content badal sake. Har badlaav se pehle poochhta hai; pakka delete kabhi nahi.", "Data", "connected", 1,
      ["mydrive_change_preview", "mydrive_change_apply", "mydrive_sheet_edit_preview", "mydrive_sheet_edit_apply"],
      ["mydrive_change_apply", "mydrive_sheet_edit_apply"]),
+    ("chrome", "Chrome control", "AI aapke apne Chrome mein sites khol ke padh, click aur type kar sake (BSM AI "
+     "extension se). Har sawaal pe aur har Send/Submit/Pay se pehle poochhta hai. Admin hi on kar sakta hai.", "Browser",
+     "connected", 0, ["chrome_start", "chrome_open", "chrome_read", "chrome_click", "chrome_type", "chrome_select",
+                      "chrome_scroll", "chrome_key", "chrome_screenshot", "chrome_final_click"],
+     ["chrome_start", "chrome_final_click"]),
     ("database", "Company software", "FMS-BSM, visitor management and the inventory app.", "Data",
      "not_connected", 0, [], []),
     ("file_export", "Tally and Excel exports", "Files exported from Tally and other software.", "Data",

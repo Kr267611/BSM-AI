@@ -166,6 +166,23 @@ dikhte hain (kaunsi sheet, kaunse column, kaunsi rows), phir ek card aata hai: h
   sabke). Undo tabhi hota hai jab beech mein kisi ne wahi cell na badla ho.
 - Reports aur scheduled runs kabhi sheet nahi badalte.
 
+## 9. Chrome control (BSM AI aapke Chrome mein)
+
+Koi naya Render/Vercel setting nahi chahiye. Push ke baad:
+
+1. Admin: Connectors page → **Chrome** card → **Chrome control** switch on. (Default band hai.)
+2. Har insaan (Google se login karke): card pe **Extension download karo** → zip kholo → Chrome mein
+   `chrome://extensions` → **Developer mode** on → **Load unpacked** → wo folder.
+3. **Chrome jodo** → key copy → extension popup (puzzle icon → BSM AI) mein paste → **Save karke jodo**.
+   Popup mein "Juda hua" aaye to tayyar. Server badla ho to popup mein Server ka address badlo.
+4. Chat mein Claude model chuno aur bolo, jaise "IndiaMART pe aaj ki leads padh ke batao".
+   Pehle approval card aata hai (plan + sites), aur har Send/Submit/Pay/Delete/Save se pehle alag card.
+
+Rokna: chalte tab ki upar wali neeli patti ka **Stop**, ya popup ka Stop. Key hatani ho to card pe **Remove**.
+
+Extension badlo to `apps/chrome_extension` mein `node make-zip.js` chalao (website ki zip naya banti hai);
+CI ka test purani zip pakad leta hai.
+
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).

@@ -6,9 +6,11 @@ import {
   Building2,
   Check,
   Copy,
+  Download,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  Globe,
   HardDrive,
   Link2,
   Mail,
@@ -21,7 +23,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { api, del, patch, post, put, timeAgo } from "@/lib/api";
+import { api, del, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
 
 type Plugin = {
@@ -65,6 +67,7 @@ type DriveFile = { id: string; name: string; type: string; path: string };
 type Notice = { ok: boolean; title: string; text: string };
 
 const DRIVE_ID = "mcp_gdrive";
+const CHROME_ID = "chrome";
 
 const ICONS: Record<string, LucideIcon> = {
   warehouse: Boxes,
@@ -158,7 +161,8 @@ export default function PluginsPage() {
   }
 
   const drive = plugins.find((p) => p.id === DRIVE_ID);
-  const usable = plugins.filter((p) => p.id !== DRIVE_ID && (p.status !== "not_connected" || p.mcp));
+  const chrome = plugins.find((p) => p.id === CHROME_ID);
+  const usable = plugins.filter((p) => p.id !== DRIVE_ID && p.id !== CHROME_ID && (p.status !== "not_connected" || p.mcp));
   const later = plugins.filter((p) => p.id !== DRIVE_ID && p.status === "not_connected" && !p.mcp);
 
   return (
@@ -182,6 +186,10 @@ export default function PluginsPage() {
 
       <Section title="Google Drive & Sheets">
         <DrivePanel plugin={drive} onToggle={(v) => drive && toggle(drive, v)} onNotice={setNotice} onChange={load} />
+      </Section>
+
+      <Section title="Chrome" note="BSM AI aapke apne Chrome mein site khol ke padh, click aur type kar sakta hai.">
+        <ChromePanel plugin={chrome} admin={admin} onToggle={(v) => chrome && toggle(chrome, v)} />
       </Section>
 
       <Section title="Your connectors">
@@ -600,6 +608,171 @@ function AddConnectorDialog({ onClose, onDone }: { onClose: () => void; onDone: 
 /* ---------------------------------------------------------------------------------------------- */
 
 /** Pair an office PC: name it, then show its key once with the setup steps. */
+type ChromeDevice = { id: string; name: string; user_email: string; online: boolean; browser: string; last_seen: number | null };
+
+function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boolean; onToggle: (on: boolean) => void }) {
+  const [devices, setDevices] = useState<ChromeDevice[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const [google, setGoogle] = useState(false);
+
+  const load = useCallback(() => {
+    api<ChromeDevice[]>("/api/chrome/devices")
+      .then((d) => {
+        setDevices(d);
+        setGoogle(!!getUserEmail());
+      })
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  async function remove(d: ChromeDevice) {
+    if (!confirm(`Remove ${d.name}? Its key stops working at once.`)) return;
+    try {
+      await del(`/api/chrome/devices/${d.id}`);
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
+  const on = !!plugin?.enabled;
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex gap-3.5">
+          <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
+            <Globe size={19} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold">Chrome control</h3>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
+              Har sawaal pe pehle approval card (plan aur sites), aur har Send, Submit, Pay, Delete ya Save se pehle alag card.
+              Password, OTP aur card number kabhi nahi bharta. Bank aur payment sites band. Sirf Claude models.
+            </p>
+            <p className="mt-1 text-[13px] text-ink-3">{on ? "Chalu hai." : admin ? "Band hai: switch on karo." : "Band hai: admin on karega."}</p>
+          </div>
+        </div>
+        {admin && <Toggle on={on} onChange={onToggle} label="Chrome control for everyone" />}
+      </div>
+
+      <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
+        <li>
+          <a className="inline-flex items-center gap-1 font-medium text-indigo hover:underline" href="/bsm-ai-chrome.zip" download>
+            <Download size={14} /> Extension download karo
+          </a>{" "}
+          aur zip ko ek folder mein kholo.
+        </li>
+        <li>
+          Chrome mein <code>chrome://extensions</code> kholo, <b>Developer mode</b> on karo, <b>Load unpacked</b> se wo folder chuno.
+        </li>
+        <li><b>Chrome jodo</b> dabao, key copy karke extension ke popup mein paste karo.</li>
+      </ol>
+
+      {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+
+      {devices.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
+          {devices.map((d) => (
+            <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-[13.5px]">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{d.name}</p>
+                <p className="text-[12.5px] text-ink-3">
+                  {d.online ? `Juda hua${d.browser ? ` (${d.browser})` : ""}` : d.last_seen ? `Offline, aakhri baar ${timeAgo(d.last_seen)}` : "Abhi tak juda nahi"}
+                  {admin && d.user_email ? `, ${d.user_email}` : ""}
+                </p>
+              </div>
+              <button aria-label={`Remove ${d.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(d)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-4">
+        {google ? (
+          <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
+            <Plus size={16} /> Chrome jodo
+          </button>
+        ) : (
+          <p className="text-[13px] text-ink-3">Chrome jodne ke liye Google se login karo (password login se nahi judta).</p>
+        )}
+      </div>
+      {adding && <AddChromeDialog onClose={() => { setAdding(false); load(); }} />}
+    </div>
+  );
+}
+
+function AddChromeDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState("Office Chrome");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [key, setKey] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await post<{ id: string; name: string; key: string }>("/api/chrome/devices", { name });
+      setKey(r.key);
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (key) {
+    return (
+      <Dialog title="Chrome ki key" onClose={onClose}>
+        <p className="text-[13.5px] text-ink-2">Ye key sirf abhi dikhegi. Copy karke extension ke popup mein paste karo, phir Save dabao.</p>
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
+          <code className="min-w-0 flex-1 break-all text-[12.5px]">{key}</code>
+          <button
+            className={`${btnGhost} inline-flex flex-none items-center gap-1.5`}
+            onClick={() => navigator.clipboard.writeText(key).then(() => setCopied(true))}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+        <p className="mt-3 text-[13px] text-ink-3">Key ko password ki tarah rakho. Popup mein &ldquo;Juda hua&rdquo; dikhe to tayyar.</p>
+        <div className="mt-6 flex justify-end">
+          <button className={btnPrimary} onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title="Chrome jodo" onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+          Naam (kaunsa computer)
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} />
+        </label>
+        {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" className={btnGhost} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className={btnPrimary} disabled={busy}>
+            {busy ? "Ban rahi hai..." : "Key banao"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function AddPcDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);

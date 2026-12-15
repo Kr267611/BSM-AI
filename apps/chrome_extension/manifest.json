@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "BSM AI",
+  "version": "1.0.0",
+  "description": "BSM AI ko aapke Chrome mein site kholne, padhne aur chalane deta hai. Har pakke kaam se pehle chat mein poochhta hai.",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabs", "tabGroups", "scripting", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "BSM AI", "default_popup": "popup.html" }
+}

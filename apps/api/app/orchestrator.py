@@ -8,13 +8,14 @@ which is what "Show steps" displays.
 """
 
 import asyncio
+import json
 import re
 import time
 import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import attached_sheets, catalog, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
+from . import attached_sheets, catalog, chrome_link, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS)
 from .errors import ToolInputError
@@ -133,6 +134,9 @@ def _bot_section(bot: dict) -> str:
 
 
 def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
+    chrome_line = chrome_link.summary(name, args)
+    if chrome_line:
+        return chrome_line
     if name == "sheet_edit_apply" and card:
         return f"Google Sheet '{card['spreadsheet']}' › {card['tab']} mein {card['count']} badlaav honge"
     if name == "mydrive_sheet_edit_apply" and card:
@@ -163,6 +167,8 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     sheet_edit.RUN.set({"run_id": uuid.uuid4().hex[:12], "previews": 0})
     screen = office_pc.new_session()  # filled in when the user approves screen control of an office PC
     office_pc.SCREEN.set(screen)
+    chrome = chrome_link.new_session()  # filled in when the user approves chrome_start
+    chrome_link.SESSION.set(chrome)
     started = time.monotonic()
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0
     models_used: list[str] = []
@@ -211,9 +217,10 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     while True:
         # A screen session needs more room: every step carries a screenshot.
         on_screen = bool(screen["device"])
-        step_limit = SCREEN_MAX_STEPS if on_screen else MAX_STEPS
-        time_limit = SCREEN_MAX_SECONDS if on_screen else MAX_SECONDS
-        cost_limit = SCREEN_MAX_COST_INR if on_screen else MAX_COST_INR_PER_RUN
+        long_run = on_screen or bool(chrome["device"])
+        step_limit = SCREEN_MAX_STEPS if long_run else MAX_STEPS
+        time_limit = SCREEN_MAX_SECONDS if long_run else MAX_SECONDS
+        cost_limit = SCREEN_MAX_COST_INR if long_run else MAX_COST_INR_PER_RUN
         if steps >= step_limit:
             final_text = f"Main {step_limit} steps ki limit tak pahunch gaya. Sawaal ko chhota karke dobara puchho."
             break
@@ -357,9 +364,19 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 out = await tool.call(args)
                 n = tools.rows_read(out)
                 rows_read += n
+                ms = round((time.perf_counter() - t0) * 1000)
+                if isinstance(out, dict) and out.get("image"):  # a picture (Chrome screenshot): an image block
+                    pic = out["image"]
+                    shown = {"screenshot": f"{out.get('width')}x{out.get('height')}"}
+                    content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": pic}},
+                               {"type": "text", "text": json.dumps(shown)}]
+                    results.append({"id": call.id, "name": call.name, "content": content, "is_error": False})
+                    yield {"type": "tool_result", "id": call.id, "ok": True, "result": shown, "ms": ms}
+                    yield {"type": "screen", "step": steps, "pc": "Chrome",
+                           "image": "data:image/jpeg;base64," + (out.get("thumb") or pic)}
+                    continue
                 results.append({"id": call.id, "name": call.name, "content": tools.for_model(out), "is_error": False})
-                yield {"type": "tool_result", "id": call.id, "ok": True, "result": out, "rows": n,
-                       "ms": round((time.perf_counter() - t0) * 1000)}
+                yield {"type": "tool_result", "id": call.id, "ok": True, "result": out, "rows": n, "ms": ms}
             except tools.ToolInputError as e:
                 results.append({"id": call.id, "name": call.name, "content": str(e), "is_error": True})
                 yield {"type": "tool_result", "id": call.id, "ok": False, "error": str(e)}

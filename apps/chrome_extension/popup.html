@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 14px; color: #1f2937; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p { margin: 4px 0 10px; color: #4b5563; }
+  label { display: block; font-weight: 600; margin: 10px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+  button { margin-top: 12px; padding: 7px 12px; border: 0; border-radius: 6px; font: 600 13px system-ui; cursor: pointer; }
+  #save { background: #1d3a8a; color: #fff; }
+  #stop { background: #b91c1c; color: #fff; width: 100%; }
+  #status { font-weight: 600; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1>BSM AI</h1>
+  <p>Haal: <span id="status">…</span></p>
+  <button id="stop" class="hidden">Stop: BSM AI ko abhi roko</button>
+  <label for="key">Key (Connectors page se)</label>
+  <input id="key" type="password" placeholder="bsmcr_…" autocomplete="off">
+  <label for="server">Server</label>
+  <input id="server" type="url">
+  <button id="save">Save karke jodo</button>
+  <script src="popup.js"></script>
+</body>
+</html>

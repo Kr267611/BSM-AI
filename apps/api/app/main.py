@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, db, drive_edit, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, chrome_link, db, drive_edit, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -42,6 +42,7 @@ async def lifespan(_: FastAPI):
     seed.build()
     store.init()
     office_pc.init()
+    chrome_link.init()
     tracing.init()
     evals.init()
     evals.mark_stale()
@@ -904,7 +905,9 @@ def plugins():
 
 
 @app.patch("/api/plugins/{pid}")
-def toggle_plugin(pid: str, body: ModelToggle):
+def toggle_plugin(pid: str, body: ModelToggle, request: Request):
+    if pid == "chrome":  # AI in people's own Chrome: only an admin decides
+        _admin(request)
     p = store.rows("SELECT status FROM plugins WHERE id=%s", (pid,))
     if not p:
         raise HTTPException(404, "Connector not found")
@@ -971,6 +974,42 @@ async def pc_connect(ws: WebSocket):
         await ws.close(code=office_pc.REVOKED)
         return
     await office_pc.serve(ws, device)
+
+
+# ---- Chrome extension (apps/chrome_extension) ---------------------------------
+
+class ChromeDeviceIn(BaseModel):
+    name: str = "Chrome"
+
+
+@app.post("/api/chrome/devices")
+def add_chrome(body: ChromeDeviceIn, request: Request):
+    """Pair this person's Chrome. The key is shown only in this reply."""
+    user = _user(request)
+    if not user:
+        raise HTTPException(400, "Chrome jodne ke liye Google se login karo.")
+    return chrome_link.create_device(user, body.name)
+
+
+@app.get("/api/chrome/devices")
+def chrome_devices(request: Request):
+    user = _user(request)
+    return chrome_link.list_devices(None if user and auth.is_admin(user) else user) if user else []
+
+
+@app.delete("/api/chrome/devices/{device_id}")
+async def remove_chrome(device_id: str, request: Request):
+    user = _user(request)
+    if not user or not await asyncio.to_thread(chrome_link.revoke_device, device_id, None if auth.is_admin(user) else user):
+        raise HTTPException(404, "Chrome not found")
+    await chrome_link.disconnect(device_id)
+    return {"ok": True}
+
+
+@app.websocket("/api/chrome/connect")
+async def chrome_connect(ws: WebSocket):
+    """The extension dials in here; its key comes in the first message."""
+    await chrome_link.serve(ws)
 
 
 # ---- MCP servers (added from the Plugins page) ------------------------------

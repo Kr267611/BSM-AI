@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import attached_sheets, db, drive_edit, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
+from . import attached_sheets, chrome_link, db, drive_edit, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -359,7 +359,7 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = [*MYDRIVE_TOOLS.values(), *DRIVE_EDIT_TOOLS.values()] if has_drive else []
     return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
-                             *office_pc.agent_tools()]
+                             *office_pc.agent_tools(), *chrome_link.agent_tools(user_email)]
             if t.plugin is None or t.plugin in enabled]
 
 
