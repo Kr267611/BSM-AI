@@ -40,7 +40,8 @@ USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"  # create new sheets; touches only files the app made
-SCOPES = f"openid email profile {DRIVE_SCOPE} {FILE_SCOPE}"
+EDIT_SCOPE = "https://www.googleapis.com/auth/drive"  # rename / move / Trash / edit the person's own files
+SCOPES = f"openid email profile {DRIVE_SCOPE} {FILE_SCOPE} {EDIT_SCOPE}"
 STATE_MAX_AGE = 15 * 60
 STATE_COOKIE = "bsm_oauth"
 TIMEOUT = 20
@@ -218,6 +219,12 @@ def can_create_files(email: str) -> bool:
     """Signed in with Google and allowed the app to make new files (older sign-ins lack it)."""
     u = get_user(email)
     return bool(u and u.get("refresh_token") and FILE_SCOPE in (u.get("scope") or "").split())
+
+
+def can_edit_drive(email: str) -> bool:
+    """Signed in with Google and allowed the app to change their Drive files (older sign-ins lack it)."""
+    u = get_user(email)
+    return bool(u and u.get("refresh_token") and EDIT_SCOPE in (u.get("scope") or "").split())
 
 
 def access_token(email: str) -> str:

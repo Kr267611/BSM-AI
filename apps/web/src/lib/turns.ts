@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentFile, Provider, RunSummary, SheetCard, SheetMade, SqlResult } from "./api";
+import type { AgentEvent, AgentFile, DriveCard, Provider, RunSummary, SheetCard, SheetMade, SqlResult } from "./api";
 
 export type LlmStep = {
   kind: "llm";
@@ -33,7 +33,7 @@ export type ApprovalStep = {
   tool: string;
   input: Record<string, unknown>;
   summary: string;
-  card?: SheetCard | null;
+  card?: SheetCard | DriveCard | null;
   decision?: string;
 };
 

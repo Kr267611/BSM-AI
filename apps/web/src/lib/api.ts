@@ -179,7 +179,7 @@ export type AgentEvent =
   | { type: "llm"; step: number; model: string; thinking: string; text: string; input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: number; notes: string[] }
   | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown>; needs_approval: boolean }
   | { type: "tool_result"; id: string; ok: boolean; result?: Record<string, unknown>; rows?: number; ms?: number; error?: string }
-  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | null }
+  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | DriveCard | null }
   | { type: "approval_result"; approval_id: string; decision: string }
   | { type: "file"; step: number; file_id: string; name: string; mime: string }
   | { type: "screen"; step: number; pc?: string; image?: string }
@@ -198,6 +198,39 @@ export type SheetCardRow = {
   after: string;
 };
 export type SheetCard = { plan_id: string; spreadsheet: string; tab: string; rows: SheetCardRow[]; count: number; warnings: string[] };
+/** One file action on a Drive approval card (rename / move / Trash / restore / Doc text). */
+export type DriveCardRow = {
+  file_id: string;
+  file: string;
+  kind: string;
+  action: string;
+  label: string;
+  before: string;
+  after: string;
+  count?: number | null;
+  link: string;
+};
+export type DriveCard = { kind: "drive"; plan_id: string; count: number; actions: DriveCardRow[] };
+export type DriveChange = {
+  id: string;
+  plan_id: string;
+  user_email: string;
+  file_id: string;
+  file_name: string;
+  action: string;
+  label: string;
+  kind: string;
+  before: string;
+  after: string;
+  link: string;
+  at: number;
+  undone_at: number | null;
+  undoable: boolean;
+};
+
+export function undoDrivePlan(planId: string) {
+  return post<SheetUndoResult>(`/api/drive-changes/${planId}/undo`, {});
+}
 export type SheetChange = {
   id: string;
   plan_id: string;

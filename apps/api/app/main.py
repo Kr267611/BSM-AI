@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, db, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, db, drive_edit, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -331,10 +331,38 @@ async def undo_sheet_change(plan_id: str, request: Request):
     refused = sheet_edit.can_write(user)
     if refused:
         raise HTTPException(403, refused)
-    plan = store.rows("SELECT user_email FROM sheet_plans WHERE plan_id=%s", (plan_id,))
+    plan = store.rows("SELECT user_email, source FROM sheet_plans WHERE plan_id=%s", (plan_id,))
     if not plan or (plan[0]["user_email"] != user and not auth.is_admin(user)):
         raise HTTPException(404, "Ye badlaav nahi mila")
+    if plan[0]["source"] == "mine":  # the person's own Drive: only they can undo it, with their own access
+        if plan[0]["user_email"] != user:
+            raise HTTPException(404, "Ye badlaav nahi mila")
+        return await sheet_edit.undo(plan_id, drive_edit.UserSheetIO(user), user)
     return await sheet_edit.undo(plan_id, sheet_edit.IO, user)
+
+
+@app.get("/api/drive-changes")
+def drive_changes(request: Request):
+    """File changes (rename / move / Trash / Doc text) made through the agent: your own, or everyone's for admins."""
+    user = _user(request)
+    who = "" if auth.is_admin(user) else "WHERE user_email=%s"
+    rows = store.rows(f"SELECT * FROM drive_changes {who} ORDER BY at DESC, id LIMIT 200", () if not who else (user,))
+    out = []
+    for r in rows:
+        d = json.loads(r.pop("detail") or "{}")
+        out.append({**r, "label": d.get("label"), "kind": d.get("kind"), "before": d.get("before"),
+                    "after": d.get("after"), "link": d.get("link"),
+                    "undoable": r["action"] not in drive_edit.DOC_ACTIONS})
+    return out
+
+
+@app.post("/api/drive-changes/{plan_id}/undo")
+def undo_drive_change(plan_id: str, request: Request):
+    user = _user(request)
+    out = drive_edit.undo(plan_id, user)
+    if out["status"] == "missing":
+        raise HTTPException(404, "Ye badlaav nahi mila")
+    return out
 
 
 FILE_DOWNLOAD_TIMEOUT = 60  # seconds

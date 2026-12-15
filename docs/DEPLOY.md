@@ -64,16 +64,20 @@ Kaise kaam karta hai:
 
 ## 5. Sign in with Google (har insaan ki apni Drive)
 
-Isse har employee apne company Google account se login karta hai, aur AI **sirf wahi files padh sakta hai jo us insaan ko Drive mein khulti hain**. Sirf padhna (read-only), kuch badal ya delete nahi kar sakta. Har insaan ko sirf apni chats dikhti hain. Password wala login backup ke liye rehta hai.
+Isse har employee apne company Google account se login karta hai, aur AI **sirf wahi files padh sakta hai jo us insaan ko Drive mein khulti hain**. Badlaav (naam, folder, Trash, Sheet/Doc ka content) sirf user ke approval card ke baad, aur file kabhi pakki delete nahi hoti. Har insaan ko sirf apni chats dikhti hain. Password wala login backup ke liye rehta hai.
 
 Google Cloud mein usi project mein (`bsm-ai`), company ke Google Workspace admin wale account se:
 
 1. **APIs & Services → OAuth consent screen** (ya "Google Auth Platform → Branding"):
    - User type: **Internal** (sirf `@bhaskarsilkmills.in` wale log; Google verification ki zarurat nahi).
    - App name `BSM AI`, support email company ka. Save.
-2. **Data access → Add or remove scopes** → `.../auth/drive.readonly` aur `.../auth/drive.file` dono tick karo → Update → Save.
+2. **Data access → Add or remove scopes** → filter box mein ye teeno scopes tick karo (ya neeche "Manually add scopes" mein poori line paste karke **Add to table**) → Update → Save:
+   - `https://www.googleapis.com/auth/drive.readonly`: files padhna.
+   - `https://www.googleapis.com/auth/drive.file`: AI nayi Google Sheet banaye.
+   - `https://www.googleapis.com/auth/drive`: **Drive edit**: AI user ki files ka naam, folder, Trash aur apni Sheet/Doc ka content badle. Har badlaav se pehle chat mein approval card aata hai; pakka delete aur sharing kabhi nahi. Band karna ho to Connectors page pe "Drive edit" switch off karo.
+   - **APIs & Services → Library** mein **Google Sheets API**, **Google Drive API** aur **Google Docs API** teeno "Enabled" hone chahiye (Docs API ke bina Doc ka text nahi badlega).
    - `drive.file` se AI user ki Drive mein **nayi** Google Sheet bana sakta hai (reports, "Google Sheet" button, Claude ki Excel ko Sheet mein kholna). Is permission se app sirf apni banayi files chhu sakti hai, baaki Drive nahi.
-   - Ye scope baad mein joda hai, isliye jo log pehle se login hain unhe ek baar dobara "Sign in with Google" karna hoga. Sheet banate waqt chat khud "Google se login karo" ka button dikhata hai.
+   - Ye scopes baad mein jode hain, isliye jo log pehle se login hain unhe ek baar dobara "Sign in with Google" karna hoga. Sheet banate waqt chat khud "Google se login karo" ka button dikhata hai.
 3. **Clients** (ya **Credentials → Create credentials → OAuth client ID**):
    - Application type: **Web application**, naam `BSM AI web`.
    - **Authorized redirect URIs** mein ye daalo:

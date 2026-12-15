@@ -33,7 +33,7 @@ type Icon = typeof Plug;
 const MAIN: { href: string; label: string; icon: Icon }[] = [
   { href: "/plugins", label: "Connectors", icon: Plug },
   { href: "/skills", label: "Skills", icon: BookOpen },
-  { href: "/sheet-changes", label: "Sheet changes", icon: History },
+  { href: "/sheet-changes", label: "Drive changes", icon: History },
   { href: "/artifacts", label: "Saved reports", icon: Table2 },
 ];
 

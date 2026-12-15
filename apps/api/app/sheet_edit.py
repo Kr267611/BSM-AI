@@ -173,7 +173,8 @@ def _rows_line(cells: list[dict]) -> str:
 
 # ---- preview ----------------------------------------------------------------
 
-async def preview(args: dict, io: SheetIO, user_email: str = "") -> dict:
+async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "shared") -> dict:
+    """source: "shared" (company folder, service account) or "mine" (the person's own Drive)."""
     run = RUN.get()
     if run is None:
         run = {"run_id": "", "previews": 0}
@@ -227,11 +228,11 @@ async def preview(args: dict, io: SheetIO, user_email: str = "") -> dict:
     body = json.dumps(cell_dicts, ensure_ascii=False)
     now = time.time()
     store.execute("INSERT INTO sheet_plans (plan_id, run_id, user_email, spreadsheet_id, spreadsheet_name, tab, "
-                  "cells, warnings, plan_hash, status, created_at, expires_at, receipt) "
-                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,NULL)",
+                  "cells, warnings, plan_hash, status, created_at, expires_at, receipt, source) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,NULL,%s)",
                   (plan_id, run["run_id"], user_email or "", sheet["id"], sheet["name"], tab, body,
                    json.dumps(warnings, ensure_ascii=False), hashlib.sha256(body.encode()).hexdigest(), now,
-                   now + PLAN_TTL))
+                   now + PLAN_TTL, source))
     return {"status": "ready", "plan_id": plan_id, "spreadsheet": sheet["name"], "tab": tab, "rows": cell_dicts,
             "count": len(cells), "warnings": warnings, "steps": steps,
             "next": "Ab sheet_edit_apply ko ye plan_id do; user card dekh ke approve karega."}
@@ -259,12 +260,14 @@ def _ended(p: dict) -> dict:
     return {"status": status, "message": MESSAGES.get(status, status), "steps": [MESSAGES.get(status, status)]}
 
 
-async def apply(args: dict, io: SheetIO, user_email: str) -> dict:
+async def apply(args: dict, io: SheetIO, user_email: str, source: str = "shared") -> dict:
     plan_id = str(args.get("plan_id") or "")
     refused = can_write(user_email)
     if refused:
         return {"status": "not_allowed", "message": refused, "steps": [refused]}
     p = _plan(plan_id)
+    if p and (p.get("source") or "shared") != source:  # a plan is written only where it was made
+        p = None
     if not p:
         return {"status": "missing", "message": MESSAGES["missing"], "steps": [MESSAGES["missing"]]}
     now = time.time()
@@ -317,7 +320,8 @@ async def apply(args: dict, io: SheetIO, user_email: str) -> dict:
                "errors": errors, "change_ids": [r[0] for r in rows], "steps": steps,
                "undo": "Galat laga to Sheet changes page se Undo karo."}
     _set_status(plan_id, "applied", receipt)
-    _after_write(sid)
+    if source == "shared":
+        _after_write(sid)
     return receipt
 
 

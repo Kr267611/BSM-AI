@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { Undo2 } from "lucide-react";
-import { undoSheetPlan } from "@/lib/api";
+import { undoDrivePlan, undoSheetPlan } from "@/lib/api";
 import type { Turn } from "@/lib/turns";
 
-/** Undo for a sheet edit, by plan id. Shows the result in place. */
-export function UndoPlanButton({ planId, done = false }: { planId: string; done?: boolean }) {
+/** Undo for a sheet edit or a Drive file change, by plan id. Shows the result in place. */
+export function UndoPlanButton({ planId, done = false, drive = false }: { planId: string; done?: boolean; drive?: boolean }) {
   const [state, setState] = useState<"idle" | "busy" | "done">(done ? "done" : "idle");
   const [note, setNote] = useState("");
 
@@ -14,10 +14,10 @@ export function UndoPlanButton({ planId, done = false }: { planId: string; done?
     setState("busy");
     setNote("");
     try {
-      const r = await undoSheetPlan(planId);
+      const r = await (drive ? undoDrivePlan : undoSheetPlan)(planId);
       if (r.status === "applied") {
         setState("done");
-        setNote(`Undo hua: ${r.undone ?? 0} cells wapas`);
+        setNote(drive ? `Undo hua: ${r.undone ?? 0} files wapas` : `Undo hua: ${r.undone ?? 0} cells wapas`);
       } else {
         setState("idle");
         setNote(r.message || "Undo nahi hua");
@@ -45,9 +45,20 @@ export function UndoPlanButton({ planId, done = false }: { planId: string; done?
 /** Under an answer that wrote to a sheet: what was written, with Undo. */
 export function SheetUndo({ turn }: { turn: Turn }) {
   const applied = turn.steps.filter(
-    (s) => s.kind === "tool" && s.name === "sheet_edit_apply" && s.result?.status === "applied" && typeof s.result?.plan_id === "string",
+    (s) =>
+      s.kind === "tool" &&
+      (s.name === "sheet_edit_apply" || s.name === "mydrive_sheet_edit_apply") &&
+      s.result?.status === "applied" &&
+      typeof s.result?.plan_id === "string",
   );
-  if (!applied.length) return null;
+  const files = turn.steps.filter(
+    (s) =>
+      s.kind === "tool" &&
+      s.name === "mydrive_change_apply" &&
+      (s.result?.status === "applied" || s.result?.status === "partial") &&
+      typeof s.result?.plan_id === "string",
+  );
+  if (!applied.length && !files.length) return null;
   return (
     <div className="mt-2 space-y-1.5">
       {applied.map((s) => {
@@ -60,6 +71,15 @@ export function SheetUndo({ turn }: { turn: Turn }) {
               {errors.length > 0 && <span className="text-bad"> {errors.map((e) => `${e.cell}: ${e.value}`).join(", ")}</span>}
             </span>
             <UndoPlanButton planId={String(r.plan_id)} />
+          </div>
+        );
+      })}
+      {files.map((s) => {
+        const r = (s.kind === "tool" ? s.result : undefined) ?? {};
+        return (
+          <div key={String(r.plan_id)} className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+            <span>Google Drive mein {String(r.done ?? 0)} kaam hue.</span>
+            <UndoPlanButton planId={String(r.plan_id)} drive />
           </div>
         );
       })}

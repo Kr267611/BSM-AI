@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import attached_sheets, db, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
+from . import attached_sheets, db, drive_edit, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -279,6 +279,77 @@ SHEET_TOOLS: dict[str, Tool] = {
 }
 
 
+def _me() -> str:
+    return google_login.CURRENT_USER.get() or ""
+
+
+async def _my_sheet_preview(args: dict) -> dict:
+    refused = drive_edit.can_edit(_me())
+    if refused:
+        return {"status": "not_allowed", "message": refused, "steps": [refused]}
+    return await sheet_edit.preview(args, drive_edit.UserSheetIO(_me()), _me(), source="mine")
+
+
+async def _my_sheet_apply(args: dict) -> dict:
+    return await sheet_edit.apply(args, drive_edit.UserSheetIO(_me()), _me(), source="mine")
+
+
+_ACTION = {"type": "object", "properties": {
+    "action": {"type": "string", "enum": list(drive_edit.ACTIONS),
+               "description": "rename=naam badlo, move=doosre folder mein, trash=hatao (Trash mein, pakka delete "
+                              "kabhi nahi), restore=Trash se wapas, doc_replace=Google Doc mein text badlo, "
+                              "doc_append=Google Doc ke end mein text jodo"},
+    "file": {"type": "string", "description": "File ka poora naam, id ya link"},
+    "new_name": {"type": "string", "description": "rename: naya naam"},
+    "folder": {"type": "string", "description": "move: folder ka naam, id ya link ('My Drive' bhi chalega)"},
+    "find": {"type": "string", "description": "doc_replace: Doc mein kaunsa text dhoondhna hai (exact)"},
+    "replace": {"type": "string", "description": "doc_replace: uski jagah kya likhna hai"},
+    "text": {"type": "string", "description": "doc_append: end mein jodne wala text"}},
+    "required": ["action", "file"]}
+
+DRIVE_EDIT_TOOLS: dict[str, Tool] = {
+    "mydrive_change_preview": Tool(ToolSpec(
+        "mydrive_change_preview",
+        "User ki apni Google Drive ki files badalne ka plan banao (kuch badalta nahi): naam, folder, Trash, Trash se "
+        "wapas, Google Doc ka text. Pakka delete aur sharing kabhi nahi. 'needs_input' aaye to options dekh ke user "
+        "se poochho ya sahi naam/id se dobara chalao. 'ready' ho to plan_id mydrive_change_apply ko do.",
+        {"type": "object", "properties": {"actions": {"type": "array", "items": _ACTION, "minItems": 1,
+                                                      "maxItems": drive_edit.MAX_ACTIONS}},
+         "required": ["actions"], "additionalProperties": False}),
+        run=lambda a: drive_edit.preview(a, _me()), plugin="drive_edit"),
+    "mydrive_change_apply": Tool(ToolSpec(
+        "mydrive_change_apply",
+        "mydrive_change_preview ka plan chalao. User ko card dikhta hai; wo approve kare tabhi file badalti hai.",
+        {"type": "object", "properties": {"plan_id": {"type": "string"}}, "required": ["plan_id"],
+         "additionalProperties": False}),
+        run=lambda a: drive_edit.apply(a, _me()), needs_approval=True, plugin="drive_edit",
+        card=lambda a: drive_edit.card(str(a.get("plan_id") or ""), _me()), fixed_input=True,
+        precheck=lambda a: drive_edit.can_edit(_me()),
+        on_reject=lambda a: drive_edit.reject(str(a.get("plan_id") or ""))),
+    "mydrive_sheet_edit_preview": Tool(ToolSpec(
+        "mydrive_sheet_edit_preview",
+        "User ki APNI Drive ki Google Sheet mein badlaav ka plan banao (kuch likhta nahi). Company ke shared folder ki "
+        "sheet ho to sheet_edit_preview use karo. Sheet ke naam, rows aur columns mein likho; cell address mat do. "
+        "'ready' ho to plan_id mydrive_sheet_edit_apply ko do.",
+        {"type": "object", "properties": {
+            "spreadsheet": {"type": "string", "description": "Sheet ka naam, id ya link"},
+            "tab": {"type": "string", "description": "Tab ka naam (khaali = pehla tab)"},
+            "header_row": {"type": "integer", "description": "Headings kis row mein hain (default 1)"},
+            "changes": {"type": "array", "items": _CHANGE}},
+         "required": ["spreadsheet", "changes"], "additionalProperties": False}),
+        run=None, arun=_my_sheet_preview, plugin="drive_edit"),
+    "mydrive_sheet_edit_apply": Tool(ToolSpec(
+        "mydrive_sheet_edit_apply",
+        "mydrive_sheet_edit_preview ka plan sheet mein likho. User card dekh ke approve kare tabhi likha jaata hai.",
+        {"type": "object", "properties": {"plan_id": {"type": "string"}}, "required": ["plan_id"],
+         "additionalProperties": False}),
+        run=None, arun=_my_sheet_apply, needs_approval=True, plugin="drive_edit",
+        card=lambda a: sheet_edit.card(str(a.get("plan_id") or "")), fixed_input=True,
+        precheck=lambda a: drive_edit.can_edit(_me()),
+        on_reject=lambda a: sheet_edit.reject(str(a.get("plan_id") or ""))),
+}
+
+
 def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> list[Tool]:
     """Tools of enabled plugins; `plugins` (a bot's list) narrows it further.
     A person signed in with Google also gets read-only tools for their own Drive."""
@@ -286,7 +357,7 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
     if plugins is not None:
         enabled &= set(plugins)
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
-    own = list(MYDRIVE_TOOLS.values()) if has_drive else []
+    own = [*MYDRIVE_TOOLS.values(), *DRIVE_EDIT_TOOLS.values()] if has_drive else []
     return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
                              *office_pc.agent_tools()]
             if t.plugin is None or t.plugin in enabled]

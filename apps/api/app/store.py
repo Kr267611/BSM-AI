@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS files (file_id TEXT PRIMARY KEY, conversation_id TEXT
 CREATE TABLE IF NOT EXISTS sheet_plans (plan_id TEXT PRIMARY KEY, run_id TEXT, user_email TEXT,
     spreadsheet_id TEXT, spreadsheet_name TEXT, tab TEXT, cells TEXT, warnings TEXT, plan_hash TEXT, status TEXT,
     created_at DOUBLE PRECISION, expires_at DOUBLE PRECISION, receipt TEXT);
+ALTER TABLE sheet_plans ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'shared';
+CREATE TABLE IF NOT EXISTS drive_plans (plan_id TEXT PRIMARY KEY, run_id TEXT, user_email TEXT, actions TEXT,
+    status TEXT, created_at DOUBLE PRECISION, expires_at DOUBLE PRECISION, receipt TEXT);
+CREATE TABLE IF NOT EXISTS drive_changes (id TEXT PRIMARY KEY, plan_id TEXT, user_email TEXT, file_id TEXT,
+    file_name TEXT, action TEXT, detail TEXT, at DOUBLE PRECISION, undone_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS sheet_changes (id TEXT PRIMARY KEY, plan_id TEXT, run_id TEXT, user_email TEXT,
     spreadsheet_id TEXT, tab TEXT, cell TEXT, before_value TEXT, before_formula TEXT, after TEXT,
     at DOUBLE PRECISION, undone_at DOUBLE PRECISION, undo_of TEXT);
@@ -65,7 +70,8 @@ ALTER TABLE conversation_sheets ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DE
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
-              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes", "conversation_sheets", "sheets_made"}
+              "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes", "conversation_sheets", "sheets_made",
+              "drive_plans", "drive_changes"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",
@@ -74,6 +80,10 @@ PLUGINS = [
      "connected", 1, ["docs_search"], []),
     ("whatsapp", "WhatsApp Business", "Reminders and alerts on the phone. Asks you before sending.", "Messaging",
      "demo", 1, ["wa_send"], ["wa_send"]),
+    ("drive_edit", "Drive edit", "AI aapki Google Drive ki files ka naam, folder, Trash aur apni Sheets/Docs ka "
+     "content badal sake. Har badlaav se pehle poochhta hai; pakka delete kabhi nahi.", "Data", "connected", 1,
+     ["mydrive_change_preview", "mydrive_change_apply", "mydrive_sheet_edit_preview", "mydrive_sheet_edit_apply"],
+     ["mydrive_change_apply", "mydrive_sheet_edit_apply"]),
     ("database", "Company software", "FMS-BSM, visitor management and the inventory app.", "Data",
      "not_connected", 0, [], []),
     ("file_export", "Tally and Excel exports", "Files exported from Tally and other software.", "Data",

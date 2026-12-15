@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { post } from "@/lib/api";
-import type { SheetCard } from "@/lib/api";
+import type { DriveCard, SheetCard } from "@/lib/api";
 import type { ApprovalStep } from "@/lib/turns";
 
 export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
@@ -44,7 +44,9 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
         </ul>
       )}
 
-      {approval.card ? (
+      {approval.card && "kind" in approval.card ? (
+        <DriveCardTable card={approval.card} />
+      ) : approval.card ? (
         <SheetCardTable card={approval.card} />
       ) : approval.tool === "wa_send" ? (
         <label className="mt-3 block text-[12.5px] text-ink-2">
@@ -81,6 +83,49 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
         </button>
       </div>
     </section>
+  );
+}
+
+/** Exactly the files that will change, and how. Nothing is deleted for good: "Trash" can be undone. */
+function DriveCardTable({ card }: { card: DriveCard }) {
+  return (
+    <div className="mt-3">
+      <p className="text-[12.5px] text-ink-2">Aapki Google Drive: {card.count} kaam</p>
+      <div className="scroll-thin mt-2 max-h-72 overflow-auto rounded-lg border border-line bg-surface">
+        <table className="w-full text-left text-[13px]">
+          <thead className="sticky top-0 bg-paper text-[12px] text-ink-3">
+            <tr>
+              <th className="px-3 py-1.5 font-medium">File</th>
+              <th className="px-3 py-1.5 font-medium">Kaam</th>
+              <th className="px-3 py-1.5 font-medium">Pehle</th>
+              <th className="px-3 py-1.5 font-medium">Baad</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {card.actions.map((a) => (
+              <tr key={a.file_id}>
+                <td className="px-3 py-1.5">
+                  {a.link ? (
+                    <a href={a.link} target="_blank" rel="noreferrer" className="text-indigo underline-offset-2 hover:underline">
+                      {a.file}
+                    </a>
+                  ) : (
+                    a.file
+                  )}
+                  <span className="ml-1.5 text-[11.5px] text-ink-3">{a.kind}</span>
+                </td>
+                <td className="px-3 py-1.5">
+                  {a.label}
+                  {a.count ? <span className="text-ink-3"> ({a.count} jagah)</span> : null}
+                </td>
+                <td className="px-3 py-1.5 text-ink-3 line-through decoration-ink-3/40">{a.before}</td>
+                <td className="whitespace-pre-wrap px-3 py-1.5 text-ink">{a.after || "(khaali)"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

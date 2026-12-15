@@ -135,6 +135,10 @@ def _bot_section(bot: dict) -> str:
 def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
     if name == "sheet_edit_apply" and card:
         return f"Google Sheet '{card['spreadsheet']}' › {card['tab']} mein {card['count']} badlaav honge"
+    if name == "mydrive_sheet_edit_apply" and card:
+        return f"Aapki Google Sheet '{card['spreadsheet']}' › {card['tab']} mein {card['count']} badlaav honge"
+    if name == "mydrive_change_apply" and card:
+        return f"Aapki Google Drive mein {card['count']} file badlaav honge"
     if name == "wa_send":
         to = args.get("to") or []
         return f"WhatsApp message {len(to)} logon ko jaayega: {', '.join(map(str, to[:6]))}"
