@@ -346,3 +346,14 @@ def test_first_run_without_a_window_stops_with_a_clear_error(tmp_path):
     with pytest.raises(c.ConnectorError):
         c.first_run_config(tmp_path / "config.toml", ask=no_console, pc_name="PC")
     assert not (tmp_path / "config.toml").exists()
+
+
+def test_zip_bytes_do_not_depend_on_the_os(monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_zip", Path(__file__).resolve().parents[1] / "make-zip.py")
+    mz = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mz)
+    monkeypatch.setattr(sys, "platform", "win32")
+    on_windows = mz.build()
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert mz.build() == on_windows  # CI builds on Linux, people on Windows

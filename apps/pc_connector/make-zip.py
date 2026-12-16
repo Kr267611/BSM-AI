@@ -21,6 +21,7 @@ def build() -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
         for name in FILES:
             info = zipfile.ZipInfo(FOLDER + name, date_time=(2026, 12, 16, 0, 0, 0))
+            info.create_system = 3  # fixed: Python picks 0 on Windows and 3 elsewhere
             info.external_attr = 0o644 << 16
             z.writestr(info, _data(name))
     return buf.getvalue()
