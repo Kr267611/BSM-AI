@@ -316,7 +316,7 @@ def create(email: str, title: str, tabs: list[dict], conversation_id: str = "") 
     _ready(email)
     title = re.sub(r"\s+", " ", str(title or "")).strip()[:100] or "BSM AI report"
     built = build_tabs(tabs)
-    body = {"properties": {"title": title, "locale": "en_IN"},
+    body = {"properties": {"title": title},  # no locale: Google refuses "en_IN"; formats set ₹ and dates
             "sheets": [{"properties": {"title": t["name"], "gridProperties": {
                 "rowCount": max(len(t["rows"]) + 1, max([f[0] + 1 for f in t["formulas"]] or [0]), 2),
                 "columnCount": max(len(t["columns"]), max([f[1] + 1 for f in t["formulas"]] or [0])),

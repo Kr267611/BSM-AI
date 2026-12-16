@@ -82,6 +82,14 @@ def test_create_builds_formatted_sheet(google):
     assert all(c["email"] == USER for c in google)
 
 
+def test_new_sheet_sends_no_locale_google_rejects(google):
+    # Google answered 'Unsupported locale: en_IN' and refused the sheet; leave it to the account's own setting.
+    # Rupee, lakh commas and dd-mm-yyyy come from the cell formats, not the locale.
+    gsheets.create(USER, "Wiki", [{"name": "A", "columns": ["x"], "rows": [["1"]]}])
+    made = next(c["json"] for c in google if c["url"].endswith("/spreadsheets"))
+    assert "locale" not in made["properties"]
+
+
 def test_formulas_and_limits(google):
     gsheets.create(USER, "Bill", [{"name": "Items", "columns": ["Qty", "Rate", "Amount"],
                                    "rows": [[1, 10, None], [2, 20, None], [3, 30, None]],
