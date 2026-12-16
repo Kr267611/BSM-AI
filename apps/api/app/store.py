@@ -89,6 +89,9 @@ PLUGINS = [
      "connected", 0, ["chrome_start", "chrome_open", "chrome_read", "chrome_click", "chrome_type", "chrome_select",
                       "chrome_scroll", "chrome_key", "chrome_screenshot", "chrome_final_click"],
      ["chrome_start", "chrome_final_click"]),
+    ("computer", "Computer control", "Staff apna PC jod ke BSM AI se uski screen chalwa sakein (mouse aur keyboard), "
+     "sirf apne PC pe. Har sawaal pe approval card aata hai. Admin hi on kar sakta hai.", "Computer", "connected", 0,
+     [], []),
     ("database", "Company software", "FMS-BSM, visitor management and the inventory app.", "Data",
      "not_connected", 0, [], []),
     ("file_export", "Tally and Excel exports", "Files exported from Tally and other software.", "Data",

@@ -919,7 +919,7 @@ def plugins():
 
 @app.patch("/api/plugins/{pid}")
 def toggle_plugin(pid: str, body: ModelToggle, request: Request):
-    if pid == "chrome":  # AI in people's own Chrome: only an admin decides
+    if pid in ("chrome", office_pc.PERSONAL):  # AI in people's own Chrome / PC: only an admin decides
         _admin(request)
     p = store.rows("SELECT status FROM plugins WHERE id=%s", (pid,))
     if not p:
@@ -950,16 +950,31 @@ def add_pc_device(body: PcDeviceIn, request: Request):
     return office_pc.create_device(body.name)
 
 
+@app.post("/api/pc/mine")
+def add_my_pc(body: PcDeviceIn, request: Request):
+    """Pair this person's own PC ("Computer control"). The key is shown only in this reply."""
+    user = _user(request)
+    if not user:
+        raise HTTPException(400, "Apna PC jodne ke liye Google se login karo.")
+    return office_pc.create_device(body.name, owner=user)
+
+
+def _pc_scope(request: Request) -> str | None:
+    """None = an admin (every PC); otherwise the person's own email (only their own PCs)."""
+    user = _user(request)
+    return None if auth.is_admin(user) else user
+
+
 @app.get("/api/pc/devices")
 def pc_devices(request: Request):
-    _admin(request)
-    return office_pc.list_devices()
+    scope = _pc_scope(request)
+    return office_pc.list_devices(scope) if scope != "" else []
 
 
 @app.delete("/api/pc/devices/{device_id}")
 async def remove_pc_device(device_id: str, request: Request):
-    _admin(request)
-    if not await asyncio.to_thread(office_pc.revoke_device, device_id):
+    scope = _pc_scope(request)
+    if scope == "" or not await asyncio.to_thread(office_pc.revoke_device, device_id, scope):
         raise HTTPException(404, "Office PC not found")
     await office_pc.disconnect(device_id)
     return {"ok": True}
@@ -971,9 +986,9 @@ class PcScreenIn(BaseModel):
 
 @app.put("/api/pc/devices/{device_id}/screen")
 def pc_screen_switch(device_id: str, body: PcScreenIn, request: Request):
-    """The admin's Screen control switch; the PC's own config.toml must allow it too."""
-    _admin(request)
-    if not office_pc.set_screen(device_id, body.enabled):
+    """The PC's Screen control switch (admin, or the owner of a personal PC); the PC's config.toml must allow it too."""
+    scope = _pc_scope(request)
+    if scope == "" or not office_pc.set_screen(device_id, body.enabled, scope):
         raise HTTPException(404, "Office PC not found")
     return {"ok": True, "enabled": body.enabled}
 

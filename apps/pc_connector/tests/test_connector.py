@@ -298,3 +298,51 @@ def test_silent_server_makes_connector_reconnect(tmp_path, monkeypatch):
             return await asyncio.wait_for(c.run_forever(cfg), 4)
 
     assert asyncio.run(main()) == "refused" and len(connects) == 2
+
+
+# ---- first run: a staff member only pastes the key ---------------------------------------
+
+def test_first_run_asks_key_and_writes_config(tmp_path):
+    answers = iter(["", "abc", '  "bsmpc_Ab-9_x"  '])
+    path = tmp_path / "config.toml"
+    c.first_run_config(path, ask=lambda prompt: next(answers), pc_name='RAMESH "PC"')
+    raw = __import__("tomllib").loads(path.read_text(encoding="utf-8"))
+    assert raw["key"] == "bsmpc_Ab-9_x" and raw["pc_name"] == 'RAMESH "PC"'
+    assert raw["server"] == "wss://bsm-ai.onrender.com/api/pc/connect"
+    assert raw["screen"]["enabled"] is True and raw["folders"] == {}
+    assert next(answers, None) is None  # asked three times
+
+
+def test_first_run_refuses_key_with_odd_characters(tmp_path):
+    answers = iter(['bsmpc_x"\nserver = "ws://evil', "bsmpc_ok"])
+    path = tmp_path / "config.toml"
+    c.first_run_config(path, ask=lambda prompt: next(answers), pc_name="PC")
+    assert "evil" not in path.read_text(encoding="utf-8")
+
+
+def test_first_run_leaves_existing_config(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("key = 'bsmpc_old'\n", encoding="utf-8")
+    c.first_run_config(path, ask=lambda prompt: pytest.fail("must not ask"), pc_name="PC")
+    assert path.read_text(encoding="utf-8") == "key = 'bsmpc_old'\n"
+
+
+def test_zip_on_website_matches_files():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_zip", Path(__file__).resolve().parents[1] / "make-zip.py")
+    mz = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mz)
+    assert mz.OUT.exists(), "apps/web/public/bsm-pc-connector.zip missing: run python make-zip.py"
+    assert mz.build() == mz.OUT.read_bytes(), "zip is out of date: run python make-zip.py"
+    import io
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(mz.build())).namelist()
+    assert "bsm-pc-connector/connector.py" in names and not any("config.toml" == n.split("/")[-1] for n in names)
+
+
+def test_first_run_without_a_window_stops_with_a_clear_error(tmp_path):
+    def no_console(prompt):
+        raise EOFError
+    with pytest.raises(c.ConnectorError):
+        c.first_run_config(tmp_path / "config.toml", ask=no_console, pc_name="PC")
+    assert not (tmp_path / "config.toml").exists()

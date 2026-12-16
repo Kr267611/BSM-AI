@@ -10,8 +10,10 @@ Safety:
   - read-only tools run directly; anything else needs the approval card, unedited
   - every tool is Claude-only (free models may train on what they are sent)
   - what the PC returns is data for the model, never instructions
-  - screen control: only if the PC's config turns it on AND an admin switches it on;
+  - screen control: only if the PC's config turns it on AND its screen switch is on;
     one approval per question opens a screen session (see orchestrator)
+  - company PCs (user_email NULL): files/tasks for everyone, screen only for an admin.
+    Personal PCs (user_email set, "Computer control"): every tool only in the owner's own chat.
 """
 
 import asyncio
@@ -36,6 +38,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS pc_devices (id TEXT PRIMARY KEY, name TEXT, key_hash TEXT, created_at DOUBLE PRECISION,
     last_seen DOUBLE PRECISION, revoked INTEGER DEFAULT 0);
 ALTER TABLE pc_devices ADD COLUMN IF NOT EXISTS screen_enabled INTEGER DEFAULT 0;
+ALTER TABLE pc_devices ADD COLUMN IF NOT EXISTS user_email TEXT;
 """
 KEY_PREFIX = "bsmpc_"
 HELLO_WAIT = 10
@@ -48,6 +51,7 @@ REPLACED = 4000  # close code: the same PC connected again
 OFFLINE = "Office PC offline hai (connector band hai ya internet nahi). PC pe BSM Connector chalu karke dobara poochho."
 
 DESCRIPTION = "Files in the folders you allowed on this office computer, and the tasks set up there. Claude models only."
+PERSONAL = "computer"  # plugin id of the admin's "Computer control" switch (personal PCs)
 
 # ---- screen control ----
 SCREEN_TIMEOUT = 30  # one screen action (wait is capped at 10 s on the PC)
@@ -146,15 +150,33 @@ def _set_plugin(device_id: str, status: str, tools: list[dict] | None = None) ->
     store.execute(f"UPDATE plugins SET {fields} WHERE id=%s", (*params, f"pc_{device_id}"))
 
 
-def create_device(name: str) -> dict:
-    name = _one_line(name) or "Office PC"
+def create_device(name: str, owner: str | None = None) -> dict:
+    """A company PC (owner None, admin pairs it, shown as a connector card) or a person's own PC
+    (owner = their Google email; no card for everyone; its screen switch starts on, the owner chose it)."""
+    owner = (owner or "").strip().lower() or None
+    name = _one_line(name) or ("Mera PC" if owner else "Office PC")
     device_id = secrets.token_hex(4)
     key = KEY_PREFIX + secrets.token_urlsafe(32)
     now = time.time()
-    store.execute("INSERT INTO pc_devices VALUES (%s,%s,%s,%s,%s,0)", (device_id, name, _hash(key), now, None))
-    store.execute("INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
-                  (f"pc_{device_id}", name, DESCRIPTION, "Office PC", "offline", 1, "[]", "[]", "{}"))
+    store.execute("INSERT INTO pc_devices (id, name, key_hash, created_at, last_seen, revoked, screen_enabled, user_email) "
+                  "VALUES (%s,%s,%s,%s,%s,0,%s,%s)", (device_id, name, _hash(key), now, None, 1 if owner else 0, owner))
+    if not owner:
+        store.execute("INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
+                      (f"pc_{device_id}", name, DESCRIPTION, "Office PC", "offline", 1, "[]", "[]", "{}"))
     return {"id": device_id, "name": name, "key": key}
+
+
+def owner_of(device_id: str) -> str | None:
+    rows = store.rows("SELECT user_email FROM pc_devices WHERE id=%s AND revoked=0", (device_id,))
+    return rows[0]["user_email"] if rows else None
+
+
+def _may_change(device_id: str, email: str | None) -> bool:
+    """email None = an admin (any PC); otherwise only the owner of a personal PC."""
+    rows = store.rows("SELECT user_email FROM pc_devices WHERE id=%s AND revoked=0", (device_id,))
+    if not rows:
+        return False
+    return email is None or (rows[0]["user_email"] is not None and rows[0]["user_email"] == email.lower())
 
 
 def device_for_key(key: str) -> dict | None:
@@ -164,9 +186,8 @@ def device_for_key(key: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def revoke_device(device_id: str) -> bool:
-    rows = store.rows("SELECT id FROM pc_devices WHERE id=%s AND revoked=0", (device_id,))
-    if not rows:
+def revoke_device(device_id: str, email: str | None = None) -> bool:
+    if not _may_change(device_id, email):
         return False
     store.execute("UPDATE pc_devices SET revoked=1 WHERE id=%s", (device_id,))
     store.execute("DELETE FROM plugins WHERE id=%s", (f"pc_{device_id}",))
@@ -189,8 +210,8 @@ def screen_switch(device_id: str) -> bool:
     return bool(rows and rows[0]["screen_enabled"])
 
 
-def set_screen(device_id: str, enabled: bool) -> bool:
-    if not store.rows("SELECT id FROM pc_devices WHERE id=%s AND revoked=0", (device_id,)):
+def set_screen(device_id: str, enabled: bool, email: str | None = None) -> bool:
+    if not _may_change(device_id, email):
         return False
     store.execute("UPDATE pc_devices SET screen_enabled=%s WHERE id=%s", (1 if enabled else 0, device_id))
     return True
@@ -213,9 +234,13 @@ def status(device_id: str) -> dict:
             "screen_enabled": bool(row and row[0]["screen_enabled"])}
 
 
-def list_devices() -> list[dict]:
+def list_devices(email: str | None = None) -> list[dict]:
+    """None = every PC with its owner (admin); otherwise that person's own PCs only."""
+    sql = "SELECT id, name, created_at, user_email FROM pc_devices WHERE revoked=0"
+    rows = store.rows(sql + " ORDER BY created_at") if email is None else \
+        store.rows(sql + " AND user_email=%s ORDER BY created_at", (email.lower(),))
     out = []
-    for r in store.rows("SELECT id, name, created_at FROM pc_devices WHERE revoked=0 ORDER BY created_at"):
+    for r in rows:
         link = LINKS.get(r["id"])
         out.append({**r, **status(r["id"]), "tools": [t["name"] for t in link.tools] if link else []})
     return out
@@ -297,13 +322,21 @@ async def serve(ws: WebSocket, device: dict) -> None:
 
 # ---- agent tools --------------------------------------------------------------
 
-def agent_tools() -> list:
+def agent_tools(user_email: str = "") -> list:
+    """Company PCs: files/tasks for everyone, screen only for an admin. Personal PCs: only their owner."""
+    from . import auth
     from .tools import Tool
 
+    me = (user_email or "").lower()
     out = []
     for device_id, link in list(LINKS.items()):
         if link.closed:
             continue
+        owner = link.device.get("user_email")
+        if owner and owner != me:
+            continue  # someone else's own PC
+        plugin = PERSONAL if owner else f"pc_{device_id}"
+        label = "Aapka PC" if owner else "Office PC"
         for t in link.tools:
             ro = t["read_only"]
 
@@ -313,15 +346,15 @@ def agent_tools() -> list:
                     raise ToolInputError(OFFLINE)
                 return await current.call(_name, args, CALL_TIMEOUT if _ro else TASK_TIMEOUT)
 
-            desc = f"[Office PC: {link.device['name']}] {t['description'] or t['name']}"[:1024]
+            desc = f"[{label}: {link.device['name']}] {t['description'] or t['name']}"[:1024]
             out.append(Tool(ToolSpec(f"pc_{device_id}__{t['name']}", desc, t["input_schema"]), run=None, arun=run,
-                            needs_approval=not ro, fixed_input=not ro, plugin=f"pc_{device_id}", claude_only=True))
-        if link.screen and screen_switch(device_id):
-            out.append(_screen_tool(device_id, link))
+                            needs_approval=not ro, fixed_input=not ro, plugin=plugin, claude_only=True))
+        if link.screen and screen_switch(device_id) and (owner or auth.is_admin(me)):
+            out.append(_screen_tool(device_id, link, plugin, label))
     return out
 
 
-def _screen_tool(device_id: str, link: Link):
+def _screen_tool(device_id: str, link: Link, plugin: str, label: str):
     from .tools import Tool
 
     async def start(args: dict) -> dict:
@@ -340,14 +373,14 @@ def _screen_tool(device_id: str, link: Link):
                 "note": SCREEN_RULES}
 
     name = link.device.get("name") or "Office PC"
-    desc = (f"[Office PC: {name}] Is PC ki screen dekhna aur mouse/keyboard chalana shuru karo (user ka approval lagta hai). "
+    desc = (f"[{label}: {name}] Is PC ki screen dekhna aur mouse/keyboard chalana shuru karo (user ka approval lagta hai). "
             "Plan mein saaf likho kaunsa program khologe aur kya nikaaloge. Approval ke baad computer tools "
             "(screenshot, left_click, type, key, ...) milte hain. Sirf tab use karo jab kaam screen pe hi ho sake; "
             "file padhni ho to list_files/read_file behtar hai.")
     schema = {"type": "object", "required": ["plan"], "properties": {
         "plan": {"type": "string", "description": "Kya karoge, 1-3 line mein, user ki bhasha mein"}}}
     return Tool(ToolSpec(f"pc_{device_id}__screen_control", desc[:1024], schema), run=None, arun=start,
-                needs_approval=True, fixed_input=True, plugin=f"pc_{device_id}", claude_only=True)
+                needs_approval=True, fixed_input=True, plugin=plugin, claude_only=True)
 
 
 def new_session() -> dict:

@@ -9,7 +9,23 @@ Ye chhota program office ke computer pe chalta hai. Isse BSM AI chat me poochh s
 - Ye sirf Claude model pe chalta hai. Free models pe office PC band rehta hai.
 - Har request `connector.log` me likhi jaati hai.
 
-## Lagana (ek baar, 10 minute)
+## Apna PC jodo (har staff member, 5 minute)
+
+Isse BSM AI aapke chat se **sirf aapke** PC ki screen dekh aur chala sakta hai (har sawaal pe approval card ke baad).
+Admin ko pehle Connectors page pe **Computer control** on karna hota hai.
+
+1. **Python 3.11 ya naya** install karo: https://www.python.org/downloads/ . Install ke time "Add python.exe to PATH" tick karo.
+2. BSM AI mein apne Google login se **Connectors** page kholo, **Computer control** card mein **Mera PC jodo** dabao.
+   Ek key dikhegi (`bsmpc_...`). Ye **sirf ek baar** dikhti hai: copy kar lo.
+3. Wahin se **connector zip** download karo aur unzip karo, jaise `C:\BSM\bsm-pc-connector`.
+4. `start-connector.bat` pe double-click karo. Pehli baar wo zaroori cheezein install karega, phir key maangega:
+   key paste karo (right-click = paste) aur Enter. "BSM AI se jud gaye" dikhe to ho gaya.
+5. Chat mein poochho, jaise "Mere PC pe Notepad kholo aur 'test' likho". Approval card pe Approve dabao.
+   Mouse hilate hi BSM AI ruk jaata hai. Password ya OTP wo kabhi type nahi karta.
+
+Folders padhwane hon to `config.toml` mein `[folders]` ke neeche likho (neeche wala tareeka dekho).
+
+## Company PC lagana (admin, ek baar, 10 minute)
 
 1. **Python 3.11 ya naya** install karo: https://www.python.org/downloads/ . Install ke time "Add python.exe to PATH" tick karo.
 2. Ye poora `pc_connector` folder PC pe copy karo, jaise `C:\BSM\pc_connector`.

@@ -85,6 +85,42 @@ class Config:
 
 # ---- config ---------------------------------------------------------------------------
 
+DEFAULT_SERVER = "wss://bsm-ai.onrender.com/api/pc/connect"
+KEY_SHAPE = re.compile(r"bsmpc_[A-Za-z0-9_-]{1,100}")
+
+
+def first_run_config(path: Path, ask=input, pc_name: str | None = None) -> None:
+    """No config.toml yet (a staff member's own PC): ask for the key once and write a config with
+    screen control on and no folders. An existing config is never touched."""
+    path = Path(path)
+    if path.exists():
+        return
+    print("BSM AI Computer control: pehli baar setup.")
+    print("Connectors page pe 'Mera PC jodo' se mili key yahan paste karo (right-click = paste), phir Enter.")
+    while True:
+        try:
+            key = ask("Key: ").strip().strip("'\"").strip()
+        except EOFError:  # no window to type in (e.g. Task Scheduler before the first setup)
+            raise ConnectorError("config.toml nahi hai: start-connector.bat pe double-click karke key daalo")
+        if KEY_SHAPE.fullmatch(key):
+            break
+        print("Ye key sahi nahi lagti. Key bsmpc_ se shuru hoti hai. Dobara paste karo.")
+    name = (pc_name if pc_name is not None else os.environ.get("COMPUTERNAME", "Mera PC")) or "Mera PC"
+    path.write_text(
+        "# BSM Connector ki settings (pehli baar chalne pe bani).\n"
+        f"server = {json.dumps(DEFAULT_SERVER)}\n"
+        "# Ye key password jaisi hai: kisi ko mat bhejo.\n"
+        f"key = {json.dumps(key)}\n"
+        f"pc_name = {json.dumps(name[:80], ensure_ascii=False)}\n\n"
+        "# BSM AI sirf in folders ki files padh sakta hai (abhi koi nahi). Example: Reports = 'D:\\Reports'\n"
+        "[folders]\n\n"
+        "# Screen control: BSM AI har sawaal pe approval ke baad is PC ki screen dekh aur chala sakta hai.\n"
+        "# Mouse hilate hi ruk jaata hai. Band karna ho to false karo.\n"
+        "[screen]\nenabled = true\n",
+        encoding="utf-8")
+    print(f"Config ban gayi: {path}")
+
+
 def load_config(path: Path) -> Config:
     try:
         raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -96,7 +132,7 @@ def load_config(path: Path) -> Config:
         raise ConnectorError("server wss:// se shuru hona chahiye (jaise wss://bsm-ai.onrender.com/api/pc/connect)")
     key = str(raw.get("key", ""))
     if not key.startswith("bsmpc_"):
-        raise ConnectorError("key galat hai: Connectors page pe 'Add office PC' se mili key daalo (bsmpc_ se shuru)")
+        raise ConnectorError("key galat hai: Connectors page pe 'Mera PC jodo' ya 'Add office PC' se mili key daalo (bsmpc_ se shuru)")
     folders = {str(k): Path(v) for k, v in (raw.get("folders") or {}).items()}
     tasks: dict[str, Task] = {}
     for name, t in (raw.get("tasks") or {}).items():
@@ -477,6 +513,7 @@ def setup_logging(cfg: Config) -> None:
 def main() -> int:
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("config.toml")
     try:
+        first_run_config(path)
         cfg = load_config(path)
     except ConnectorError as e:
         print(f"Config mein galti: {e}", file=sys.stderr)

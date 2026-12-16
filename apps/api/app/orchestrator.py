@@ -147,8 +147,10 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
         to = args.get("to") or []
         return f"WhatsApp message {len(to)} logon ko jaayega: {', '.join(map(str, to[:6]))}"
     if name.startswith("pc_") and name.endswith("__screen_control"):
-        pc = office_pc.device_name(name[3:].split("__")[0])
-        return f"BSM AI office PC '{pc}' ki screen chalayega (mouse aur keyboard). Plan: {args.get('plan', '')}"
+        device_id = name[3:].split("__")[0]
+        pc = office_pc.device_name(device_id)
+        where = "aapke PC" if office_pc.owner_of(device_id) else "office PC"
+        return f"BSM AI {where} '{pc}' ki screen chalayega (mouse aur keyboard). Plan: {args.get('plan', '')}"
     if name == "gdrive__sheet_update_cells":
         return f"Google Sheet mein {args.get('range')} badlega: {args.get('values')}"
     if name == "gdrive__sheet_append_row":

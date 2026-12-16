@@ -171,8 +171,8 @@ def test_devices_endpoints_admin_only(client, monkeypatch):
     H = admin(client)
     monkeypatch.setenv("ADMIN_EMAILS", "boss@bhaskarsilkmills.in")
     assert client.post("/api/pc/devices", json={"name": "X"}, headers=H).status_code == 403
-    assert client.get("/api/pc/devices", headers=H).status_code == 403
-    assert client.delete("/api/pc/devices/abcd1234", headers=H).status_code == 403
+    assert client.get("/api/pc/devices", headers=H).json() == []  # not admin: only own PCs (none)
+    assert client.delete("/api/pc/devices/abcd1234", headers=H).status_code == 404
 
 
 def test_plugins_lists_pc_row_with_online(client):
@@ -203,7 +203,7 @@ def test_screen_switch_off_by_default_admin_only(client, monkeypatch):
         assert r.status_code == 200 and office_pc.screen_switch(d["id"]) is True
         assert f"pc_{d['id']}__screen_control" in tools_of(d["id"])
     monkeypatch.setenv("ADMIN_EMAILS", "boss@bhaskarsilkmills.in")
-    assert client.put(f"/api/pc/devices/{d['id']}/screen", json={"enabled": False}, headers=H).status_code == 403
+    assert client.put(f"/api/pc/devices/{d['id']}/screen", json={"enabled": False}, headers=H).status_code == 404
 
 
 def test_hello_without_screen_has_no_screen(client):

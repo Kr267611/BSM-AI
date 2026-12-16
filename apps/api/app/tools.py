@@ -359,7 +359,7 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = [*MYDRIVE_TOOLS.values(), *DRIVE_EDIT_TOOLS.values()] if has_drive else []
     return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
-                             *office_pc.agent_tools(), *chrome_link.agent_tools(user_email)]
+                             *office_pc.agent_tools(user_email), *chrome_link.agent_tools(user_email)]
             if t.plugin is None or t.plugin in enabled]
 
 

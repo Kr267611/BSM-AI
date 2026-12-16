@@ -68,6 +68,7 @@ type Notice = { ok: boolean; title: string; text: string };
 
 const DRIVE_ID = "mcp_gdrive";
 const CHROME_ID = "chrome";
+const COMPUTER_ID = "computer";
 
 const ICONS: Record<string, LucideIcon> = {
   warehouse: Boxes,
@@ -162,7 +163,8 @@ export default function PluginsPage() {
 
   const drive = plugins.find((p) => p.id === DRIVE_ID);
   const chrome = plugins.find((p) => p.id === CHROME_ID);
-  const usable = plugins.filter((p) => p.id !== DRIVE_ID && p.id !== CHROME_ID && (p.status !== "not_connected" || p.mcp));
+  const computer = plugins.find((p) => p.id === COMPUTER_ID);
+  const usable = plugins.filter((p) => p.id !== DRIVE_ID && p.id !== CHROME_ID && p.id !== COMPUTER_ID && (p.status !== "not_connected" || p.mcp));
   const later = plugins.filter((p) => p.id !== DRIVE_ID && p.status === "not_connected" && !p.mcp);
 
   return (
@@ -190,6 +192,10 @@ export default function PluginsPage() {
 
       <Section title="Chrome" note="BSM AI aapke apne Chrome mein site khol ke padh, click aur type kar sakta hai.">
         <ChromePanel plugin={chrome} admin={admin} onToggle={(v) => chrome && toggle(chrome, v)} />
+      </Section>
+
+      <Section title="Computer" note="Har staff apna PC jodta hai. BSM AI sirf usi ke chat se, usi ke PC ki screen chala sakta hai.">
+        <ComputerPanel plugin={computer} admin={admin} onToggle={(v) => computer && toggle(computer, v)} />
       </Section>
 
       <Section title="Your connectors">
@@ -773,6 +779,208 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** A person's own PC ("Computer control"); an admin also sees everyone's, with the owner. */
+type PcDevice = {
+  id: string;
+  name: string;
+  user_email: string | null;
+  online: boolean;
+  pc_name: string;
+  last_seen: number | null;
+  screen_ready: boolean;
+  screen_enabled: boolean;
+};
+
+function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boolean; onToggle: (on: boolean) => void }) {
+  const [devices, setDevices] = useState<PcDevice[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const [google, setGoogle] = useState(false);
+
+  const load = useCallback(() => {
+    api<PcDevice[]>("/api/pc/devices")
+      .then((d) => {
+        setDevices(d.filter((x) => x.user_email)); // company PCs have their own cards below
+        setGoogle(!!getUserEmail());
+      })
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  async function remove(d: PcDevice) {
+    if (!confirm(`${d.name} hatana hai? Uski key turant band ho jaayegi aur BSM AI us PC tak nahi pahunchega.`)) return;
+    try {
+      await del(`/api/pc/devices/${d.id}`);
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
+  async function setScreen(d: PcDevice, enabled: boolean) {
+    try {
+      await put(`/api/pc/devices/${d.id}/screen`, { enabled });
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
+  const on = !!plugin?.enabled;
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex gap-3.5">
+          <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
+            <Monitor size={19} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold">Computer control</h3>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
+              BSM AI aapke PC ki screen dekh ke mouse aur keyboard chala sakta hai. Har sawaal pe pehle approval card aata hai,
+              mouse hilate hi ruk jaata hai, aur password ya OTP kabhi type nahi karta. Sirf Claude models.
+            </p>
+            <p className="mt-1 text-[13px] text-ink-3">{on ? "Chalu hai." : admin ? "Band hai: switch on karo." : "Band hai: admin on karega."}</p>
+          </div>
+        </div>
+        {admin && <Toggle on={on} onChange={onToggle} label="Computer control for everyone" />}
+      </div>
+
+      <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
+        <li>
+          Apne PC pe{" "}
+          <a className="font-medium text-indigo hover:underline" href="https://www.python.org/downloads/" target="_blank" rel="noopener">
+            Python 3.11 ya naya
+          </a>{" "}
+          install karo (&ldquo;Add python.exe to PATH&rdquo; tick karo).
+        </li>
+        <li>
+          <a className="inline-flex items-center gap-1 font-medium text-indigo hover:underline" href="/bsm-pc-connector.zip" download>
+            <Download size={14} /> Connector download karo
+          </a>{" "}
+          aur zip ko ek folder mein kholo.
+        </li>
+        <li><b>Mera PC jodo</b> dabao aur key copy karo.</li>
+        <li><code>start-connector.bat</code> pe double-click karo, key paste karo (right-click) aur Enter dabao.</li>
+      </ol>
+
+      {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+
+      {devices.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
+          {devices.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-[13.5px]">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{d.name}</p>
+                <p className="text-[12.5px] text-ink-3">
+                  {d.online ? `Juda hua${d.pc_name ? ` (${d.pc_name})` : ""}` : d.last_seen ? `Offline, aakhri baar ${timeAgo(d.last_seen)}` : "Abhi tak juda nahi"}
+                  {d.online && !d.screen_ready ? ", screen control PC ki config mein band" : ""}
+                  {admin && d.user_email ? `, ${d.user_email}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[12.5px] text-ink-3">Screen</span>
+                <Toggle on={d.screen_enabled} onChange={(v) => setScreen(d, v)} label={`Screen control for ${d.name}`} />
+                <button aria-label={`Remove ${d.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(d)}>
+                  Remove
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-4">
+        {google ? (
+          <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
+            <Plus size={16} /> Mera PC jodo
+          </button>
+        ) : (
+          <p className="text-[13px] text-ink-3">Apna PC jodne ke liye Google se login karo (password login se nahi judta).</p>
+        )}
+      </div>
+      {adding && <AddMyPcDialog on={on} onClose={() => { setAdding(false); load(); }} />}
+    </div>
+  );
+}
+
+function firstName(email: string | null): string {
+  const part = (email ?? "").split("@")[0].split(/[._-]/)[0];
+  return part ? part[0].toUpperCase() + part.slice(1) : "";
+}
+
+function AddMyPcDialog({ on, onClose }: { on: boolean; onClose: () => void }) {
+  const [name, setName] = useState(() => (firstName(getUserEmail()) ? `${firstName(getUserEmail())} ka PC` : "Mera PC"));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [key, setKey] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await post<{ id: string; name: string; key: string }>("/api/pc/mine", { name });
+      setKey(r.key);
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (key) {
+    return (
+      <Dialog title="Aapke PC ki key" onClose={onClose}>
+        <p className="text-[13.5px] text-ink-2">Ye key sirf abhi dikhegi. Copy kar lo, phir PC pe <code>start-connector.bat</code> chala ke paste karo.</p>
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
+          <code className="min-w-0 flex-1 break-all text-[12.5px]">{key}</code>
+          <button
+            className={`${btnGhost} inline-flex flex-none items-center gap-1.5`}
+            onClick={() => navigator.clipboard.writeText(key).then(() => setCopied(true))}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+        <p className="mt-3 text-[13px] text-ink-3">
+          Key ko password ki tarah rakho. PC juda to yahan &ldquo;Juda hua&rdquo; dikhega.
+          {on ? "" : " Computer control abhi band hai: admin ke on karne ke baad hi chat mein kaam karega."}
+        </p>
+        <div className="mt-6 flex justify-end">
+          <button className={btnPrimary} onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title="Mera PC jodo" onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
+          PC ka naam
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} />
+        </label>
+        {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" className={btnGhost} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className={btnPrimary} disabled={busy}>
+            {busy ? "Ban rahi hai..." : "Key banao"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function AddPcDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -808,7 +1016,10 @@ function AddPcDialog({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
-          <li>Copy the <code>apps/pc_connector</code> folder to that computer. It needs Python 3.11 or newer.</li>
+          <li>
+            <a className="font-medium text-indigo hover:underline" href="/bsm-pc-connector.zip" download>Download the connector</a>{" "}
+            and unzip it on that computer. It needs Python 3.11 or newer.
+          </li>
           <li>Copy <code>config.example.toml</code> to <code>config.toml</code>. Paste this key, and list the folders BSM AI may read.</li>
           <li>Double-click <code>start-connector.bat</code>. This page shows the PC as Online when it connects.</li>
         </ol>
