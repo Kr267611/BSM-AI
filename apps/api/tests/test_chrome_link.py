@@ -87,18 +87,57 @@ def test_password_login_cannot_pair(client):
     assert r.status_code == 400
 
 
-def test_bad_key_closes_4401(client):
-    with pytest.raises(WebSocketDisconnect) as e:
-        with client.websocket_connect("/api/chrome/connect") as ws:
-            ws.send_json({"type": "hello", "key": "bsmcr_wrong", "browser": "Chrome"})
-            ws.receive_json()
-    assert e.value.code == 4401
+def frames(ws):
+    """Everything the server sends until it closes: parsed messages, then ("close", code)."""
+    out = []
+    while True:
+        m = ws.receive()
+        if m["type"] == "websocket.close":
+            return out + [("close", m.get("code"))]
+        out.append(json.loads(m["text"]))
+
+
+def test_bad_key_says_why_then_closes_4401(client):
+    # Render's proxy can drop the close frame, so the reason must also come as a plain message.
+    with client.websocket_connect("/api/chrome/connect") as ws:
+        ws.send_json({"type": "hello", "key": "bsmcr_wrong", "browser": "Chrome"})
+        assert frames(ws) == [{"type": "bye", "reason": "bad_key"}, ("close", 4401)]
+
+
+def test_no_hello_says_why_then_closes_1008(client, monkeypatch):
+    monkeypatch.setattr(chrome_link, "HELLO_WAIT", 0.2)
+    with client.websocket_connect("/api/chrome/connect") as ws:
+        assert frames(ws) == [{"type": "bye", "reason": "no_hello"}, ("close", 1008)]
+
+
+def test_second_chrome_with_same_key_replaces_first(client):
+    d = client.post("/api/chrome/devices", json={"name": "Laptop"}, headers=H(USER)).json()
+    with client.websocket_connect("/api/chrome/connect") as first:
+        first.send_json({"type": "hello", "key": d["key"], "browser": "Chrome 130"})
+        assert first.receive_json()["type"] == "welcome"
+        with client.websocket_connect("/api/chrome/connect") as second:
+            second.send_json({"type": "hello", "key": d["key"], "browser": "Chrome 131"})
+            assert second.receive_json()["type"] == "welcome"
+            assert first.receive_json() == {"type": "bye", "reason": "replaced"}
+
+
+def test_chrome_logs_reach_the_server_log():
+    import logging
+    import app.main  # noqa: F401  (sets up logging)
+    log = logging.getLogger("bsm.chrome")
+    assert log.isEnabledFor(logging.INFO)
+    handlers, lg = [], log
+    while lg:
+        handlers += lg.handlers
+        lg = lg.parent if lg.propagate else None
+    assert any(h.level <= logging.INFO for h in handlers)
 
 
 def test_hello_registers_and_stop_is_remembered(client):
     d = client.post("/api/chrome/devices", json={"name": "Laptop"}, headers=H(USER)).json()
     with client.websocket_connect("/api/chrome/connect") as ws:
         ws.send_json({"type": "hello", "key": d["key"], "browser": "Chrome 130", "version": "1"})
+        assert ws.receive_json() == {"type": "welcome", "name": "Laptop"}
         ws.send_json({"type": "ping"})
         assert ws.receive_json() == {"type": "pong"}
         assert d["id"] in chrome_link.LINKS

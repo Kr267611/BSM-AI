@@ -90,7 +90,18 @@
     return String(text || "").replace(/\s+/g, " ").trim().slice(0, n);
   }
 
-  const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens };
+  // What a welcome or bye from the server means for the popup. The close code alone can't be trusted:
+  // Render's proxy may drop the close frame, so the server says why in a plain message first.
+  function serverSays(msg) {
+    msg = msg || {};
+    if (msg.type === "welcome") return { ok: true, retry: true, status: "Juda hua" + (msg.name ? ` (${clip(msg.name, 60)})` : "") };
+    if (msg.type !== "bye") return null;
+    if (msg.reason === "bad_key") return { ok: false, retry: false, status: "Key galat hai ya hata di gayi. Connectors page se nayi key lo." };
+    if (msg.reason === "replaced") return { ok: false, retry: false, status: "Ye key kisi aur Chrome mein chalu ho gayi." };
+    return { ok: false, retry: true, status: "Server ne connection band kiya (dobara koshish ho rahi hai)" };
+  }
+
+  const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens, serverSays };
   if (typeof module !== "undefined" && module.exports) module.exports = lib;
   root.BSM_LIB = lib;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -6,8 +6,10 @@ const VERSION = chrome.runtime.getManifest().version;
 const DEFAULT_SERVER = "https://bsm-ai.onrender.com";
 const PAGE_WAIT_MS = 30000;
 const REVOKED = 4401;
+const WELCOME_WAIT_MS = 15000; // no welcome by then = the server didn't take us; close and try again
 
 let ws = null;
+let welcomed = false;
 let pinger = null;
 let retryMs = 2000;
 let status = "Juda nahi";
@@ -32,7 +34,7 @@ async function saveSession() {
 
 function setStatus(text) {
   status = text;
-  chrome.action.setBadgeText({ text: ws && ws.readyState === WebSocket.OPEN ? "" : "!" });
+  chrome.action.setBadgeText({ text: welcomed && ws && ws.readyState === WebSocket.OPEN ? "" : "!" });
   chrome.action.setBadgeBackgroundColor({ color: "#b91c1c" });
 }
 
@@ -46,26 +48,44 @@ async function connect() {
   setStatus("Jud raha hai…");
   const sock = new WebSocket(url);
   ws = sock;
+  welcomed = false;
+  let bye = null; // what the server said before closing, if anything
+  let waitTimer = null;
   sock.onopen = () => {
     const brand = (navigator.userAgentData?.brands || []).find((b) => /Chrome|Edge/.test(b.brand));
     sock.send(JSON.stringify({ type: "hello", key, version: VERSION,
                                browser: brand ? `${brand.brand} ${brand.version}` : "Chrome" }));
-    retryMs = 2000;
-    setStatus("Juda hua");
-    clearInterval(pinger);
-    pinger = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send(JSON.stringify({ type: "ping" })), 20000);
+    setStatus("Key jaanch raha hai…");
+    waitTimer = setTimeout(() => {
+      if (ws === sock && !welcomed) sock.close();
+    }, WELCOME_WAIT_MS);
   };
   sock.onmessage = (ev) => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    const says = L.serverSays(msg);
+    if (says && says.ok) {
+      clearTimeout(waitTimer);
+      welcomed = ws === sock;
+      retryMs = 2000;
+      setStatus(says.status);
+      clearInterval(pinger);
+      pinger = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send(JSON.stringify({ type: "ping" })), 20000);
+      return;
+    }
+    if (says) { bye = says; sock.close(); return; }
     if (msg.type === "call") answer(sock, msg);
   };
   sock.onclose = (ev) => {
+    clearTimeout(waitTimer);
+    if (ws !== sock) return; // an older socket; a newer one is in charge
     clearInterval(pinger);
-    if (ws === sock) ws = null;
-    if (ev.code === REVOKED) return setStatus("Key galat hai ya hata di gayi. Connectors page se nayi key lo.");
-    if (ev.code === 4000) return setStatus("Ye key kisi aur Chrome mein chalu ho gayi.");
-    setStatus("Juda nahi (dobara koshish ho rahi hai)");
+    ws = null;
+    welcomed = false;
+    if (ev.code === REVOKED) bye = bye || L.serverSays({ type: "bye", reason: "bad_key" });
+    if (ev.code === 4000) bye = bye || L.serverSays({ type: "bye", reason: "replaced" });
+    if (bye && !bye.retry) return setStatus(bye.status);
+    setStatus(bye ? bye.status : "Juda nahi (dobara koshish ho rahi hai)");
     setTimeout(connect, retryMs);
     retryMs = Math.min(retryMs * 2, 60000);
   };

@@ -132,17 +132,28 @@ def link_for(email: str) -> Link | None:
 
 # ---- connection ---------------------------------------------------------------
 
+async def _bye(ws: WebSocket, reason: str, code: int) -> None:
+    """Says why as a plain message first: Render's proxy can drop the close frame, so its code never arrives."""
+    try:
+        await ws.send_text(json.dumps({"type": "bye", "reason": reason}))
+        await ws.close(code=code)
+    except Exception:
+        pass
+
+
 async def serve(ws: WebSocket) -> None:
     """Runs one extension connection until it closes."""
     await ws.accept()
     try:
         hello = await asyncio.wait_for(_receive(ws), HELLO_WAIT)
     except Exception:
-        await ws.close(code=1008)
+        await _bye(ws, "no_hello", 1008)
         return
-    device = device_for_key(hello.get("key")) if hello.get("type") == "hello" else None
+    key = hello.get("key") if hello.get("type") == "hello" else None
+    device = await asyncio.to_thread(device_for_key, key) if key else None
     if not device:
-        await ws.close(code=REVOKED)
+        log.info("Chrome connection refused: wrong or removed key")
+        await _bye(ws, "bad_key", REVOKED)
         return
     device_id = device["id"]
     link = Link(ws, device, _one_line(hello.get("browser"), 80) or "Chrome", [])
@@ -150,15 +161,18 @@ async def serve(ws: WebSocket) -> None:
     old = LINKS.get(device_id)
     LINKS[device_id] = link
     if old:
-        await old.close(REPLACED)
-    store.execute("UPDATE chrome_devices SET last_seen=%s WHERE id=%s", (time.time(), device_id))
+        await _bye(old.ws, "replaced", REPLACED)
+        old.fail_all(OFFLINE)
+    await asyncio.to_thread(store.execute, "UPDATE chrome_devices SET last_seen=%s WHERE id=%s", (time.time(), device_id))
     log.info("Chrome %s of %s connected", device["name"], device["user_email"])
     try:
+        await ws.send_text(json.dumps({"type": "welcome", "name": device["name"]}))
         while True:
             msg = await _receive(ws)
             kind = msg.get("type")
             if kind == "ping":
-                store.execute("UPDATE chrome_devices SET last_seen=%s WHERE id=%s", (time.time(), device_id))
+                await asyncio.to_thread(store.execute, "UPDATE chrome_devices SET last_seen=%s WHERE id=%s",
+                                        (time.time(), device_id))
                 await ws.send_text(json.dumps({"type": "pong"}))
             elif kind in ("result", "error"):
                 link.answer(msg)

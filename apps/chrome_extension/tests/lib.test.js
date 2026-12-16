@@ -87,3 +87,15 @@ test("the zip on the website matches the extension files (run: node make-zip.js)
   assert.ok(fs.existsSync(OUT), "apps/web/public/bsm-ai-chrome.zip missing");
   assert.ok(build().equals(fs.readFileSync(OUT)), "zip is out of date: run node make-zip.js");
 });
+
+test("serverSays: connected only after the server's welcome; bye says why and whether to retry", () => {
+  assert.deepEqual(lib.serverSays({ type: "welcome", name: "Office Chrome" }), { ok: true, retry: true, status: "Juda hua (Office Chrome)" });
+  const bad = lib.serverSays({ type: "bye", reason: "bad_key" });
+  assert.equal(bad.ok, false); assert.equal(bad.retry, false); assert.match(bad.status, /Key galat/);
+  const rep = lib.serverSays({ type: "bye", reason: "replaced" });
+  assert.equal(rep.retry, false); assert.match(rep.status, /kisi aur Chrome/);
+  const other = lib.serverSays({ type: "bye", reason: "no_hello" });
+  assert.equal(other.ok, false); assert.equal(other.retry, true);
+  assert.equal(lib.serverSays({ type: "pong" }), null);
+  assert.equal(lib.serverSays({ type: "call", id: "1" }), null);
+});

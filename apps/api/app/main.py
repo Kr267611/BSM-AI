@@ -26,6 +26,11 @@ from .config import APP_TZ, COMPANY_NAME, CORS_ORIGINS, MONTHLY_BUDGET_INR, TOTA
 
 
 log = logging.getLogger("bsm")
+if not log.handlers:  # uvicorn only sets up its own loggers; without this, BSM AI's info lines never reach the Render log
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
 
 
 def _embed_docs() -> None:
