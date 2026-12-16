@@ -1,9 +1,11 @@
-// BSM AI extension: background worker. Dials in to the BSM AI server and runs its calls in the "BSM AI" tab only.
+// BSM AI extension: background worker. Dials in to the BSM AI server and runs its calls in the session's tab only:
+// the "BSM AI" tab it opens, or the person's own tab when they asked from the side panel and approved its site.
 importScripts("lib.js");
 const L = globalThis.BSM_LIB;
 
 const VERSION = chrome.runtime.getManifest().version;
 const DEFAULT_SERVER = "https://bsm-ai.onrender.com";
+const DEFAULT_WEBSITE = "https://bsm-ai-rho.vercel.app";
 const PAGE_WAIT_MS = 30000;
 const REVOKED = 4401;
 const WELCOME_WAIT_MS = 15000; // no welcome by then = the server didn't take us; close and try again
@@ -13,13 +15,14 @@ let welcomed = false;
 let pinger = null;
 let retryMs = 2000;
 let status = "Juda nahi";
-let session = null; // {id, sites, tabId, groupId, stopped}
+let session = null; // {id, sites, tabId, groupId, ownTab, stopped}
 
 // ---- settings and state ---------------------------------------------------------
 
 async function settings() {
-  const s = await chrome.storage.local.get(["server", "key"]);
-  return { server: (s.server || DEFAULT_SERVER).replace(/\/+$/, ""), key: s.key || "" };
+  const s = await chrome.storage.local.get(["server", "key", "website"]);
+  return { server: (s.server || DEFAULT_SERVER).replace(/\/+$/, ""), key: s.key || "",
+           website: (s.website || DEFAULT_WEBSITE).replace(/\/+$/, "") };
 }
 
 async function loadSession() {
@@ -155,6 +158,11 @@ async function open(url) {
   if (L.isBlocked(url)) throw new Error("Ye site BSM AI nahi kholta (bank, payment, account ya BSM AI).");
   if (!L.siteAllowed(url, s.sites)) throw new Error("Ye site approval card mein nahi thi.");
   let tabId = s.tabId;
+  if (tabId && s.ownTab) {
+    // The person's own tab: opening the page it is already on would reload it and wipe what they typed.
+    const now = await chrome.tabs.get(tabId).catch(() => null);
+    if (now && L.sameAddress(now.url, url)) return inPage("read", {});
+  }
   if (tabId) {
     try { await chrome.tabs.update(tabId, { url, active: true }); } catch (e) { tabId = null; }
   }
@@ -198,12 +206,20 @@ async function stop(tellServer) {
 
 // ---- calls from the server -----------------------------------------------------------
 
+// The tab the side panel was beside, if it still exists, is not a blocked page and its site is on the card.
+async function ownTab(tabId, sites) {
+  if (typeof tabId !== "number") return null;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return tab && L.tabInfo(tab) && L.siteAllowed(tab.url, sites) ? tab : null;
+}
+
 async function run(tool, args) {
   if (tool === "start") {
     const sites = (args.sites || []).filter((h) => !L.isBlocked("https://" + h));
-    session = { id: args.session, sites, tabId: null, groupId: null, stopped: false };
+    const own = await ownTab(args.tab, sites);
+    session = { id: args.session, sites, tabId: own ? own.id : null, groupId: null, ownTab: !!own, stopped: false };
     await saveSession();
-    return { ok: true, sites };
+    return { ok: true, sites, tab: own ? own.id : null };
   }
   const s = await loadSession();
   if (!s || s.id !== args.session) throw new Error("Ye Chrome session ab chalu nahi hai.");
@@ -232,18 +248,19 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   await saveSession();
 });
 
-// ---- popup and Stop bar -----------------------------------------------------------------
+// ---- side panel and Stop bar -------------------------------------------------------------
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     if (msg.type === "stop") { await stop(true); return { ok: true }; }
     if (msg.type === "status") {
       const s = await loadSession();
-      const { server, key } = await settings();
-      return { status, server, hasKey: !!key, active: !!(s && !s.stopped && s.tabId) };
+      const { server, key, website } = await settings();
+      return { status, server, website, hasKey: !!key, active: !!(s && !s.stopped && s.tabId) };
     }
-    if (msg.type === "save" && !sender.tab) { // only from the popup, never from a page
-      await chrome.storage.local.set({ server: String(msg.server || DEFAULT_SERVER).trim(), key: String(msg.key || "").trim() });
+    if (msg.type === "save" && !sender.tab) { // only from the side panel, never from a page
+      await chrome.storage.local.set({ server: String(msg.server || DEFAULT_SERVER).trim(), key: String(msg.key || "").trim(),
+                                       website: String(msg.website || DEFAULT_WEBSITE).trim() });
       if (ws) ws.close();
       ws = null;
       await connect();
@@ -258,4 +275,6 @@ chrome.alarms.create("bsm-keepalive", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(() => connect());
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
+// The toolbar icon opens the BSM AI chat in Chrome's side panel.
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 connect();

@@ -99,3 +99,21 @@ test("serverSays: connected only after the server's welcome; bye says why and wh
   assert.equal(lib.serverSays({ type: "pong" }), null);
   assert.equal(lib.serverSays({ type: "call", id: "1" }), null);
 });
+
+test("tabInfo: a web page is kept; blocked and browser pages give null", () => {
+  assert.deepEqual(lib.tabInfo({ id: 5, url: "https://seller.indiamart.com/leads", title: "Leads" }),
+    { id: 5, url: "https://seller.indiamart.com/leads", title: "Leads" });
+  assert.equal(lib.tabInfo({ id: 5, url: "https://www.hdfcbank.com/", title: "Bank" }), null);
+  assert.equal(lib.tabInfo({ id: 5, url: "chrome://extensions", title: "" }), null);
+  assert.equal(lib.tabInfo({ id: 5, url: "https://bsm-ai-rho.vercel.app/", title: "BSM AI" }), null);
+  assert.equal(lib.tabInfo(undefined), null);
+  const long = lib.tabInfo({ id: 5, url: "https://a.com/" + "x".repeat(900), title: "t".repeat(900) });
+  assert.equal(long.url.length, 500);
+  assert.equal(long.title.length, 300);
+});
+
+test("sameAddress ignores a trailing slash and the #part", () => {
+  assert.equal(lib.sameAddress("https://a.com/x/", "https://a.com/x#top"), true);
+  assert.equal(lib.sameAddress("https://a.com/x", "https://a.com/y"), false);
+  assert.equal(lib.sameAddress("https://a.com/x?q=1", "https://a.com/x?q=2"), false);
+});

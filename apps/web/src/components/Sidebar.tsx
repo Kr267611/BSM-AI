@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { usePanel } from "@/lib/panel";
 import {
   History,
   Activity,
@@ -330,6 +331,7 @@ export function MenuButton() {
 
 export function Sidebar() {
   const pathname = usePathname();
+  const panel = usePanel(); // inside the Chrome side panel there is no room for it
   const phone = useSyncExternalStore(subscribePhone, () => matchMedia(PHONE).matches, () => false);
   const open = useSyncExternalStore(subscribeDrawer, () => drawerOpen, () => false);
   const stored = useSyncExternalStore(subscribeCollapse, () => localStorage.getItem(COLLAPSE_KEY) === "1", () => false);
@@ -342,7 +344,7 @@ export function Sidebar() {
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [open]);
-  if (pathname === "/login") return null;
+  if (pathname === "/login" || panel) return null;
 
   return (
     <>

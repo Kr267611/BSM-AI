@@ -160,14 +160,15 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
 
 
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
-              user_name: str = "", user_email: str = "", sheets: list[dict] | None = None) -> AsyncIterator[dict]:
+              user_name: str = "", user_email: str = "", sheets: list[dict] | None = None,
+              tab: dict | None = None) -> AsyncIterator[dict]:
     # Tools that read the person's own Drive find out who they are from this.
     google_login.CURRENT_USER.set(user_email)
     gsheets.CONVERSATION.set(conv_id)  # sheets the agent makes are listed with this chat
     sheet_edit.RUN.set({"run_id": uuid.uuid4().hex[:12], "previews": 0})
     screen = office_pc.new_session()  # filled in when the user approves screen control of an office PC
     office_pc.SCREEN.set(screen)
-    chrome = chrome_link.new_session()  # filled in when the user approves chrome_start
+    chrome = chrome_link.new_session(tab)  # filled in when the user approves chrome_start; tab = side panel's page
     chrome_link.SESSION.set(chrome)
     started = time.monotonic()
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0
@@ -196,6 +197,8 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     by_name = {t.spec.name: t for t in active_tools}
     base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
     base_system += await attached_sheets.prompt_section(sheets, user_email)
+    if any(t.plugin == "chrome" for t in active_tools):
+        base_system += chrome_link.tab_prompt(chrome)
     has_claude_only = any(t.claude_only for t in active_tools)
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""

@@ -101,7 +101,20 @@
     return { ok: false, retry: true, status: "Server ne connection band kiya (dobara koshish ho rahi hai)" };
   }
 
-  const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens, serverSays };
+  // What the side panel may tell BSM AI about a tab: nothing at all for blocked and browser pages.
+  function tabInfo(tab) {
+    if (!tab || typeof tab.id !== "number" || isBlocked(tab.url || "")) return null;
+    return { id: tab.id, url: String(tab.url).slice(0, 500), title: String(tab.title || "").slice(0, 300) };
+  }
+
+  // Same page, ignoring a trailing slash and the #part (opening it again would reload the person's tab).
+  function sameAddress(a, b) {
+    const norm = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
+    return norm(a) === norm(b);
+  }
+
+  const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens, serverSays,
+    tabInfo, sameAddress };
   if (typeof module !== "undefined" && module.exports) module.exports = lib;
   root.BSM_LIB = lib;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -35,6 +35,7 @@ import { MAX_SHEETS, SheetChips, SheetPicker } from "./SheetPicker";
 import { MicButton, SpeakButton } from "./Voice";
 import { VoiceMode } from "./VoiceMode";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
+import { listenForPanelTab, panelTab, usePanel } from "@/lib/panel";
 
 function subscribeName(onChange: () => void) {
   window.addEventListener("storage", onChange);
@@ -68,6 +69,10 @@ export function Chat() {
   const [input, setInput] = useState("");
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [model, setModel] = useState("auto");
+  const panel = usePanel();
+  useEffect(() => {
+    if (panel) listenForPanelTab(); // the Chrome side panel then tells us which tab is open beside it
+  }, [panel]);
   const [health, setHealth] = useState<Health | null>(null);
   // Sheets attached with the + button; they belong to the chat and go with every question.
   const [sheets, setSheets] = useState<AttachedSheet[]>([]);
@@ -135,7 +140,8 @@ export function Chat() {
       abort.current = new AbortController();
       try {
         await streamChat(
-          { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets },
+          { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets,
+            tab: panelTab() ?? undefined },
           (ev) => {
             if (ev.type === "conversation") {
               setConvBot(ev.bot);
@@ -192,7 +198,7 @@ export function Chat() {
       {voiceOpen && <VoiceMode ask={send} onClose={() => setVoiceOpen(false)} />}
       <header className="flex items-center justify-between gap-2 border-b border-line bg-surface/70 px-3 py-2.5 backdrop-blur md:gap-4 md:px-6 md:py-3">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
-          <MenuButton />
+          {!panel && <MenuButton />}
           {bot && bot.id !== DEFAULT_BOT && (
             <span className="flex flex-none items-center gap-1.5 text-[13px] font-medium text-ink-2" title={bot.description}>
               <BotMark bot={bot} size={18} />

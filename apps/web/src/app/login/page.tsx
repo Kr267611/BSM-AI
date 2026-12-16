@@ -5,6 +5,7 @@ import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { API_URL, api, post, setToken, setUserEmail, setUserName } from "@/lib/api";
 import { ErrorNote, btnPrimary, inputCls } from "@/components/Page";
 import { Logo } from "@/components/Sidebar";
+import { usePanel } from "@/lib/panel";
 
 /** Only same-site paths, so a crafted link can't bounce someone to another site. */
 function safeNext(next: string | null) {
@@ -22,6 +23,7 @@ const subscribeHash = (cb: () => void) => {
 function LoginForm() {
   const params = useSearchParams();
   const hash = useSyncExternalStore(subscribeHash, () => window.location.hash.slice(1), () => "");
+  const panel = usePanel();
   const back = new URLSearchParams(hash);
   const googleError = back.get("error") ?? "";
   const [config, setConfig] = useState<AuthConfig | null>(null);
@@ -89,10 +91,17 @@ function LoginForm() {
         </div>
       )}
 
+      {panel && (
+        <p className="mt-5 rounded-xl border border-line bg-surface px-3.5 py-3 text-[13.5px] text-ink-2">
+          Google login panel ke andar nahi khulta. Neeche ka button naye tab mein login karega; login ke baad panel ka ⟳ dabao.
+        </p>
+      )}
+
       {google && (
         <>
           <a
             href={`${API_URL}/api/auth/google/start?next=${encodeURIComponent(next)}`}
+            {...(panel ? { target: "_blank", rel: "noopener" } : {})}
             className="mt-7 flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-line-strong bg-white text-[15px] font-medium text-[#1f1f1f] transition hover:bg-[#f2f4f8]"
           >
             <GoogleMark />

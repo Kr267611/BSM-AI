@@ -1,3 +1,5 @@
+import type { PanelTab } from "./panel";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 // ---- login token ---------------------------------------------------------------
@@ -312,6 +314,7 @@ export async function streamChat(
     bot?: string | null;
     user_name?: string;
     sheets?: AttachedSheet[];
+    tab?: PanelTab; // the tab open beside the Chrome side panel
   },
   onEvent: (ev: AgentEvent) => void,
   signal?: AbortSignal,

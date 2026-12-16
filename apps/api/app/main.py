@@ -199,6 +199,12 @@ class SheetRef(BaseModel):
     source: str = "shared"  # mine = the person's own Drive, shared = the BSM AI folder
 
 
+class TabIn(BaseModel):  # the tab open beside the Chrome side panel
+    id: int
+    url: str
+    title: str = ""
+
+
 class ChatIn(BaseModel):
     message: str
     sheets: list[SheetRef] | None = None  # None = keep the chat's attached sheets; [] = remove them
@@ -206,6 +212,7 @@ class ChatIn(BaseModel):
     model: str = "auto"
     bot: str | None = None
     user_name: str | None = None
+    tab: TabIn | None = None
 
 
 @app.post("/api/chat")
@@ -228,7 +235,8 @@ async def chat(body: ChatIn, request: Request):
         trace = tracing.Trace("chat", conv_id, email, bot_id, text)
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
-            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets):
+            async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets,
+                                            tab=body.tab.model_dump() if body.tab else None):
                 trace.see(ev)
                 if ev["type"] == "answer":
                     answer = ev["text"]

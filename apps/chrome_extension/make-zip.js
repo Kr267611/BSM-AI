@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const FILES = ["manifest.json", "background.js", "content.js", "lib.js", "popup.html", "popup.js", "README.md"];
+const FILES = ["manifest.json", "background.js", "content.js", "lib.js", "panel.html", "panel.js", "README.md"];
 const FOLDER = "bsm-ai-chrome/";
 const OUT = path.join(__dirname, "..", "web", "public", "bsm-ai-chrome.zip");
 

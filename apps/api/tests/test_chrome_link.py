@@ -183,7 +183,7 @@ class Fake:
         self.replies, self.seen = list(replies), []
 
     async def complete(self, model, system, messages, specs, effort="medium", computer=None):
-        self.seen.append({"specs": [s.name for s in specs], "messages": list(messages)})
+        self.seen.append({"specs": [s.name for s in specs], "messages": list(messages), "system": system})
         return self.replies.pop(0)
 
 
@@ -208,10 +208,10 @@ def agent(monkeypatch):
     orchestrator.HISTORY.pop("chrome-test", None)
 
 
-def run(state, email=USER, text="IndiaMART ke leads dekho"):
+def run(state, email=USER, text="IndiaMART ke leads dekho", tab=None):
     async def go():
         out = []
-        async for ev in orchestrator.run("chrome-test", text, user_email=email):
+        async for ev in orchestrator.run("chrome-test", text, user_email=email, tab=tab):
             out.append(ev)
             if ev["type"] == "approval_required":
                 orchestrator.resolve_approval(ev["approval_id"], "approve" if state["approve"] else "reject")
@@ -346,3 +346,69 @@ def test_helpers():
     assert not chrome_link.blocked("indiamart.com")
     with pytest.raises(ToolInputError):
         asyncio.run(chrome_link._call_in_session("read", {}))
+
+
+# ---- the side panel's open tab ---------------------------------------------------------
+
+TAB = {"id": 5, "url": "https://seller.indiamart.com/leads", "title": "Yarn leads"}
+
+
+def test_clean_tab_keeps_web_pages_and_drops_blocked():
+    assert chrome_link.clean_tab(TAB) == TAB
+    assert chrome_link.clean_tab({"id": 5, "url": "https://www.hdfcbank.com/", "title": "Bank"}) is None
+    assert chrome_link.clean_tab({"id": 5, "url": "chrome://settings", "title": ""}) is None
+    assert chrome_link.clean_tab({"id": 5, "url": "https://bsm-ai-rho.vercel.app/", "title": "BSM AI"}) is None
+    assert chrome_link.clean_tab(None) is None
+    long = chrome_link.clean_tab({"id": 5, "url": "https://a.com/" + "x" * 900, "title": "t" * 900})
+    assert len(long["url"]) == 500 and len(long["title"]) == 300
+
+
+def test_tab_prompt_names_the_open_page():
+    text = chrome_link.tab_prompt(chrome_link.new_session(TAB))
+    assert "seller.indiamart.com/leads" in text and "Yarn leads" in text and "chrome_start" in text
+    assert chrome_link.tab_prompt(chrome_link.new_session()) == ""
+    assert chrome_link.tab_prompt(chrome_link.new_session({"id": 5, "url": "https://hdfcbank.com/", "title": "B"})) == ""
+
+
+def test_model_hears_about_the_panel_tab(agent):
+    online(USER)
+    claude = Fake([reply("Theek hai.")])
+    agent["providers"] = {"anthropic": claude}
+    run(agent, tab=TAB)
+    assert "seller.indiamart.com/leads" in claude.seen[0]["system"]
+    claude = Fake([reply("Theek hai.")])
+    agent["providers"] = {"anthropic": claude}
+    run(agent)
+    assert "seller.indiamart.com" not in claude.seen[0]["system"]
+
+
+def test_chat_passes_panel_tab_to_the_run(client, monkeypatch):
+    seen = []
+
+    async def fake_run(*args, **kwargs):
+        seen.append(kwargs.get("tab"))
+        yield {"type": "answer", "text": "ok"}
+        yield {"type": "done"}
+
+    monkeypatch.setattr(orchestrator, "run", fake_run)
+    client.post("/api/chat", json={"message": "is page pe kya hai", "tab": TAB}, headers=H(USER)).read()
+    client.post("/api/chat", json={"message": "hyy"}, headers=H(USER)).read()
+    assert seen == [TAB, None]
+
+
+def test_start_uses_open_tab_when_its_site_is_approved(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply("Ho gaya.")])}
+    ev = run(agent, tab=TAB)
+    assert chrome.calls[0][0] == "start" and chrome.calls[0][1]["tab"] == 5
+    card = next(e for e in ev if e["type"] == "approval_required")
+    assert "khule tab" in card["summary"] and "seller.indiamart.com" in card["summary"]
+
+
+def test_start_ignores_tab_of_another_site(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start(("wikipedia.org",))]), reply("Ho gaya.")])}
+    ev = run(agent, tab=TAB)
+    assert "tab" not in chrome.calls[0][1]
+    card = next(e for e in ev if e["type"] == "approval_required")
+    assert "khule tab" not in card["summary"]
