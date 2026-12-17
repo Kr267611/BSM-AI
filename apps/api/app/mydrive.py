@@ -232,6 +232,23 @@ def _sheet_values(file_id: str, tab: str) -> tuple[str, list[str], list[list[str
     return chosen, tabs, values
 
 
+def _sheet_cells(file_id: str, tab: str) -> list[list[dict]]:
+    """A tab's cells with their links (hyperlinks, rich-text links, smart chips), for the FMS panel's system list."""
+    from . import fms_master
+    file_id = _file_id(file_id)
+    info = _get(f"{SHEETS}/{file_id}", {"fields": "sheets.properties.title"})
+    tabs = [s["properties"]["title"] for s in info.get("sheets", [])]
+    chosen = next((t for t in tabs if t.lower() == tab.lower()), None) if tab else (tabs[0] if tabs else None)
+    if not chosen:
+        raise ToolInputError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+    data = _get(f"{SHEETS}/{file_id}", {
+        "ranges": "'" + chosen.replace("'", "''") + "'", "includeGridData": "true",
+        "fields": "sheets(data(rowData(values(formattedValue,hyperlink,textFormatRuns(startIndex,format(link(uri))),"
+                  "chipRuns(chip(richLinkProperties(uri)))))))"})
+    sheets = data.get("sheets") or [{}]
+    return fms_master.cells_from_grid_data(((sheets[0].get("data") or [{}])[0]).get("rowData", []))
+
+
 def _split_header(values: list[list[str]], header_row: int) -> tuple[list[str], list[list[str]]]:
     if header_row > 0:
         i = header_row - 1

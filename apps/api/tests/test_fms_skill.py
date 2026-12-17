@@ -27,6 +27,30 @@ def test_draft_layout_b():
     assert "Plan column: Planned" in text
 
 
+RULES = [["Key", "Stage", "Status", "Next Stage"],
+         ["S1|DONE", "S1", "DONE", "S2"],
+         ["S1|PAYMENT ISSUE", "S1", "PAYMENT ISSUE", "CLOSED"],
+         ["", "", "", ""],
+         ["S2|DONE", "S2", "DONE", "CLOSED"]]
+
+
+def test_read_rules():
+    assert fms_skill.read_rules(RULES) == [
+        {"stage": "S1", "status": "DONE", "next": "S2"},
+        {"stage": "S1", "status": "PAYMENT ISSUE", "next": "CLOSED"},
+        {"stage": "S2", "status": "DONE", "next": "CLOSED"},
+    ]
+    assert fms_skill.read_rules([["a", "b"], ["c", "d"]]) == []
+
+
+def test_draft_with_rules_and_final_status():
+    text = fms_skill.draft("Order FMS", "Production", "FMS", fms_layout.detect(LAYOUT_A), LAYOUT_A,
+                           rules=fms_skill.read_rules(RULES))
+    assert "## Flow (Rules tab)" in text
+    assert "- S1 pe PAYMENT ISSUE → CLOSED" in text
+    assert "Final Status" in text and "CLOSED at" in text
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _close_pool():
     yield
@@ -45,6 +69,8 @@ def sheets(monkeypatch):
         return [list(r) for r in LAYOUT_A]
 
     monkeypatch.setattr(dp, "READER", reader)
+
+    monkeypatch.setattr(dp, "TABS", _no_tabs)
 
 
 def setup(dept="Production"):
@@ -93,3 +119,8 @@ def test_system_skills_listed_short_in_prompt(sheets):
     assert "Order FMS" in line and "Production" in line
     assert "stages, doers aur score" not in line
     assert len(line) <= 60
+
+
+async def _no_tabs(system):
+    """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
+    raise LookupError("no tabs in this test")

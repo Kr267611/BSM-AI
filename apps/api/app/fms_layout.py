@@ -19,6 +19,8 @@ STATUS = re.compile(r"^(status|remarks?)\b", re.I)
 KEY_HINT = re.compile(r"\b(key|lot|order|po|indent|item|party|quality)\b", re.I)
 STEP = re.compile(r"^(step\s*\d+)\s*[-–:]?\s*(?:what\s*[:\-–]\s*)?(.*)$", re.I)
 LABEL_A = re.compile(r"^S\d+\b", re.I)
+DOER = re.compile(r"^doer(\s*name)?$", re.I)
+DASH = re.compile(r"\s+[-–—]\s+")
 KV = re.compile(r"^(what|who|how|when)\s*[:\-–]\s*(.+)$", re.I)
 NO_VALUE = {"", "-", "–", "na", "n/a"}
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_abbr) if m} | \
@@ -96,7 +98,7 @@ def _labels(values: list[list], h: int, c0: int, c1: int, first_plan: int) -> tu
         elif m := STEP.match(text):
             step, what = m[1].upper(), (m[2].strip() or what)
         elif LABEL_A.match(text):
-            parts = [p.strip() for p in text.split(" - ") if p.strip()]
+            parts = [p.strip() for p in DASH.split(text) if p.strip()]
             if len(parts) >= 3:
                 return " - ".join(parts[:-1]), parts[-1]
             return parts[0], (parts[1] if len(parts) > 1 else "")
@@ -108,6 +110,9 @@ def detect(values: list[list], scan_rows: int = 12) -> dict:
     h = _header_row(values, scan_rows)
     header = [_text(v) for v in values[h]]
     plans = [c for c, v in enumerate(header) if PLAN.match(v)]
+    # One "Doer" column before the stage blocks (a sheet with one row per task) is every stage's doer.
+    left_doers = [c for c in range(plans[0]) if DOER.match(header[c])] if plans else []
+    shared_doer = left_doers[0] if len(left_doers) == 1 else None
     stages = []
     for i, c in enumerate(plans):
         end = plans[i + 1] if i + 1 < len(plans) else len(header)
@@ -116,7 +121,8 @@ def detect(values: list[list], scan_rows: int = 12) -> dict:
             raise ValueError(f"Stage blocks nahi mile: column {c + 1} ('{header[c]}') ke block mein Actual column nahi hai.")
         status = next((k for k in range(c + 1, end) if STATUS.match(header[k])), None)
         name, doer = _labels(values, h, c, end, plans[0])
-        stages.append({"name": name or f"Stage {i + 1}", "doer": doer, "doer_col": None, "plan_col": c,
+        doer_col = next((k for k in range(c + 1, end) if DOER.match(header[k])), shared_doer)
+        stages.append({"name": name or f"Stage {i + 1}", "doer": doer, "doer_col": doer_col, "plan_col": c,
                        "actual_col": actual, "status_col": status})
     left = range(plans[0])
     keys = [c for c in left if header[c].lower() == "key"] or [c for c in left if KEY_HINT.search(header[c])][:2] or [0]
@@ -150,3 +156,17 @@ def extract(values: list[list], layout: dict, system: str) -> tuple[list[StageJo
             jobs.append(StageJob(system=system, row_no=r + 1, row_key=key, stage=s["name"], doer=doer or s["doer"],
                                  plan=plan, actual=actual))
     return jobs, unparsed
+
+
+def health(values: list[list], layout: dict) -> dict:
+    """Problems the playbook says to look for, counted in the data rows: a Next Stage the Rules tab could not find
+    ("CHECK STATUS") and rows the sheet itself marks as duplicates."""
+    check = dup = rows = 0
+    for r in range(layout["data_row"] - 1, len(values)):
+        cells = [_text(v).upper() for v in (values[r] if r < len(values) else [])]
+        if not any(cells):
+            continue
+        rows += 1
+        check += sum(1 for v in cells if v == "CHECK STATUS")
+        dup += 1 if "DUPLICATE" in cells else 0
+    return {"check_status": check, "duplicate": dup, "rows": rows}

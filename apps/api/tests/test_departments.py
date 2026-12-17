@@ -42,6 +42,8 @@ def sheets(monkeypatch):
         return [list(r) for r in g]
 
     monkeypatch.setattr(dp, "READER", reader)
+
+    monkeypatch.setattr(dp, "TABS", _no_tabs)
     monkeypatch.setattr(dp, "_today", lambda: TODAY)
     return grids
 
@@ -208,3 +210,8 @@ def test_not_rolled_out_not_scored(sheets):
     assert run(dp.refresh_system(s["id"]))["skipped"]
     run(dp.refresh_all())
     assert db.rows("SELECT COUNT(*) AS n FROM warehouse.dept_stage_jobs")[0]["n"] == 0
+
+
+async def _no_tabs(system):
+    """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
+    raise LookupError("no tabs in this test")

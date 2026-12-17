@@ -35,6 +35,8 @@ def api(client, monkeypatch):
         return [list(r) for r in LAYOUT_A]
 
     monkeypatch.setattr(dp, "READER", reader)
+
+    monkeypatch.setattr(dp, "TABS", _no_tabs)
     monkeypatch.setattr(dp, "_today", lambda: date(2026, 12, 10))
     client.seen = seen
     return client
@@ -184,3 +186,8 @@ def test_adding_fms_system_drafts_skill(api):
             "layout": fms_layout.detect(LAYOUT_A)}
     s = api.post(f"/api/departments/{d['id']}/systems", json=body, headers=h).json()["system"]
     assert store.get_skill(f"sys-{s['id']}") is not None
+
+
+async def _no_tabs(system):
+    """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
+    raise LookupError("no tabs in this test")

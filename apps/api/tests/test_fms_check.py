@@ -82,6 +82,8 @@ def setup(monkeypatch):
         return [list(r) for r in grids[system["spreadsheet_id"]]]
 
     monkeypatch.setattr(dp, "READER", reader)
+
+    monkeypatch.setattr(dp, "TABS", _no_tabs)
     d = dp.add_department("Production")
     s = dp.add_system(d["id"], name="Order FMS", kind="fms", spreadsheet_id="SA",
                       layout=fms_layout.detect(LAYOUT_A), added_by=ADMIN)
@@ -162,3 +164,8 @@ def test_system_not_set_up_is_not_compared(setup):
     order = next(r for r in check()["rows"] if r["name"] == "Order FMS")
     assert order["system_id"] == setup["system"]["id"]
     assert order["match"] is None and order["flag"] == "setup"
+
+
+async def _no_tabs(system):
+    """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
+    raise LookupError("no tabs in this test")

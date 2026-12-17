@@ -15,7 +15,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import db, dept_score as ds, fms_check, fms_import, fms_layout, fms_skill, google_login, mcp_hub, mydrive, store
+from . import db, dept_score as ds, fms_check, fms_import, fms_layout, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -27,6 +27,9 @@ LAYOUT_CHANGED = "Layout badal gaya, dobara confirm karo"
 SHEET_URL = "https://docs.google.com/spreadsheets/d/{}/edit"
 ROLL_OUT = "Roll out"  # only systems with this status are read and scored
 MAX_ROWS = 50_000
+MASTER_KEY = "fms_master"            # the company's system list sheet (settings table)
+MASTER_TAB = "System Details"
+AUTODETECT_PER_SYNC = 10             # new systems whose stages are looked for after each background sync
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS departments (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);
@@ -37,6 +40,14 @@ CREATE TABLE IF NOT EXISTS dept_systems (id TEXT PRIMARY KEY, department_id TEXT
     last_error TEXT NOT NULL DEFAULT '', unparsed INTEGER NOT NULL DEFAULT 0);
 ALTER TABLE dept_systems ADD COLUMN IF NOT EXISTS format TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Roll out';
+ALTER TABLE dept_systems ADD COLUMN IF NOT EXISTS pc TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS hod TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS links TEXT NOT NULL DEFAULT '[]',
+    ADD COLUMN IF NOT EXISTS from_master INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS in_master INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS proposal TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS health TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tabs TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS dept_checks (id TEXT PRIMARY KEY, system_id TEXT, doer TEXT, sheet_id TEXT, tab TEXT,
     date_from DATE, date_to DATE, sheet TEXT, ours TEXT, match INTEGER, checked_by TEXT, checked_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer TEXT,
@@ -226,8 +237,26 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
     return await first_read(system_id)
 
 
+async def _rules(s: dict) -> list[dict] | None:
+    """The sheet's tabs (saved for the panel) and its Rules tab, when it has one. Never fails the caller."""
+    try:
+        tabs = await TABS(s)
+    except Exception as e:  # noqa: BLE001 - the skill is still drafted without the flow
+        log.info("Tabs of system %s not read: %s", s["id"], e)
+        return None
+    db.execute("UPDATE dept_systems SET tabs=%s WHERE id=%s", (json.dumps(tabs), s["id"]))
+    rules_tab = next((t for t in tabs if t.strip().lower() == "rules"), None)
+    if not rules_tab:
+        return None
+    try:
+        return fms_skill.read_rules(await READER({**s, "tab": rules_tab})) or None
+    except Exception as e:  # noqa: BLE001
+        log.info("Rules tab of system %s not read: %s", s["id"], e)
+        return None
+
+
 async def first_read(system_id: str) -> dict:
-    """Read a newly set-up FMS sheet: draft its skill, then score it."""
+    """Read a newly set-up FMS sheet: draft its skill (with its Rules tab flow), then score it."""
     s = _system(system_id)
     if s["kind"] != "fms" or not s["layout"]:
         return await refresh_system(system_id)
@@ -235,7 +264,7 @@ async def first_read(system_id: str) -> dict:
         values = await READER(s)
     except Exception:  # noqa: BLE001 - refresh_system reads again and records the error for the panel
         return await refresh_system(system_id)
-    save_system_skill(system_id, values)
+    save_system_skill(system_id, values, await _rules(s))
     return await refresh_system(system_id, values)
 
 
@@ -245,20 +274,21 @@ async def redraft_skill(system_id: str) -> dict:
     if not s["layout"]:
         raise ValueError("Pehle is system ki sheet aur stages pakke karo")
     values = await READER(s)
+    rules = await _rules(s)
     db.execute("UPDATE skills SET edited=0 WHERE id=%s", (skill_id(system_id),))
-    return save_system_skill(system_id, values)
+    return save_system_skill(system_id, values, rules)
 
 
 def skill_id(system_id: str) -> str:
     return f"sys-{system_id}"
 
 
-def save_system_skill(system_id: str, values: list[list]) -> dict:
+def save_system_skill(system_id: str, values: list[list], rules: list[dict] | None = None) -> dict:
     """Draft the system's skill from its sheet; an admin-edited skill is left as it is."""
     s = _system(system_id)
     dept = _department(s["department_id"])["name"]
     sid = skill_id(system_id)
-    content = fms_skill.draft(s["name"], dept, s["tab"], json.loads(s["layout"]), values)
+    content = fms_skill.draft(s["name"], dept, s["tab"], json.loads(s["layout"]), values, rules=rules)
     desc = f"{s['name']} ({dept}): stages, doers aur score kaise nikle"[:300]
     cur = db.rows("SELECT edited FROM skills WHERE id=%s", (sid,))
     if not cur:
@@ -303,6 +333,22 @@ async def _read(system: dict) -> list[list]:
 READER = _read  # tests replace this
 
 
+async def _tabs(system: dict) -> list[str]:
+    sid = system["spreadsheet_id"]
+    if system.get("source") == "mine":
+        token = google_login.CURRENT_USER.set(system.get("added_by") or "")
+        try:
+            info = await asyncio.to_thread(mydrive.sheet_info, sid)
+        finally:
+            google_login.CURRENT_USER.reset(token)
+    else:
+        info = await mcp_hub.call("gdrive", "sheet_info", {"spreadsheet_id": sid}, timeout=60)
+    return [t["tab"] for t in info.get("tabs", [])]
+
+
+TABS = _tabs  # tests replace this
+
+
 def _job_json(j: ds.StageJob) -> dict:
     d = asdict(j)
     return {**d, "plan": j.plan.isoformat(), "actual": j.actual.isoformat() if j.actual else None}
@@ -338,6 +384,7 @@ async def refresh_system(system_id: str, values: list[list] | None = None) -> di
         if not fms_layout.check(values, layout):
             raise LookupError(LAYOUT_CHANGED)
         jobs, unparsed = fms_layout.extract(values, layout, s["name"])
+        health = {**fms_layout.health(values, layout), "unparsed": unparsed}
         _write_jobs(s, _department(s["department_id"])["name"], jobs)
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \
@@ -346,8 +393,8 @@ async def refresh_system(system_id: str, values: list[list] | None = None) -> di
             log.warning("Department system %s read failed: %s", system_id, e)
         db.execute("UPDATE dept_systems SET last_error=%s WHERE id=%s", (msg[:300], system_id))
         return {"ok": False, "error": msg[:300]}
-    db.execute("UPDATE dept_systems SET last_error='', last_read_at=%s, unparsed=%s WHERE id=%s",
-               (time.time(), unparsed, system_id))
+    db.execute("UPDATE dept_systems SET last_error='', last_read_at=%s, unparsed=%s, health=%s WHERE id=%s",
+               (time.time(), unparsed, json.dumps(health), system_id))
     recompute(s["department_id"])
     return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
 
@@ -438,6 +485,207 @@ def check_jobs(system_id: str, doer: str, start: date, end: date, today: date | 
     return [_job_out(r, today) for r in rows if not want or ds.normal_doer(r["doer"]) == want]
 
 
+# ---- the company's system list (master sheet) ----------------------------------------------
+
+_SHEET_ID = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]{6,})")
+_RAW_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
+
+
+def master() -> dict:
+    return store.get_setting(MASTER_KEY, {}) or {}
+
+
+def _save_master(values: dict) -> dict:
+    m = {**master(), **values}
+    store.set_setting(MASTER_KEY, m)
+    return m
+
+
+async def _read_master(m: dict) -> list[list[dict]]:
+    """The system list tab as cells with links: shared folder via the Drive connector, else the admin's own Drive."""
+    if m.get("source") == "mine":
+        token = google_login.CURRENT_USER.set(m.get("added_by") or "")
+        try:
+            return await asyncio.to_thread(mydrive._sheet_cells, m["spreadsheet_id"], m.get("tab") or "")
+        finally:
+            google_login.CURRENT_USER.reset(token)
+    data = await mcp_hub.call("gdrive", "sheet_links", {"spreadsheet_id": m["spreadsheet_id"], "tab": m.get("tab") or ""},
+                              timeout=120)
+    return data.get("rows", [])
+
+
+MASTER_READER = _read_master  # tests replace this
+
+
+async def set_master(link: str, tab: str, source: str, email: str) -> dict:
+    """Connect the company's system list (link or id) and read it now."""
+    link = str(link or "").strip()
+    m = _SHEET_ID.search(link)
+    sid = m[1] if m else (link if _RAW_ID.fullmatch(link) else "")
+    if not sid:
+        raise ValueError("System list ki Google Sheet ka link do")
+    if source not in ("shared", "mine"):
+        raise ValueError("source 'shared' ya 'mine' ho")
+    _save_master({"spreadsheet_id": sid, "tab": (tab or "").strip() or MASTER_TAB, "source": source,
+                  "added_by": email, "last_error": "", "last_sync_at": None})
+    return await sync_master()
+
+
+def _status_of(text: str) -> str:
+    return ROLL_OUT if fms_master.status_text(text) == "Roll out" else fms_master.status_text(text)
+
+
+def _apply_master(items: list[dict], added_by: str) -> dict:
+    """Add or update every system of the list. Never deletes: a system no longer listed is only marked."""
+    new = updated = 0
+    touched: set[str] = set()
+    depts = {d["name"].strip().lower(): d for d in list_departments()}
+    db.execute("UPDATE dept_systems SET in_master=0 WHERE from_master=1")
+    order: list[str] = []
+    for it in items:
+        d = depts.get(it["department"].lower()) or add_department(it["department"])
+        depts[it["department"].lower()] = d
+        if d["id"] not in order:
+            order.append(d["id"])
+        links = json.dumps(it["links"])
+        first = next((x["url"] for x in it["links"] if x["kind"] == "Sheet"), it["links"][0]["url"] if it["links"] else "")
+        status = _status_of(it["status"])
+        cur = db.rows("SELECT * FROM dept_systems WHERE department_id=%s AND lower(name)=lower(%s)", (d["id"], it["name"]))
+        if not cur:  # moved to another department in the list?
+            cur = [x for x in db.rows("SELECT * FROM dept_systems WHERE lower(name)=lower(%s) AND from_master=1 "
+                                      "AND in_master=0", (it["name"],))]
+            cur = cur if len(cur) == 1 else []
+        if cur:
+            c = cur[0]
+            set_up = c["kind"] == "fms" and c["layout"]
+            sid = c["spreadsheet_id"] if set_up else it["spreadsheet_id"]
+            proposal = c["proposal"] if sid == c["spreadsheet_id"] else ""
+            db.execute("UPDATE dept_systems SET department_id=%s, name=%s, format=%s, status=%s, pc=%s, hod=%s, owner=%s, "
+                       "links=%s, link=%s, spreadsheet_id=%s, proposal=%s, from_master=1, in_master=1 WHERE id=%s",
+                       (d["id"], it["name"], it["format"][:40], status[:40], it["pc"][:80], it["hod"][:80],
+                        it["owner"][:80], links, c["link"] if set_up else first, sid, proposal, c["id"]))
+            if c["department_id"] != d["id"]:
+                db.execute("UPDATE warehouse.dept_stage_jobs SET department_id=%s, department=%s WHERE system_id=%s",
+                           (d["id"], d["name"], c["id"]))
+                touched.update({c["department_id"], d["id"]})
+            if c["status"] == ROLL_OUT and status != ROLL_OUT:  # no longer scored: its jobs leave the score
+                db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (c["id"],))
+                touched.add(d["id"])
+            updated += 1
+            continue
+        db.execute("INSERT INTO dept_systems (id, department_id, name, kind, source, spreadsheet_id, tab, link, layout, "
+                   "added_by, added_at, format, status, pc, hod, owner, links, from_master, in_master) "
+                   "VALUES (%s,%s,%s,'link','shared',%s,'',%s,'',%s,%s,%s,%s,%s,%s,%s,%s,1,1)",
+                   (_id(), d["id"], it["name"], it["spreadsheet_id"], first, added_by, time.time(), it["format"][:40],
+                    status[:40], it["pc"][:80], it["hod"][:80], it["owner"][:80], links))
+        new += 1
+    no_dept = depts.get(fms_master.NO_DEPARTMENT.lower())
+    ordered = [i for i in order if not no_dept or i != no_dept["id"]] + ([no_dept["id"]] if no_dept and no_dept["id"] in order else [])
+    for pos, dept_id in enumerate(ordered):
+        db.execute("UPDATE departments SET position=%s WHERE id=%s", (pos, dept_id))
+    for dept_id in touched:
+        recompute(dept_id)
+    gone = db.rows("SELECT COUNT(*) AS n FROM dept_systems WHERE from_master=1 AND in_master=0")[0]["n"]
+    return {"new": new, "updated": updated, "gone": gone}
+
+
+async def sync_master() -> dict:
+    """Read the system list and bring departments and systems in line with it. The sheet is only read."""
+    m = master()
+    if not m.get("spreadsheet_id"):
+        return {"ok": False, "skipped": True}
+    try:
+        parsed = fms_master.read(await MASTER_READER(m))
+    except Exception as e:  # noqa: BLE001 - shown on the panel; the last good list stays
+        msg = str(e) if isinstance(e, ValueError) or type(e).__name__ == "ToolInputError" else f"System list nahi padh paaye: {e}"
+        _save_master({"last_error": msg[:300]})
+        return {"ok": False, "error": msg[:300]}
+    async with _lock:
+        out = _apply_master(parsed["systems"], m.get("added_by") or "")
+    _save_master({"last_error": "", "last_sync_at": time.time(), "total": len(parsed["systems"]),
+                  "header_row": parsed["header_row"], "skipped": parsed["skipped"][:50]})
+    return {"ok": True, **out, "total": len(parsed["systems"]), "skipped": parsed["skipped"]}
+
+
+# ---- finding a system's stages by itself -------------------------------------------------------
+
+_SKIP_TABS = re.compile(r"^(rules?|how to use|how-to|instructions?|master|data|dashboard|summary|mis|score|scoring)\b", re.I)
+AUTODETECT = {"running": False, "done": 0, "total": 0, "found": 0, "failed": 0}
+
+
+def _tab_order(tabs: list[str]) -> list[str]:
+    exact = [t for t in tabs if t.strip().lower() == "fms"]
+    named = [t for t in tabs if "fms" in t.lower() and t not in exact]
+    rest = [t for t in tabs if t not in exact + named and not _SKIP_TABS.match(t.strip())]
+    return (exact + named + rest)[:4]
+
+
+def _candidates() -> list[dict]:
+    """Roll-out FMS / checklist systems with a sheet link whose stages are not pakka yet."""
+    return [s for s in db.rows("SELECT * FROM dept_systems WHERE status=%s AND spreadsheet_id<>'' AND layout='' "
+                               "ORDER BY added_at", (ROLL_OUT,))
+            if fms_master.is_sheet_format(s["format"]) or s["kind"] == "fms"]
+
+
+async def propose(system_id: str) -> dict:
+    """Open the system's sheet, pick its FMS tab and find its stage blocks; saved for the admin to accept."""
+    s = _system(system_id)
+    who = master().get("added_by") or s["added_by"]
+    sources = [s["source"] or "shared"] + [x for x in ("shared", "mine") if x != (s["source"] or "shared")]
+    errors = []
+    for source in sources:
+        if source == "mine" and not who:
+            continue
+        probe = {**s, "source": source, "added_by": who}
+        try:
+            tabs = await TABS(probe)
+        except Exception as e:  # noqa: BLE001 - try the other place, then report
+            errors.append(str(e))
+            continue
+        for tab in _tab_order(tabs):
+            try:
+                values = await READER({**probe, "tab": tab})
+                layout = fms_layout.detect(values)
+                jobs, unparsed = fms_layout.extract(values, layout, s["name"])
+            except Exception as e:  # noqa: BLE001
+                errors.append(str(e))
+                continue
+            p = {"source": source, "tab": tab, "layout": layout, "tabs": tabs, "jobs": len(jobs), "unparsed": unparsed,
+                 "stages": [{"name": x["name"], "doer": x["doer"], "doer_col": x["doer_col"]} for x in layout["stages"]],
+                 "at": time.time()}
+            db.execute("UPDATE dept_systems SET proposal=%s, added_by=%s WHERE id=%s", (json.dumps(p), who, system_id))
+            return p
+        break  # the sheet opened but no tab had stage blocks: no need to try the other place
+    msg = next((e for e in errors if "Stage blocks" in e), errors[-1] if errors else "Sheet mein FMS tab nahi mila")
+    p = {"error": msg[:300], "at": time.time()}
+    db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(p), system_id))
+    return p
+
+
+async def autodetect_all(only_new: bool = False, limit: int | None = None) -> dict:
+    """Look for the stages of every system that needs setup (only_new: those never looked at)."""
+    todo = [s for s in _candidates() if not (only_new and s["proposal"])][:limit]
+    AUTODETECT.update(running=True, done=0, total=len(todo), found=0, failed=0)
+    try:
+        for s in todo:
+            p = await propose(s["id"])
+            AUTODETECT["found" if "error" not in p else "failed"] += 1
+            AUTODETECT["done"] += 1
+    finally:
+        AUTODETECT["running"] = False
+    return {k: AUTODETECT[k] for k in ("total", "found", "failed")}
+
+
+async def accept(system_id: str) -> dict:
+    """The admin agrees with the stages BSM AI found: set the system up from its saved proposal."""
+    s = _system(system_id)
+    p = json.loads(s["proposal"]) if s["proposal"] else {}
+    if not p.get("layout"):
+        raise ValueError("Is system ke stages abhi mile nahi. Pehle 'Stages dhoondo' chalao ya khud setup karo.")
+    return await setup_system(system_id, source=p["source"], spreadsheet_id=s["spreadsheet_id"], tab=p["tab"],
+                              layout=p["layout"])
+
+
 # ---- the FMS panel's list -----------------------------------------------------------------
 
 STATES = ("juda", "setup_baaki", "sheet_nahi_khuli", "layout_badla", "sirf_link", "band")
@@ -467,12 +715,29 @@ def panel() -> dict:
                          "source": x["source"], "spreadsheet_id": x["spreadsheet_id"],
                          "last_read_at": x["last_read_at"], "last_error": x["last_error"],
                          "skill_id": skill_id(x["id"]) if skill_id(x["id"]) in skills else None,
-                         "check": checks.get(x["id"])})
+                         "check": checks.get(x["id"]), "pc": x["pc"], "hod": x["hod"], "owner": x["owner"],
+                         "links": json.loads(x["links"] or "[]"), "in_sheet": bool(x["in_master"]),
+                         "from_sheet": bool(x["from_master"]),
+                         "proposal": _proposal_out(x["proposal"]) if not x["layout"] else None,
+                         "health": json.loads(x["health"]) if x["health"] else None,
+                         "tabs": json.loads(x["tabs"]) if x["tabs"] else None})
         counts = {k: sum(1 for x in mine if x["state"] == k) for k in STATES}
         out.append({"id": d["id"], "name": d["name"], "counts": counts, "systems": mine,
                     "match": sum(1 for x in mine if x["check"] and x["check"]["match"]),
                     "mismatch": sum(1 for x in mine if x["check"] and not x["check"]["match"])})
-    return {"departments": out}
+    m = master()
+    every = [{"department": d["name"], "status": x["status"]} for d in out for x in d["systems"]]
+    return {"departments": out, "summary": fms_master.summary(every),
+            "master": {k: m.get(k) for k in ("spreadsheet_id", "tab", "source", "last_sync_at", "last_error", "total",
+                                              "skipped")} if m.get("spreadsheet_id") else None,
+            "autodetect": dict(AUTODETECT)}
+
+
+def _proposal_out(raw: str) -> dict | None:
+    if not raw:
+        return None
+    p = json.loads(raw)
+    return {k: p[k] for k in ("error", "tab", "source", "stages", "jobs", "unparsed", "tabs", "at") if k in p}
 
 
 # ---- scores ------------------------------------------------------------------------------

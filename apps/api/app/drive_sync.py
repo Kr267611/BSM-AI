@@ -332,6 +332,9 @@ async def loop() -> None:
                 log.warning("Drive sync fail: %s", e)
         try:  # department scores read their own sheets (shared folder or the admin's own Drive)
             from . import departments
+            await departments.sync_master()  # the company's system list, when one is connected
+            if not departments.AUTODETECT["running"]:  # new systems: look for their stages, a few per cycle
+                await departments.autodetect_all(only_new=True, limit=departments.AUTODETECT_PER_SYNC)
             await departments.refresh_all()
         except Exception as e:
             log.warning("Department refresh fail: %s", e)

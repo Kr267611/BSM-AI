@@ -17,7 +17,26 @@ def _first(values: list[list], r: int, cols: range) -> str:
     return next((t for c in cols if (t := _text(_cell(values, r, c)))), "")
 
 
-def draft(system_name: str, department: str, tab: str, layout: dict, values: list[list]) -> str:
+def read_rules(values: list[list]) -> list[dict]:
+    """The Rules tab: one row per Stage + Status, with the Next Stage it leads to. [] when the tab looks different."""
+    for h in range(min(5, len(values))):
+        head = [_text(v).lower() for v in values[h]]
+        stage = next((c for c, v in enumerate(head) if v == "stage"), None)
+        status = next((c for c, v in enumerate(head) if v == "status"), None)
+        nxt = next((c for c, v in enumerate(head) if v.startswith("next")), None)
+        if None not in (stage, status, nxt):
+            out = []
+            for row in values[h + 1:]:
+                item = {"stage": _text(_cell([row], 0, stage)), "status": _text(_cell([row], 0, status)),
+                        "next": _text(_cell([row], 0, nxt))}
+                if item["stage"] and item["status"]:
+                    out.append(item)
+            return out
+    return []
+
+
+def draft(system_name: str, department: str, tab: str, layout: dict, values: list[list],
+          rules: list[dict] | None = None) -> str:
     h = layout["header_row"] - 1
     stages = layout["stages"]
     header = [_text(v) for v in (values[h] if h < len(values) else [])]
@@ -43,6 +62,13 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
         named = [f"{k} column: {header[c]}" for k, c in cols if c is not None and c < len(header) and header[c]]
         if named:
             lines.append("   - " + ", ".join(named))
+    if rules:
+        lines += ["", "## Flow (Rules tab)", "",
+                  "Doer stage ka Status chunta hai; Rules tab batata hai agla stage kaunsa hai. CLOSED = kaam band."]
+        lines += [f"- {r['stage']} pe {r['status']} → {r['next'] or '(khaali)'}" for r in rules[:80]]
+    lines += ["", "## Final Status", "",
+              "- \"Sx pending - doer\": kaam us stage pe ruka hai. \"CLOSED at Sx - status\": kaam band ho gaya.",
+              "- \"CHECK STATUS\" dikhe to us Stage + Status ki row Rules tab mein nahi hai (sheet owner jodega)."]
     lines += ["", "## Score kaise nikle", "",
               "- Planned = jin kaamon ka Plan us taareekh-range mein hai; Actual bhara = Done; Actual <= Plan = time pe.",
               "- Late = Done - time pe; Pending = Planned - Done.",

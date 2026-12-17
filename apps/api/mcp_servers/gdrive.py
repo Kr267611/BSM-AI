@@ -175,6 +175,15 @@ class GoogleBackend:
         data = self._send("GET", f"{SHEETS}/{sid}/values/{quote(rng, safe='')}", params=params).json()
         return data.get("values", [])
 
+    def grid_data(self, sid: str, tab: str) -> list[dict]:
+        """A tab's rowData with each cell's text and links (hyperlinks, rich-text links, smart chips)."""
+        data = self._send("GET", f"{SHEETS}/{sid}", params={
+            "ranges": _quote_tab(tab), "includeGridData": "true",
+            "fields": "sheets(data(rowData(values(formattedValue,hyperlink,textFormatRuns(startIndex,format(link(uri))),"
+                      "chipRuns(chip(richLinkProperties(uri)))))))"}).json()
+        sheets = data.get("sheets") or [{}]
+        return ((sheets[0].get("data") or [{}])[0]).get("rowData", [])
+
     def update(self, sid: str, rng: str, values: list[list]) -> dict:
         data = self._send("PUT", f"{SHEETS}/{sid}/values/{quote(rng, safe='')}",
                           params={"valueInputOption": "USER_ENTERED"},
@@ -284,6 +293,70 @@ def _sample_task_count(today: date, fms: list[list], doer: str = "Kavita R") -> 
             [3, "Gate Pass Checklist", 4, 4, 0, 4, 0, 0]]
 
 
+def _sample_sheet(sid: str) -> str:
+    return f"https://docs.google.com/spreadsheets/d/{sid}/edit"
+
+
+SAMPLE_LOOKER = "https://lookerstudio.google.com/reporting/sample"
+SAMPLE_APPSHEET = "https://www.appsheet.com/start/sample"
+# The company's system list, shaped like "System Creation FMS" -> System Details (sample names only).
+SAMPLE_SYSTEMS = [
+    ["Running", 5, "Archived/Close/Hold", 1, "Alignment", 1, "Creation", 1],
+    [],
+    ["Sr", "System Name", "Department", "Current Status", "Format", "PC", "PS", "Owner", "System File Name",
+     "Dashboard Link"],
+    [1, "Order Flow FMS", "Production", "Roll out", "FMS", "Asha", "Mohan", "Ravi", "FMS - Order Flow", "Dashboard"],
+    [2, "Old Grey to Program", "Production", "Roll out", "FMS", "Asha", "Mohan", "Ravi",
+     "FMS - Old Grey to Program", ""],
+    [3, "Jet Batch Size FMS", "Production", "Hold", "FMS", "", "Mohan", "Ravi", "Jet Batch file", ""],
+    [4, "Sample Inquiry FMS", "Marketing + Sales", "Roll out", "FMS", "Neha", "Kiran", "", "Rate List", "AppSheet"],
+    [5, "Market Visit Log", "Marketing + Sales", "Roll out", "Other", "Neha", "", "", "", "AppSheet"],
+    [6, "Gate Pass Checklist", "QC", "Alignment Stage", "Checklist", "Asha", "Kiran", "Ravi", "Gate Pass file", ""],
+    [7, "Batch Costing", "", "Creation Stage", "", "", "", "", "No link", ""],
+]
+SAMPLE_LINKS = {("sample-systems", "System Details"): {
+    (3, 8): _sample_sheet("sample-fms"), (3, 9): SAMPLE_LOOKER,
+    (4, 8): _sample_sheet("sample-grey"),
+    (5, 8): _sample_sheet("sample-jet-batch"),
+    (6, 8): _sample_sheet("sample-rates"), (6, 9): SAMPLE_APPSHEET,
+    (7, 9): SAMPLE_APPSHEET,
+    (8, 8): _sample_sheet("sample-gate-pass"),
+}}
+
+
+def _sample_grey(today: date) -> list[list]:
+    """An FMS laid out like the company playbook: rows 1-4 title and What/Who/How, row 5 stage labels with an en
+    dash, row 6 headers, data from row 7; one CHECK STATUS and one duplicate row to show the sheet's health."""
+    blank = ["", "", "", "", ""]
+    rows = [[today, "", "FMS - Old Grey to Program (sample)"], ["What", "120 din se bina program wala grey"],
+            ["Who", "PC"], ["How", "ERP data"],
+            ["", "", "", "", "", "", "", "S1 – Party se baat – CRM team", "", "", "", "", "S2 – Program banao – Master"],
+            ["Date", "Party", "Lot", "Quality", "Final Status", "Key", "Duplicate?",
+             "Plan", "Actual", "Status", "Next Stage", "Delay", "Plan", "Actual", "Status", "Next Stage", "Delay"]]
+    lots = [("Shree Textiles", "L101", "Silk 60s", 9, 8, "DONE", 6, 6, "DONE"),
+            ("Gupta Fabrics", "L102", "Satin 120", 8, 9, "DONE", 5, None, ""),
+            ("Rathi Sarees", "L103", "Georgette 40", 7, 5, "PAYMENT ISSUE", None, None, ""),
+            ("Laxmi Silk House", "L104", "Silk 60s", 5, None, "", None, None, ""),
+            ("Mehta Exports", "L105", "Art Silk Jacquard", 4, 4, "PARTY BUSY", None, None, ""),
+            ("Om Traders", "L106", "Satin 120", 3, 2, "DONE", 1, None, "")]
+    for party, lot, quality, p1, a1, st1, p2, a2, st2 in lots:
+        d = today - timedelta(days=12)
+        plan1, act1 = today - timedelta(days=p1), (today - timedelta(days=a1) if a1 is not None else "")
+        nxt1 = {"DONE": "S2", "PAYMENT ISSUE": "CLOSED", "": ""}.get(st1, "CHECK STATUS")
+        plan2 = today - timedelta(days=p2) if p2 is not None else ""
+        act2 = today - timedelta(days=a2) if a2 is not None else ""
+        nxt2 = "CLOSED" if st2 == "DONE" else ""
+        final = ("CLOSED at S2 - DONE" if nxt2 == "CLOSED" else "CLOSED at S1 - PAYMENT ISSUE" if nxt1 == "CLOSED"
+                 else "S2 pending - Master" if nxt1 == "S2" else "S1 pending - CRM team")
+        rows.append([d, party, lot, quality, final, f"{lot}|{quality.upper()}", "", plan1, act1, st1, nxt1, "",
+                     plan2, act2, st2, nxt2, ""])
+    dup = list(rows[-1])
+    dup[6] = "DUPLICATE"
+    rows[-1][6] = "DUPLICATE"
+    rows.append(dup)
+    return rows + [blank]
+
+
 class SampleBackend:
     mode = "sample"
 
@@ -298,6 +371,10 @@ class SampleBackend:
              "path": "Policies/Dispatch Checklist.txt"},
             {"id": "sample-rates", "name": "Dyeing Rate List", "mime_type": GSHEET, "path": "Rate lists/Dyeing Rate List"},
             {"id": "sample-taskcount", "name": "Scoring - Sample Doer", "mime_type": GSHEET, "path": "MIS/Scoring - Sample Doer"},
+            {"id": "sample-systems", "name": "System Creation FMS (sample)", "mime_type": GSHEET,
+             "path": "MIS/System Creation FMS (sample)"},
+            {"id": "sample-grey", "name": "FMS - Old Grey to Program (sample)", "mime_type": GSHEET,
+             "path": "FMS - Old Grey to Program (sample)"},
         ]
         for f in self.files:
             f.update(modified_time=self.modified, link=f"https://drive.google.com/sample/{f['id']}")
@@ -305,6 +382,12 @@ class SampleBackend:
         self.sheets = {
             "sample-fms": {"title": "FMS - Order Flow", "tabs": {"FMS": fms}},
             "sample-taskcount": {"title": "Scoring - Sample Doer", "tabs": {"Task Count": _sample_task_count(today, fms)}},
+            "sample-systems": {"title": "System Creation FMS (sample)", "tabs": {"System Details": SAMPLE_SYSTEMS}},
+            "sample-grey": {"title": "FMS - Old Grey to Program (sample)", "tabs": {
+                "How to use": [["Sirf apne stage ka Actual aur Status bharo."], ["CHECK STATUS dikhe to sheet owner ko batao."]],
+                "FMS": _sample_grey(today),
+                "Rules": [["Key", "Stage", "Status", "Next Stage"], ["S1|DONE", "S1", "DONE", "S2"],
+                          ["S1|PAYMENT ISSUE", "S1", "PAYMENT ISSUE", "CLOSED"], ["S2|DONE", "S2", "DONE", "CLOSED"]]}},
             "sample-rates": {"title": "Dyeing Rate List", "tabs": {"Rates": [
                 ["Item", "Rate (₹/kg)", "Valid till"], ["Reactive Red", 412.5, date(2027, 3, 31)],
                 ["Acid Black", 388, date(2027, 3, 31)], ["Disperse Blue", 455, date(2027, 1, 31)]]}},
@@ -343,6 +426,14 @@ class SampleBackend:
         while out and not out[-1]:
             out.pop()
         return out
+
+    def grid_data(self, sid: str, tab: str) -> list[dict]:
+        grid = self.sheets[sid]["tabs"].get(tab)
+        if grid is None:
+            raise ToolError(f"Tab '{tab}' nahi mila")
+        links = SAMPLE_LINKS.get((sid, tab), {})
+        return [{"values": [{"formattedValue": _fmt(v), **({"hyperlink": links[(r, c)]} if (r, c) in links else {})}
+                            for c, v in enumerate(row)]} for r, row in enumerate(grid)]
 
     def _touch(self, sid: str) -> None:
         self.modified = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -524,6 +615,29 @@ def sheet_info(spreadsheet_id: str) -> dict:
         head = B.values(spreadsheet_id, f"{_quote_tab(t['tab'])}!A1:ZZ1", False)
         t["header"] = head[0] if head else []
     return {"id": f["id"], "title": meta["title"], "path": f["path"], "tabs": meta["tabs"], "link": f["link"]}
+
+
+@server.tool(annotations=READ)
+def sheet_links(spreadsheet_id: str, tab: str = "") -> dict:
+    """Sheet ke ek tab ki saari cells ka text aur unme lage links (hyperlink, smart chip). Jaise system list jisme
+    har system ki sheet / Looker / AppSheet ka link cell mein laga hota hai."""
+    f = _file(spreadsheet_id, GSHEET)
+    tabs = [t["tab"] for t in B.sheet_meta(spreadsheet_id)["tabs"]]
+    tab = tab or tabs[0]
+    chosen = next((t for t in tabs if t.lower() == tab.lower()), None)
+    if chosen is None:
+        raise ToolError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+    rows = []
+    for row in B.grid_data(spreadsheet_id, chosen):
+        cells = []
+        for v in row.get("values", []) or []:
+            links = [u for u in [v.get("hyperlink"),
+                                 *((r.get("format") or {}).get("link", {}).get("uri") for r in v.get("textFormatRuns") or []),
+                                 *(((r.get("chip") or {}).get("richLinkProperties") or {}).get("uri")
+                                   for r in v.get("chipRuns") or [])] if u]
+            cells.append({"text": str(v.get("formattedValue") or "").strip(), "links": list(dict.fromkeys(links))})
+        rows.append(cells)
+    return {"spreadsheet": f["name"], "spreadsheet_id": f["id"], "tab": chosen, "rows": rows}
 
 
 @server.tool(annotations=READ)

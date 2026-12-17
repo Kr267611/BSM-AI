@@ -978,6 +978,54 @@ async def fms_skill_redraft(sid: str, request: Request):
         raise HTTPException(400, str(e)) from e
 
 
+BACKGROUND: set[asyncio.Task] = set()  # keeps a started background task from being garbage-collected
+
+
+class FmsMasterIn(BaseModel):
+    link: str = ""
+    tab: str = ""
+    source: str = "shared"
+
+
+@app.put("/api/fms/master")
+async def fms_master_set(body: FmsMasterIn, request: Request):
+    """Connect the company's system list sheet (like "System Creation FMS" -> System Details) and read it now."""
+    email = _admin(request)
+    try:
+        return await departments.set_master(body.link, body.tab, body.source, email)
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/fms/master/sync")
+async def fms_master_sync(request: Request):
+    _admin(request)
+    return await departments.sync_master()
+
+
+@app.post("/api/fms/autodetect")
+async def fms_autodetect(request: Request):
+    """Start looking for the stages of every system that needs setup; the panel polls GET /api/fms for progress."""
+    _admin(request)
+    if not departments.AUTODETECT["running"]:
+        departments.AUTODETECT.update(running=True, done=0, total=0, found=0, failed=0)
+        task = asyncio.create_task(departments.autodetect_all())
+        BACKGROUND.add(task)
+        task.add_done_callback(BACKGROUND.discard)
+    return dict(departments.AUTODETECT)
+
+
+@app.post("/api/fms/systems/{sid}/accept")
+async def fms_system_accept(sid: str, request: Request):
+    _admin(request)
+    try:
+        return {"refresh": await departments.accept(sid)}
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
 class FmsCheckIn(BaseModel):
     sheet_id: str
     source: str = "shared"

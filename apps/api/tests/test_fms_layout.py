@@ -129,3 +129,38 @@ def test_check_detects_inserted_column():
     shifted = [r[:3] + [""] + r[3:] for r in LAYOUT_A]
     assert not fl.check(shifted, lay)
     assert fl.check([[str(c).upper() + " " for c in r] for r in LAYOUT_A], lay)  # case and spaces don't matter
+
+
+def test_detect_playbook_en_dash_labels():
+    """The playbook writes stage labels with an en dash: "S3 – CRR – CRM team"."""
+    grid = [list(r) for r in LAYOUT_A]
+    grid[4] = ["", "", "", "", "S1 – CRR – CRM team", "", "", "", "", "S2 — Dispatch — Store Team"]
+    assert stages(fl.detect(grid))[:2] == [
+        {"name": "S1 - CRR", "doer": "CRM team", "plan_col": 4, "actual_col": 5, "status_col": 6},
+        {"name": "S2 - Dispatch", "doer": "Store Team", "plan_col": 9, "actual_col": 10, "status_col": 11},
+    ]
+
+
+def test_detect_doer_column_before_blocks():
+    """A sheet with one "Doer" column (one row per task) gets it as every stage's doer column."""
+    grid = [["Order No", "Step", "Doer", "HOD", "Planned", "Actual", "Remarks"],
+            ["O1", "Weaving", "Sample Doer", "Sample HOD", "02/12/2026", "", ""]]
+    lay = fl.detect(grid)
+    assert [s["doer_col"] for s in lay["stages"]] == [2]
+    jobs, _ = fl.extract(grid, lay, "X")
+    assert jobs[0].doer == "Sample Doer"
+
+
+def test_detect_doer_column_inside_block():
+    grid = [["Lot", "Plan", "Actual", "Doer Name", "Plan", "Actual"],
+            ["L1", "02/12/2026", "", "Asha", "03/12/2026", ""]]
+    lay = fl.detect(grid)
+    assert [s["doer_col"] for s in lay["stages"]] == [3, None]
+
+
+def test_health_counts_sheet_problems():
+    grid = [list(r) for r in LAYOUT_A]
+    grid[6] = grid[6][:7] + ["CHECK STATUS"] + grid[6][8:]
+    grid.append(["03/12/2026", "Party C", "L3", "DUPLICATE", "", "", "", "", ""])
+    h = fl.health(grid, fl.detect(LAYOUT_A))
+    assert h == {"check_status": 1, "duplicate": 1, "rows": 4}
