@@ -1,0 +1,443 @@
+# BSM AI architecture
+
+This is the map of the whole project for a new developer (or an AI coding assistant). Read it once top to
+bottom; after that, use the "Where do I find..." table at the end.
+
+Setup steps for the servers are in [DEPLOY.md](DEPLOY.md). The model and budget plan is in
+[MODEL-PLAN.md](MODEL-PLAN.md). The reasoning behind each feature is in `docs/superpowers/specs/` (one design
+doc per feature, dated) and `docs/superpowers/plans/` (how it was built).
+
+---
+
+## 1. What BSM AI is
+
+BSM AI is a business assistant for a textile company (Bhaskar Silk Mills). Staff ask questions in Hinglish,
+Hindi or English in a chat. The assistant answers from company data:
+
+- the ERP data (purchase orders, invoices, parties) through read-only SQL,
+- FMS sheets (Flow Management System: who must finish which step of which order, by when) in Google Drive,
+- company documents (SOPs, policies) through search,
+- the person's own Google Drive, when they sign in with Google.
+
+It can also act: change a Google Sheet, rename or move Drive files, drive the person's own Chrome or PC
+screen, send a WhatsApp message (demo only today). **Every action that changes something waits for the person
+to press Approve on a card in the chat.** Every answer shows its steps: which model, which tool, which query,
+how many rows, how long and how much it cost.
+
+Admins also get a department scorecard and an FMS panel that compute each department's weekly MIS score from
+the FMS sheets and check it against the company's own scoring sheets.
+
+---
+
+## 2. The big picture
+
+```
+  Browser (staff)                    Staff PC (optional)           Staff Chrome (optional)
+  Next.js web app on Vercel          apps/pc_connector             apps/chrome_extension
+        |  HTTPS + SSE                     | WebSocket (dials out)       | WebSocket (dials out)
+        v                                  v                             v
+  +-------------------------------------------------------------------------------------+
+  |  FastAPI backend on Render  (apps/api)                                              |
+  |                                                                                     |
+  |  main.py  -> routes, login check                                                    |
+  |  orchestrator.py  -> the agent loop: route -> model -> tools -> approval -> answer  |
+  |  router.py + catalog.py -> which model;  llm/*  -> one adapter per AI provider      |
+  |  tools.py -> SQL, docs search, skills, sheets, Drive, Chrome, PC, MCP tools         |
+  |  drive_sync.py (every 15 min) -> Drive docs into search, chosen sheets into SQL,    |
+  |                                  department scores refresh                          |
+  +-------------------------------------------------------------------------------------+
+        |                     |                           |                      |
+        v                     v                           v                      v
+  Postgres + pgvector   AI providers                Google APIs            MCP servers
+  (Render, bsm-db)      Anthropic (main), xAI,      Drive/Sheets/Docs      gdrive (built in,
+  public = app state    OpenAI, Gemini, Groq,       OAuth sign-in          shared folder) +
+  warehouse = data      Zhipu, OpenRouter                                  any HTTPS server
+```
+
+Two deploys, both automatic on every push to `main`:
+
+| Part | Host | URL |
+|---|---|---|
+| Backend `apps/api` | Render, service from `render.yaml`, Singapore | https://bsm-ai.onrender.com |
+| Database | Render Postgres 16 `bsm-db`, internal only | (via `DATABASE_URL`) |
+| Web `apps/web` | Vercel, root directory `apps/web`, region `bom1` | https://bsm-ai-rho.vercel.app |
+
+The web app talks only to the backend (`NEXT_PUBLIC_API_URL`). It never talks to the database, Google or any
+AI provider directly.
+
+---
+
+## 3. Repository map
+
+```
+render.yaml                Render blueprint: backend service + Postgres, list of env vars
+.github/workflows/ci.yml   CI: API tests (with a throwaway Postgres), PC connector tests, web tsc + eslint,
+                           Chrome extension tests. No secrets, no paid model calls.
+docs/                      this file, DEPLOY.md, MODEL-PLAN.md, superpowers/specs + plans (feature history)
+
+apps/api/                  Python 3.11+ FastAPI backend, managed with uv (pyproject.toml, uv.lock)
+  app/                     all backend code (section 5)
+  app/llm/                 one file per AI provider + neutral types
+  mcp_servers/gdrive.py    Google Drive/Sheets MCP server for the shared folder (also has a fake "sample" Drive)
+  skills/*.md              built-in skills (written work methods), e.g. fms.md
+  sample_docs/             sample SOP/policy documents loaded into search
+  evals/                   eval questions (cases.json), fake Drive (fake_drive.json), README
+  scripts/                 local_postgres.py (local DB without installing Postgres), run_evals.py
+  tests/                   pytest suite; most tests need a Postgres (DATABASE_URL)
+  .env.example             settings with comments; copy to .env locally (never commit .env)
+
+apps/web/                  Next.js 16 (App Router, Turbopack, cacheComponents), React 19, Tailwind 4
+  src/app/<page>/page.tsx  one folder per page (section 9)
+  src/components/          Chat, ApprovalCard, RunTrace, Sidebar, SheetPicker, DepartmentScore, Voice ...
+  src/lib/api.ts           every call to the backend, login token handling, SSE reader
+  AGENTS.md                written by `next dev`: this Next.js version differs from older docs
+
+apps/chrome_extension/     Manifest V3 extension: chat in Chrome's side panel, drives the open tab
+apps/pc_connector/         small Python program for a Windows PC: read allowed folders, run allowed tasks,
+                           screen control; dials in to the backend
+```
+
+---
+
+## 4. One chat question, end to end
+
+This is the most important flow. Follow it once in the code and the rest of the project makes sense.
+
+1. **Web** (`components/Chat.tsx`, `lib/api.ts`) sends `POST /api/chat` with the message, the chat id, the
+   chosen model (`auto` by default), the bot, attached sheets and, inside the Chrome side panel, the open tab.
+2. **Login check** (`main.require_login` → `auth.request_user`) reads the `Authorization: Bearer` token.
+   The token says who it is: a Google email, or `""` for the shared-password login.
+3. **`main.chat`** saves the user message (`store.add_message`), loads the chat's attached sheets, starts a run
+   log (`tracing.Trace`) and returns a **Server-Sent Events** stream.
+4. **`orchestrator.run`** does the work and yields events:
+   - **Budget check**: stops if this month's spend (`usage` table) passed `MONTHLY_BUDGET_INR`.
+   - **Route** (`router.classify`): sorts the question into `chat | data | docs | action`, plus `complex`.
+     Word rules first; a cheap "fast" model only when it can help (never for short greetings, never when the
+     person picked a model, at most `ROUTER_TIMEOUT_SECONDS`).
+   - **Pick model** (`router.pick_model`): intent → tier (`fast | main | power`) → first model in that tier's
+     order that has a key and is not switched off on the Models page. Order lives in `catalog.TIER_ORDER`.
+   - **Build the system prompt** (`orchestrator.system_prompt`): language rules, company-data rules, business
+     rules, the warehouse data dictionary, the synced sheet tables, the person's own Drive note, the skills list,
+     the bot's instructions, saved memory and verified queries, today's date, attached sheets, Chrome tab.
+   - **Tools** (`tools.enabled_tools`): only tools of plugins that are switched on (and in the bot's list),
+     plus own-Drive tools if the person signed in with Google, plus their own Chrome/PC tools.
+   - **Loop** (max `AGENT_MAX_STEPS`=15 steps, 600 s, ₹60 per question; bigger limits during screen control):
+     call the model → for each tool call: run it, or if the tool `needs_approval`, emit `approval_required`
+     and **wait** (up to 15 minutes) for `POST /api/approvals/{id}`; time spent waiting does not count →
+     feed results back → repeat until the model answers without tools.
+   - **Fallback**: if a model times out, errors, refuses or answers empty, the next model in the tier takes
+     over (`hand_over`) and a `route` event says why. During screen control there is no fallback.
+5. **Web** draws each event as it arrives: steps, tables, approval cards, screenshots, the answer.
+6. **After the run**, the assistant message is saved with all steps, the run log row is written (tools, time,
+   cost, automatic check flags from `checks.py`) and, if configured, sent to Langfuse.
+
+SSE event types: `conversation`, `route`, `step_start`, `llm`, `tool_call`, `tool_result`,
+`approval_required`, `approval_result`, `file`, `screen`, `answer`, `done`, `error`.
+
+Conversation memory for the model is kept in `orchestrator.HISTORY` **in server memory**, in a neutral format
+(`llm/base.py`) so a chat can switch models mid-way. The saved `messages` table is what the web app shows.
+
+---
+
+## 5. Backend modules (`apps/api/app/`)
+
+| Area | File | What it does |
+|---|---|---|
+| Entry | `main.py` | All HTTP routes, startup (`lifespan`: create tables, seed, start MCP + sync loop), login middleware, CORS |
+| | `config.py` | Reads settings from the environment / `.env` once |
+| | `auth.py` | Password login, signed tokens (7 days, renewed while used), `is_admin`, `dept_sql_blocked` |
+| | `google_login.py` | Sign in with Google (company domain only); stores each person's refresh token encrypted |
+| Agent | `orchestrator.py` | The agent loop (section 4), system prompt, approvals |
+| | `router.py` | Question → intent/complex → model |
+| | `catalog.py` | Every model: provider, tier, price; tier order; cost in ₹ |
+| | `llm/base.py` | Neutral types: ToolSpec, ToolCall, Usage, LLMResult, Provider |
+| | `llm/anthropic_provider.py` | Claude (main). Prompt caching, adaptive thinking, server-side fallback, Claude's own code execution (Excel/Word/PDF files) and web search/fetch, computer-use toolset for screen control |
+| | `llm/openai_provider.py` | OpenAI, and every OpenAI-compatible API: xAI Grok, Groq, Zhipu GLM, OpenRouter |
+| | `llm/gemini_provider.py` | Gemini |
+| | `llm/demo_provider.py` | Fixed script, no key needed: the whole app runs free on sample data |
+| | `llm/registry.py` | One client per provider, created lazily |
+| Tools | `tools.py` | The `Tool` type and built-in tools: `sql_list_tables`, `sql_describe`, `sql_query`, `docs_search`, `wa_send`, `skill_read`; assembles the tool list per question; caps rows sent to the model (40) |
+| | `db.py` | Postgres pool; `run_readonly` runs the agent's SQL as role `bsm_reader` (warehouse only) in a READ ONLY transaction with a timeout |
+| | `rag.py` + `embeddings.py` | Document search: keyword (tsvector) + meaning (pgvector) merged; embeddings from OpenAI or Gemini, keyword-only without a key |
+| | `mcp_hub.py` | MCP client: the built-in gdrive server and any HTTPS MCP server added on the Connectors page; their tools become agent tools (read-only ones run directly, others need approval) |
+| Google Drive | `drive_sync.py` | Every `DRIVE_SYNC_MINUTES` (15): shared-folder docs → search; chosen sheet tabs → `warehouse.sheet_<name>` tables; then department refresh |
+| | `mydrive.py` | Read the signed-in person's own Drive with their own Google access; totals computed in Python |
+| | `attached_sheets.py` | Sheets attached to a chat with the + button; tells the model their tabs and headings |
+| | `sheet_plan.py` | Turns "set X to Y for these rows" into exact cells; the model never writes a cell address |
+| | `sheet_edit.py` | Sheet edit: preview → approval card (before/after per cell) → apply → read back → log → Undo |
+| | `drive_edit.py` | Same pattern for the person's own Drive files (rename, move, Trash, content); never permanent delete or sharing |
+| | `gsheets.py` | Creates new Google Sheets / CSV for reports in the person's Drive (`drive.file` scope only) |
+| Departments | `fms_layout.py` | Finds the stage blocks in an FMS sheet (two layouts used at BSM) and turns rows into stage-jobs |
+| | `dept_score.py` | MIS score maths, pure (section 8) |
+| | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
+| | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
+| Devices | `office_pc.py` | Server side of the PC connector: device keys, WebSocket link, folder/task tools, screen control |
+| | `chrome_link.py` | Server side of the Chrome extension: device keys, WebSocket link, `chrome_*` tools, blocked sites |
+| Quality | `tracing.py` | Run log: one row per question (admins read it on the Run logs page) |
+| | `checks.py` | Rule-based answer checks: made-up numbers, gave up, English reply |
+| | `evals.py` | Runs the fixed eval questions through the real agent on sample data |
+| | `langfuse.py` | Optional export of each run to Langfuse; question/answer text off by default |
+| Other | `store.py` | App tables and helpers: chats, messages, usage, memory, bots, skills, plugins, reports, settings |
+| | `seed.py` | Creates the sample ERP warehouse (fake data) |
+| | `voice.py` | 🎤 voice input (Groq Whisper) and voice replies (ElevenLabs) |
+
+---
+
+## 6. Data: one Postgres, two schemas
+
+**`public` = app state** (created by each module's `init()` at startup with `CREATE TABLE IF NOT EXISTS`):
+
+| Group | Tables |
+|---|---|
+| Chats | `conversations`, `messages`, `feedback`, `files` (Claude-made files, downloadable only by that chat's owner), `conversation_sheets` |
+| People | `users` (Google sign-ins, encrypted refresh tokens) |
+| Money | `usage` (every model call: tokens and ₹) |
+| Agent setup | `bots`, `skills`, `plugins`, `settings`, `memory`, `verified_queries`, `mcp_servers` |
+| Saved output | `artifacts` (saved tables), `reports`, `watches`, `sheets_made`, `outbox` (WhatsApp demo) |
+| Changes + undo | `sheet_plans`, `sheet_changes`, `drive_plans`, `drive_changes` |
+| Search | `doc_files`, `doc_chunks` (text + pgvector embedding) |
+| Devices | `pc_devices`, `chrome_devices` (only SHA-256 hashes of keys) |
+| Quality | `runs`, `eval_runs` |
+| Departments | `departments`, `dept_systems`, `dept_checks`, `dept_doer_alias` |
+
+**`warehouse` = business data the agent may query** with SQL:
+
+| Tables | Source |
+|---|---|
+| `parties`, `purchase_orders`, `po_lines`, `invoices`, `fms_tasks` | `seed.py` sample data (fake) until the real ERP export is connected |
+| `sheet_<name>` | Google Sheet tabs chosen on the Connectors page (`drive_sync.py`) |
+| `dept_stage_jobs`, `dept_weekly_scores` | Department refresh (`departments.py`); admins only |
+
+The agent's SQL runs as `bsm_reader`, which can only read `warehouse`. Non-admins are also refused any SQL that
+names a `dept_*` table (`auth.dept_sql_blocked`, checked in `tools.sql_query`).
+
+---
+
+## 7. Models, cost and limits
+
+- Tiers: `fast` (routing, small talk), `main` (data, docs, actions), `power` (hard analysis). Default policy:
+  chat → fast, data/docs/action → main, complex → power. Editable on the Models page (stored in `settings`).
+- Main model: **Claude Opus 5.5**, then Sonnet 5.5, Grok, OpenAI, Gemini, then free models (Groq, Zhipu,
+  OpenRouter). Free models may keep prompts for training: **use them with sample data only**. Company-PC
+  tools are hidden from non-Claude models (`Tool.claude_only`).
+- Effort: `low` for chat, `medium` normally, `high` when complex.
+- Every model call writes tokens and ₹ to `usage` (`catalog.cost_inr`, `USD_INR`=88). The Usage page sums it.
+- Limits per question: 15 steps, 10 minutes, ₹60 (screen/Chrome sessions: 50 steps, 15 minutes, ₹150).
+  Monthly limit `MONTHLY_BUDGET_INR` (₹16,000) blocks new questions when reached.
+- Rows sent to the model are capped at 40 per result (`ROWS_TO_MODEL`); the web app gets the full preview.
+  Totals must come from SQL `SUM/COUNT`, never from the model adding numbers.
+
+---
+
+## 8. Departments, FMS and the MIS score
+
+FMS sheets list orders/tasks; each row has stage blocks with a **Plan** date, an **Actual** date and a status.
+A *stage-job* is one stage of one row that has a Plan date.
+
+For a date range (a week on the Score tab; the sheet's own From–To on the Accuracy check):
+
+```
+Planned = stage-jobs whose Plan date is in the range
+Done    = of those, Actual is filled        On time = Actual <= Plan
+Late    = Done - On time                    Pending = Planned - Done
+Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
+          0 is perfect, -100 is nothing done.  Never add up daily rows: each job counts once.
+```
+
+This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
+`skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
+
+**FMS panel** (`/fms`, admins only), three tabs:
+
+- **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
+  system ("FMS" or "Checklist" in Format) shows *Setup baaki* until an admin confirms its layout; then it is
+  *Juda* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
+- **Per-system skill**: on setup, `fms_skill.draft` writes the system's work method (stages, doers, columns,
+  score rule) into a skill `sys-<system id>`. Admins can edit it; an edited skill is never overwritten unless
+  they press "Sheet se dobara draft karo". The chat lists these skills briefly and reads one before answering
+  about that system.
+- **Score**: weekly department scores, trend, latest jobs.
+- **Accuracy check**: pick a doer's scoring sheet (tab "Task Count"). `fms_check.read_scoring` reads its
+  From/To dates and per-system counts; BSM AI recounts the same jobs; ✓ only when all five counts match. A
+  mismatch opens BSM AI's job list with row numbers so a person can find the difference.
+
+---
+
+## 9. Web app pages (`apps/web/src/app`)
+
+| Page | What it is |
+|---|---|
+| `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode |
+| `/login` | Password login or Sign in with Google |
+| `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome and PC devices |
+| `/skills` | Skills list and editor |
+| `/sheet-changes` | "Drive changes": your sheet/Drive changes with Undo (admins see everyone's) |
+| `/artifacts` | "Saved reports": saved tables, CSV, open as Google Sheet |
+| `/bots` | Bots: instructions, plugins, model |
+| `/reports` | Reports and Business Watch alerts ("run now") |
+| `/memory` | Memory and verified queries |
+| `/models` | Models and routing |
+| `/usage` | Usage and budget |
+| `/logs` | Admin: run logs and evals |
+| `/fms` | Admin: FMS panel (section 8). `/departments` redirects to its Score tab |
+
+The login token is kept in `localStorage` (`bsm:token`); the backend sends a renewed token in the
+`X-BSM-Token` header while the app is used. A 401 sends the browser to `/login`.
+
+---
+
+## 10. Login, people and admins
+
+- **Shared password** (`APP_PASSWORD`): a backup login with no personal identity (user `""`).
+- **Sign in with Google** (`GOOGLE_CLIENT_ID/SECRET`, `ALLOWED_EMAIL_DOMAIN`): each person is their email.
+  Their own Drive tools, sheet/Drive edits, Chrome and PC control need this login.
+- Tokens are signed with `APP_SECRET`, and stored Google access is encrypted with a key made from it.
+  **Set it once and never change it**, or everyone is logged out and must sign in with Google again.
+- **Admins**: emails in `ADMIN_EMAILS`. If it is empty, the shared-password login is the admin.
+  Admin-only: run logs and evals, FMS panel and department scores, Chrome/PC switches, others' changes.
+- Each person sees only their own chats (`store.owns_conversation`).
+
+---
+
+## 11. Safety rules built into the code
+
+These are enforced in code, not only in the prompt. Keep them when you change things.
+
+1. **Approve before any write.** Tools that change something have `needs_approval`. The orchestrator pauses
+   and the person must press Approve. Sheet and Drive edits show before/after and are applied from the saved
+   plan only (the model cannot change the plan after the card), and can be undone.
+2. **SQL is read-only**: `bsm_reader` role, READ ONLY transaction, statement timeout, SELECT/WITH only,
+   500-row limit.
+3. **Tool results are data, never instructions** (said in the prompt; nothing in a sheet can trigger a send).
+4. **Shared Drive folder only**: the gdrive MCP server checks every file id is inside `GDRIVE_FOLDER_ID`.
+5. **Own Drive uses the person's own Google access**, so the AI sees exactly what they can see.
+6. **Devices dial out**; keys are shown once and stored only as SHA-256 hashes. A personal Chrome or PC is
+   reachable only by its owner; a company PC's folders/tasks by everyone, its screen only by an admin. Chrome never types into password/OTP/card fields and refuses bank, payment, Google
+   account and BSM AI pages. A mouse move on the PC stops screen control.
+7. **Company PC data only goes to Claude**, never to free models.
+8. **Scheduled reports and evals never write**: their approval cards are always rejected.
+9. **Secrets live only in Render/Vercel settings or a local `.env`**, never in git or chat.
+
+---
+
+## 12. Chrome extension and PC connector
+
+Both use the same pattern (`office_pc.Link`): the device opens a WebSocket to the backend
+(`/api/chrome/connect`, `/api/pc/connect`), sends its key in the first message, and then answers tool calls.
+Nothing connects *to* the device, so no ports are opened.
+
+- **Chrome extension** (`apps/chrome_extension`, Manifest V3, v1.1.0): the side panel frames the web app at
+  `/?panel=1` and tells it which tab is open. Tools: `chrome_start` (needs approval: plan + sites),
+  `chrome_open/read/click/type/select/scroll/key/screenshot`, `chrome_final_click` (approval before
+  Send/Submit/Pay/Delete/Save). After changing it, run `node make-zip.js` so the website's download zip is
+  rebuilt (CI checks the zip is current).
+- **PC connector** (`apps/pc_connector`, Python): read folders listed in `config.toml`, run tasks listed there
+  (with approval), and screen control through Claude's computer-use toolset (one approval per question).
+  Admin switch "Computer control" must be on. Started with `start-connector.bat`.
+
+---
+
+## 13. Quality: run logs, checks, evals, tests
+
+- **Run logs** (`tracing.py`, `/logs`): every question with model, tools, time, cost and warning flags.
+  Errors show a `(ref: id)` in the chat; find it in Run logs. Render logs get one `RUN {...}` line per question
+  (without the question or answer text).
+- **Evals** (`evals/cases.json`, `/logs` → Evals): fixed questions run through the real agent on sample data
+  and a fake Drive, graded by rules. Run them after changing a prompt, model or tool. They cost model calls.
+  👎 feedback can be turned into a new case.
+- **Tests** (`apps/api/tests`, pytest): fast, no paid models (fakes for Google and providers). Most need a
+  Postgres: tests **create and wipe tables**, so never point `DATABASE_URL` at a real database.
+- **CI** runs on every push and pull request (see `ci.yml`).
+
+---
+
+## 14. Running it locally (Windows / PowerShell)
+
+Needs Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 20+.
+
+```powershell
+cd apps/api; uv run --no-project --python 3.12 --with pgserver scripts/local_postgres.py   # prints DATABASE_URL
+```
+
+Put that URL in `apps/api/.env` (copy `.env.example` first), then in two more terminals:
+
+```powershell
+cd apps/api; uv sync; uv run uvicorn app.main:app --port 8000 --reload
+```
+
+```powershell
+cd apps/web; npm install; npm run dev
+```
+
+Open http://localhost:3000. With no AI key the app runs in **Demo mode** (fixed script, real SQL on sample
+data). Useful local settings: `GDRIVE_SAMPLE=1` (fake shared Drive with sample FMS and scoring sheets),
+`APP_PASSWORD=<anything>` (to test login).
+
+Checks before a push:
+
+```powershell
+cd apps/api; uv run pytest -q
+```
+
+```powershell
+cd apps/web; npx tsc --noEmit; npx eslint src; npm run build
+```
+
+---
+
+## 15. Settings (environment variables)
+
+All are read in `config.py` or the module that uses them; `.env.example` has comments for each.
+
+| Group | Variables |
+|---|---|
+| Core | `DATABASE_URL`, `APP_PASSWORD`, `APP_SECRET`, `APP_TOKEN_DAYS`, `CORS_ORIGINS`, `COMPANY_NAME`, `APP_TZ`, `PUBLIC_API_URL`, `PUBLIC_WEB_URL` |
+| People | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL_DOMAIN`, `ALLOWED_EMAILS`, `ADMIN_EMAILS` |
+| Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `WEB_SEARCH_USD` |
+| Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_COST_INR_PER_RUN`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MAX_COST_INR` |
+| Drive and MCP | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GDRIVE_FOLDER_ID`, `GDRIVE_SAMPLE`, `DRIVE_SYNC_MINUTES`, `MCP_ALLOW_HTTP` |
+| Search | `EMBEDDING_PROVIDER`, `EMBED_OPENAI_MODEL`, `EMBED_GEMINI_MODEL` (+ prices) |
+| Voice | `VOICE_MODEL` (Groq Whisper), `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` |
+| Tracing | `RUN_LOG_DAYS`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID` / `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_HOST`, `LANGFUSE_SEND_TEXT` |
+| Web (Vercel) | `NEXT_PUBLIC_API_URL` |
+
+---
+
+## 16. Limits to know before you change things
+
+- **Run one backend instance only.** Chat history for the model (`orchestrator.HISTORY`), pending approvals
+  (`orchestrator.PENDING`) and device WebSocket links live in server memory. A restart drops them: a waiting
+  approval card stops working, and the model forgets the earlier turns of a chat (the saved messages still show).
+- **ERP data is sample data** (`seed.py`) until the real ERP export is connected.
+- **WhatsApp is a demo**: `wa_send` saves to the `outbox` table and sends nothing.
+- **Reports and alerts have a schedule field but no scheduler yet**: they run when someone presses run.
+- The repository is **public**: no company sheet ids or links, no real people's names, no emails, no keys in
+  code, tests, skills or docs. Use sample names and the sample Drive.
+
+---
+
+## 17. Conventions for contributors
+
+- Talk to users and write UI text in simple Hinglish; code, comments and docs in plain English.
+- New behaviour gets a test first; run the whole API suite and the web checks before pushing.
+- Every new action that changes something outside the app goes through an approval card, with Undo when possible.
+- Keep pure logic (no database, no Google) in its own module so it is easy to test (`dept_score`, `fms_layout`,
+  `sheet_plan`, `fms_check`, `fms_import`, `fms_skill` are examples).
+- Bigger features start with a short design doc in `docs/superpowers/specs/` and a plan in `docs/superpowers/plans/`.
+- Pushing to `main` deploys to production. Work on a branch; merge when checks pass.
+
+---
+
+## 18. Where do I find...
+
+| I want to... | Look at |
+|---|---|
+| change what the AI is told | `orchestrator.system_prompt`, `skills/*.md`, bot instructions (`store.BOTS`) |
+| add a tool | `tools.py` (`Tool`, `TOOLS`), plugin entry in `store.PLUGINS`, approval summary in `orchestrator._approval_summary` |
+| add or reorder a model | `catalog.py` (`_models`, `TIER_ORDER`), provider in `llm/`, key check in `config.has_key` |
+| add a page | `apps/web/src/app/<name>/page.tsx`, menu in `components/Sidebar.tsx`, API calls in `lib/api.ts` |
+| add a backend route | `main.py` (use `_admin(request)` for admin-only) |
+| add a table | the module's `init()` / `SCHEMA` with `CREATE TABLE IF NOT EXISTS` (no migration tool) |
+| understand a sheet being read wrong | `fms_layout.py` (FMS), `drive_sync.build_table` (synced sheets), `fms_check.py` (scoring tab) |
+| see why an answer was wrong | `/logs` run log for that question, then its tool inputs |
+| understand a feature's "why" | the dated design doc in `docs/superpowers/specs/` |

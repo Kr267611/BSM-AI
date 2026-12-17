@@ -1,0 +1,31 @@
+# BSM AI
+
+Business assistant for a textile company: FastAPI agent (`apps/api`), Next.js web app (`apps/web`), Chrome
+extension (`apps/chrome_extension`), Windows PC connector (`apps/pc_connector`).
+
+**Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first.** It explains the whole system, the chat flow,
+every module, the database and where to change what.
+
+## Rules
+
+- The repository is public. Never commit company sheet ids or links, real people's names, emails, keys or
+  `.env`. Tests and examples use sample data (`GDRIVE_SAMPLE=1`, `seed.py`) and sample emails.
+- Every action that changes something outside the app (sheet, Drive, Chrome, PC, message) must go through an
+  approval card (`Tool.needs_approval`). Keep the agent's SQL read-only.
+- Write a failing test first, then the code. Run the full API suite and the web checks before pushing.
+- Pushing to `main` deploys to production (Render + Vercel). Work on a branch.
+- UI text is simple Hinglish; code, comments and docs are plain English.
+- `apps/web` uses Next.js 16: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before
+  writing web code.
+
+## Commands
+
+```powershell
+cd apps/api; uv run pytest -q                      # needs DATABASE_URL to a throwaway Postgres (tests wipe tables)
+cd apps/api; uv run uvicorn app.main:app --port 8000 --reload
+cd apps/web; npx tsc --noEmit; npx eslint src; npm run build
+cd apps/web; npm run dev
+cd apps/chrome_extension; node --test tests/lib.test.js
+```
+
+Local database without installing Postgres: `cd apps/api; uv run --no-project --python 3.12 --with pgserver scripts/local_postgres.py`.
