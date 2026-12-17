@@ -88,3 +88,19 @@ def test_doer_spelling_merges():
     jobs = [job(WEEK, doer="Store Team"), job(WEEK, doer="store  team "), job(WEEK, doer="Dispatch")]
     by = ds.scores_by(jobs, WEEK, key=lambda j: ds.normal_doer(j.doer))
     assert by["store team"]["planned"] == 2 and by["dispatch"]["planned"] == 1
+
+
+def test_score_range_inclusive():
+    start, end = date(2026, 12, 1), date(2026, 12, 15)
+    jobs = [job(start, start, row=1), job(end, None, row=2), job(end + timedelta(days=1), None, row=3),
+            job(start - timedelta(days=1), None, row=4)]
+    s = ds.score_range(jobs, start, end)
+    assert (s["planned"], s["done"], s["pending"]) == (2, 1, 1)
+    plan = date(2026, 12, 8)
+    big = [job(plan, plan if i < 100 else (plan + timedelta(days=1) if i < 130 else None), row=i) for i in range(140)]
+    assert ds.score_range(big, start, end)["score_pct"] == -17.86
+
+
+def test_week_score_is_seven_day_range():
+    jobs = many(10, 6, 3)
+    assert ds.score(jobs, WEEK) == ds.score_range(jobs, WEEK, WEEK + timedelta(days=6))

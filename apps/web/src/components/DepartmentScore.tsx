@@ -1,0 +1,630 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ExternalLink, Link2, RefreshCw, Trash2, X } from "lucide-react";
+import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
+import { SheetPicker } from "@/components/SheetPicker";
+import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
+
+// ---- types (as the API sends them) ------------------------------------------------
+
+type Score = { planned: number; done: number; done_on_time: number; late: number; pending: number; score_pct: number | null };
+type Grade = [string, string];
+type Card = {
+  id: string; name: string; score: Score; grade: Grade; trend: "up" | "down" | "flat"; prev: Score;
+  history: { week: string; score: number | null }[]; late_now: number; systems: number; scored_systems: number; errors: number;
+};
+type Job = {
+  department: string; system_id: string; system: string; row_no: number; row_key: string; stage: string; doer: string;
+  plan: string; actual: string | null; delay_days: number; on_time: boolean; tab: string; link: string;
+};
+type Settings = { week_start: number; yellow: number; red: number };
+type Overview = {
+  week: string; current_week: string; today: string; settings: Settings; departments: Card[];
+  summary: { worst: { id: string; name: string; score: number }[]; stuck: Job[]; biggest_drop: { id: string; name: string; points: number } | null };
+};
+type SystemRow = {
+  id: string; name: string; kind: "fms" | "link"; source: string; link: string; tab: string; score: Score; grade: Grade;
+  late_now: number; last_read_at: number | null; last_error: string; unparsed: number; stages: number;
+};
+type Detail = { id: string; name: string; week: string; score: Score; grade: Grade; late_now: number; systems: SystemRow[]; doers: (Score & { doer: string; grade: Grade })[] };
+type Stage = { name: string; doer: string; doer_col: number | null; plan_col: number; actual_col: number; status_col: number | null };
+type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string> };
+type Preview = { layout: Layout; header: string[]; jobs: number; unparsed: number; rows: number };
+export type JobFilter = { title: string; dept: string; system?: string; doer?: string; week?: string; late?: boolean; url?: string };
+
+// ---- small helpers ----------------------------------------------------------------------
+
+const GRADE_CLS: Record<string, string> = {
+  green: "bg-ok-soft text-ok", yellow: "bg-attn-soft text-attn", red: "bg-bad-soft text-bad", none: "bg-paper text-ink-3",
+};
+const WEEKDAYS = ["Somvar", "Mangalvar", "Budhvar", "Guruvar", "Shukravar", "Shanivar", "Ravivar"];
+
+function pct(v: number | null) {
+  return v === null ? "—" : v.toFixed(2);
+}
+
+function addDays(iso: string, n: number) {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function day(iso: string) {
+  return new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
+function weekLabel(iso: string) {
+  return `${day(iso)} – ${day(addDays(iso, 6))}`;
+}
+
+export function sheetId(text: string) {
+  const m = text.match(/\/d\/([A-Za-z0-9_-]{20,})/);
+  return m ? m[1] : /^[A-Za-z0-9_-]{20,}$/.test(text.trim()) ? text.trim() : "";
+}
+
+/** Several key columns are stored joined with "|"; show them as a readable list. */
+function keyText(k: string) {
+  return k.split("|").filter(Boolean).join(", ");
+}
+
+export function errText(e: unknown) {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function GradeChip({ grade }: { grade: Grade }) {
+  return <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${GRADE_CLS[grade[0]] ?? GRADE_CLS.none}`}>{grade[1]}</span>;
+}
+
+function Trend({ trend }: { trend: Card["trend"] }) {
+  if (trend === "up") return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-ok"><ArrowUp size={13} /> sudhra</span>;
+  if (trend === "down") return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-bad"><ArrowDown size={13} /> bigda</span>;
+  return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-ink-3"><ArrowRight size={13} /> waisa hi</span>;
+}
+
+/** Last 4 weeks of the score; 0 at the top, more negative lower. */
+function Spark({ points }: { points: { week: string; score: number | null }[] }) {
+  const vals = points.map((p) => p.score);
+  const low = Math.min(-10, ...vals.filter((v): v is number => v !== null));
+  const xy = vals.map((v, i) => (v === null ? null : [4 + i * 20, 3 + (v / low) * 16] as const));
+  const line = xy.filter((p) => p !== null).map((p) => p!.join(",")).join(" ");
+  return (
+    <svg width="72" height="22" viewBox="0 0 72 22" aria-label="Pichhle 4 hafte" className="text-ink-2">
+      <line x1="0" x2="72" y1="3" y2="3" className="stroke-line" strokeWidth="1" />
+      {line && <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" />}
+      {xy.map((p, i) => p && <circle key={i} cx={p[0]} cy={p[1]} r="2" fill="currentColor" />)}
+    </svg>
+  );
+}
+
+function ScoreBlock({ s }: { s: Score }) {
+  return (
+    <div>
+      <div className="text-[28px] leading-none font-semibold tabular-nums">{pct(s.score_pct)}</div>
+      <div className="mt-1.5 text-[12.5px] text-ink-3">
+        {s.planned} kaam · {s.done_on_time} time pe · {s.late} late · {s.pending} baaki
+      </div>
+    </div>
+  );
+}
+
+// ---- page ---------------------------------------------------------------------------------
+
+/** The Score tab of the FMS panel: weekly MIS score per department, doer and system (was the Departments page). */
+export default function DepartmentScore() {
+  const [week, setWeek] = useState("");
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<JobFilter | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [newName, setNewName] = useState("");
+
+  const load = useCallback(() => {
+    api<Overview>(`/api/departments${week ? `?week=${week}` : ""}`)
+      .then((d) => { setData(d); setError(""); })
+      .catch((e) => setError(errText(e)));
+  }, [week]);
+
+  useEffect(load, [load]);
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      await post("/api/departments/refresh");
+      load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addDept() {
+    if (!newName.trim()) return;
+    try {
+      await post("/api/departments", { name: newName.trim() });
+      setNewName("");
+      load();
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  const shownWeek = data?.week ?? week;
+  const lastFull = data ? addDays(data.current_week, -7) : "";
+  const actions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {shownWeek && (
+        <div className="flex items-center rounded-lg border border-line-strong bg-surface">
+          <button className="p-1.5 hover:bg-paper" aria-label="Pichhla hafta" onClick={() => setWeek(addDays(shownWeek, -7))}>
+            <ChevronLeft size={16} />
+          </button>
+          <span className="px-2 text-[13.5px] tabular-nums">{weekLabel(shownWeek)}</span>
+          <button className="p-1.5 hover:bg-paper disabled:opacity-30" aria-label="Agla hafta" disabled={!data || shownWeek >= data.current_week}
+            onClick={() => setWeek(addDays(shownWeek, 7))}>
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      )}
+      <button className={btnGhost} onClick={refresh} disabled={busy}>
+        <span className="inline-flex items-center gap-1.5"><RefreshCw size={14} className={busy ? "animate-spin" : ""} /> Abhi update karo</span>
+      </button>
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <p className="max-w-2xl text-[14px] text-ink-2">Har department ka hafte ka MIS score, uski FMS sheets se, company ke formula se: -(Baaki + Late ÷ 2) ÷ Kaam × 100. 0 matlab sab kaam time pe hua; jitna minus, utna kharab.</p>
+        {actions}
+      </div>
+      {error && <ErrorNote text={error} />}
+      {data && shownWeek === data.current_week && (
+        <p className="mb-4 text-[13.5px] text-attn">Ye chal raha hafta hai, abhi poora nahi hua. Number badalte rahenge.</p>
+      )}
+      {open ? (
+        <DepartmentView id={open} week={shownWeek} onBack={() => { setOpen(null); load(); }} onJobs={setJobs} onError={setError} />
+      ) : (
+        data && (
+          <>
+            <Summary data={data} lastFull={lastFull} onOpen={setOpen} />
+            <Section title="Saare departments" note="Card kholo: har doer ka score, har system, aur system jodna.">
+              {data.departments.length === 0 && (
+                <p className="text-[14px] text-ink-2">Abhi koi department nahi hai. Neeche naam likh ke pehla department jodo.</p>
+              )}
+              <div className="grid gap-3 md:grid-cols-2">
+                {data.departments.map((c) => (
+                  <button key={c.id} onClick={() => setOpen(c.id)}
+                    className="rounded-xl border border-line bg-surface p-4 text-left hover:border-line-strong focus-visible:outline-2 focus-visible:outline-indigo">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-[16px] font-semibold">{c.name}</h3>
+                      <GradeChip grade={c.grade} />
+                    </div>
+                    <div className="mt-3">
+                      {c.scored_systems === 0 ? (
+                        <p className="text-[13.5px] text-ink-3">Koi FMS nahi joda</p>
+                      ) : c.score.planned === 0 ? (
+                        <p className="text-[13.5px] text-ink-3">Is hafte koi kaam plan nahi tha</p>
+                      ) : (
+                        <ScoreBlock s={c.score} />
+                      )}
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12.5px] text-ink-2">
+                      <span className="flex items-center gap-2 whitespace-nowrap"><Trend trend={c.trend} /><Spark points={c.history} /></span>
+                      <span className={`whitespace-nowrap ${c.late_now ? "font-semibold text-bad" : ""}`}>{c.late_now} late abhi</span>
+                    </div>
+                    <div className="mt-1 text-[12px] text-ink-3">
+                      {c.systems} system{c.errors > 0 && <span className="text-bad"> · {c.errors} mein dikkat</span>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-4 flex max-w-md gap-2">
+                <input className={inputCls} placeholder="Naya department, jaise Production" value={newName}
+                  onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addDept()} />
+                <button className={btnPrimary} onClick={addDept} disabled={!newName.trim()}>Jodo</button>
+              </div>
+            </Section>
+            <SettingsBox settings={data.settings} onSaved={load} onError={setError} />
+          </>
+        )
+      )}
+      {jobs && <JobsPanel filter={jobs} onClose={() => setJobs(null)} />}
+    </div>
+  );
+}
+
+function Summary({ data, lastFull, onOpen }: { data: Overview; lastFull: string; onOpen: (id: string) => void }) {
+  const s = data.summary;
+  if (!data.departments.some((c) => c.scored_systems > 0)) return null;
+  return (
+    <section className="mb-8 rounded-xl border border-line bg-surface p-4 md:p-5">
+      <h2 className="text-[17px] font-semibold">{data.week === lastFull ? "Pichhle hafte ka haal" : `Hafta ${weekLabel(data.week)}`}</h2>
+      <div className="mt-3 grid gap-5 md:grid-cols-3">
+        <div>
+          <h3 className="text-[13px] font-semibold text-ink-2">Sabse kharab</h3>
+          <ol className="mt-1.5 space-y-1 text-[14px]">
+            {s.worst.length === 0 && <li className="text-ink-3">Is hafte koi score nahi</li>}
+            {s.worst.map((w) => (
+              <li key={w.id}><button className="hover:underline" onClick={() => onOpen(w.id)}>{w.name}</button>{" "}
+                <span className="tabular-nums text-ink-3">{w.score.toFixed(2)}</span></li>
+            ))}
+          </ol>
+        </div>
+        <div className="md:col-span-2">
+          <h3 className="text-[13px] font-semibold text-ink-2">Sabse zyada atka hua kaam</h3>
+          <ul className="mt-1.5 space-y-1 text-[14px]">
+            {s.stuck.length === 0 && <li className="text-ink-3">Koi kaam late nahi hai</li>}
+            {s.stuck.map((j, i) => (
+              <li key={i}><span className="font-semibold text-bad tabular-nums">{j.delay_days} din</span> · {j.department} · {j.system} · {j.stage}
+                {j.row_key && <span className="text-ink-3"> ({keyText(j.row_key)})</span>} · {j.doer}</li>
+            ))}
+          </ul>
+          {s.biggest_drop && (
+            <p className="mt-3 text-[14px]">Sabse zyada gira: <b>{s.biggest_drop.name}</b>, {s.biggest_drop.points.toFixed(1)} point</p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function DepartmentView({ id, week, onBack, onJobs, onError }: {
+  id: string; week: string; onBack: () => void; onJobs: (f: JobFilter) => void; onError: (t: string) => void;
+}) {
+  const [d, setD] = useState<Detail | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  const load = useCallback(() => {
+    api<Detail>(`/api/departments/${id}${week ? `?week=${week}` : ""}`).then(setD).catch((e) => onError(errText(e)));
+  }, [id, week, onError]);
+
+  useEffect(load, [load]);
+
+  if (!d) return null;
+
+  async function rename() {
+    const name = window.prompt("Department ka naya naam", d!.name);
+    if (!name?.trim()) return;
+    try { await patch(`/api/departments/${id}`, { name }); load(); } catch (e) { onError(errText(e)); }
+  }
+
+  async function remove() {
+    if (!window.confirm(`${d!.name} aur uske saare systems hata dein? Sheets ko kuch nahi hoga.`)) return;
+    try { await del(`/api/departments/${id}`); onBack(); } catch (e) { onError(errText(e)); }
+  }
+
+  async function removeSystem(s: SystemRow) {
+    if (!window.confirm(`${s.name} ko is department se hata dein? Sheet ko kuch nahi hoga.`)) return;
+    try { await del(`/api/departments/systems/${s.id}`); load(); } catch (e) { onError(errText(e)); }
+  }
+
+  return (
+    <div>
+      <button className="mb-4 inline-flex items-center gap-1 text-[14px] text-ink-2 hover:text-ink" onClick={onBack}>
+        <ArrowLeft size={15} /> Saare departments
+      </button>
+      <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface p-4 md:p-5">
+        <div>
+          <div className="flex items-center gap-2"><h2 className="text-[20px] font-semibold">{d.name}</h2><GradeChip grade={d.grade} /></div>
+          <p className="mt-1 text-[13.5px] text-ink-3">Hafta {weekLabel(d.week)}</p>
+          <div className="mt-3 max-w-xs"><ScoreBlock s={d.score} /></div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {d.late_now > 0 && (
+            <button className={btnGhost} onClick={() => onJobs({ title: `${d.name}: abhi late kaam`, dept: id, late: true })}>{d.late_now} late kaam dekho</button>
+          )}
+          <button className={btnGhost} onClick={rename}>Naam badlo</button>
+          <button className={btnGhost} onClick={remove}><Trash2 size={14} className="inline" /> Hatao</button>
+        </div>
+      </div>
+
+      <Section title="Doer-wise" note="Sabse kharab upar. Kisi number pe click karo to uske peeche ke kaam dikhenge.">
+        {d.doers.length === 0 ? (
+          <p className="text-[14px] text-ink-3">Is hafte kisi doer ka kaam plan nahi tha.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+            <table className="w-full text-[14px]">
+              <thead className="text-left text-[12.5px] text-ink-3">
+                <tr className="border-b border-line">
+                  <th className="px-3 py-2 font-medium">Doer</th><th className="px-3 py-2 font-medium">Kaam</th><th className="px-3 py-2 font-medium">Hua</th>
+                  <th className="px-3 py-2 font-medium">Time pe</th><th className="px-3 py-2 font-medium">Late</th>
+                  <th className="px-3 py-2 font-medium">Baaki</th><th className="px-3 py-2 font-medium">Score</th><th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {d.doers.map((x) => (
+                  <tr key={x.doer} className="border-b border-line last:border-0">
+                    <td className="px-3 py-2 font-medium">{x.doer}</td>
+                    <td className="px-3 py-2 tabular-nums">
+                      <button className="underline decoration-line-strong underline-offset-2 hover:decoration-ink"
+                        onClick={() => onJobs({ title: `${x.doer}: hafta ${weekLabel(d.week)}`, dept: id, doer: x.doer, week: d.week })}>{x.planned}</button>
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">{x.done}</td>
+                    <td className="px-3 py-2 tabular-nums">{x.done_on_time}</td>
+                    <td className="px-3 py-2 tabular-nums">{x.late}</td>
+                    <td className="px-3 py-2 tabular-nums">{x.pending}</td>
+                    <td className="px-3 py-2 font-semibold tabular-nums">{pct(x.score_pct)}</td>
+                    <td className="px-3 py-2"><GradeChip grade={x.grade} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Systems" note="Is department ki FMS sheets (score inse banta hai) aur baaki links.">
+        <ul className="space-y-2">
+          {d.systems.map((s) => (
+            <li key={s.id} className="rounded-xl border border-line bg-surface p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{s.name}</span>
+                    {s.kind === "link" ? <span className="text-[12px] text-ink-3">sirf link</span> : <GradeChip grade={s.grade} />}
+                    {s.link && <a href={s.link} target="_blank" rel="noreferrer" className="text-ink-3 hover:text-ink" aria-label="Kholo"><ExternalLink size={14} /></a>}
+                  </div>
+                  {s.kind === "fms" && (
+                    <div className="mt-0.5 text-[12.5px] text-ink-3">
+                      {s.stages} stage · {s.score.planned} kaam is hafte ·{" "}
+                      <button className="hover:underline" onClick={() => onJobs({ title: `${s.name}: hafta ${weekLabel(d.week)}`, dept: id, system: s.id, week: d.week })}>kaam dekho</button>
+                      {s.late_now > 0 && <> · <button className="font-semibold text-bad hover:underline"
+                        onClick={() => onJobs({ title: `${s.name}: abhi late`, dept: id, system: s.id, late: true })}>{s.late_now} late abhi</button></>}
+                      {s.last_read_at && <> · padha {timeAgo(s.last_read_at)}</>}
+                      {s.unparsed > 0 && <> · {s.unparsed} date samajh nahi aayi</>}
+                    </div>
+                  )}
+                </div>
+                <button className="text-ink-3 hover:text-bad" aria-label={`${s.name} hatao`} onClick={() => removeSystem(s)}><Trash2 size={15} /></button>
+              </div>
+              {s.last_error && <p className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad">{s.last_error}</p>}
+            </li>
+          ))}
+        </ul>
+        {adding ? (
+          <SystemForm deptId={id} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} />
+        ) : (
+          <button className={`${btnPrimary} mt-3`} onClick={() => setAdding(true)}>+ System jodo</button>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+export type SetupTarget = { id: string; name: string; spreadsheet_id: string; source: string; tab: string };
+
+/** Add a system to a department, or (with `setup`) confirm the sheet and stages of an imported one. */
+export function SystemForm({ deptId, setup, onDone, onCancel }: {
+  deptId: string; setup?: SetupTarget; onDone: () => void; onCancel: () => void;
+}) {
+  const [kind, setKind] = useState<"fms" | "link">("fms");
+  const [sheet, setSheet] = useState<AttachedSheet | null>(null);
+  const [pasted, setPasted] = useState(setup?.spreadsheet_id ? `https://docs.google.com/spreadsheets/d/${setup.spreadsheet_id}/edit` : "");
+  const [tab, setTab] = useState(setup?.tab ?? "");
+  const [name, setName] = useState(setup?.name ?? "");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [stages, setStages] = useState<(Stage & { keep: boolean })[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const id = sheet?.id ?? sheetId(pasted);
+  const source = sheet?.source ?? (setup?.source || "shared");
+
+  function pick(s: AttachedSheet) {
+    setSheet(s);
+    setPasted("");
+    setPreview(null);
+    if (!name) setName(s.name);
+  }
+
+  async function check() {
+    setBusy(true);
+    setError("");
+    try {
+      const p = await post<Preview>("/api/departments/systems/preview", { spreadsheet_id: id, tab, source });
+      setPreview(p);
+      setStages(p.layout.stages.map((s) => ({ ...s, keep: true })));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const body = kind === "link"
+        ? { name, kind, link: pasted.trim() || (id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : ""), spreadsheet_id: "" }
+        : { name, kind, source, spreadsheet_id: id, tab,
+            layout: { ...preview!.layout, stages: stages.filter((s) => s.keep).map((s) => ({
+              name: s.name, doer: s.doer, doer_col: s.doer_col, plan_col: s.plan_col, actual_col: s.actual_col, status_col: s.status_col })) } };
+      if (setup) {
+        const { layout } = body as { layout: Layout };
+        const r = await put<{ refresh: { ok: boolean; error?: string } }>(`/api/fms/systems/${setup.id}/setup`, { source, spreadsheet_id: id, tab, layout });
+        if (!r.refresh.ok) throw new Error(r.refresh.error || "Sheet nahi padh paaye");
+      } else {
+        await post(`/api/departments/${deptId}/systems`, body);
+      }
+      onDone();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const setStage = (i: number, change: Partial<Stage & { keep: boolean }>) =>
+    setStages((all) => all.map((s, k) => (k === i ? { ...s, ...change } : s)));
+
+  return (
+    <div className="mt-3 rounded-xl border border-line-strong bg-surface p-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-[15px] font-semibold">{setup ? `${setup.name}: sheet aur stages pakke karo` : "System jodo"}</h3>
+        <button aria-label="Band karo" onClick={onCancel} className="text-ink-3 hover:text-ink"><X size={16} /></button>
+      </div>
+      {!setup && (
+        <div className="mt-3 flex gap-2 text-[13.5px]">
+          <button className={kind === "fms" ? btnPrimary : btnGhost} onClick={() => setKind("fms")}>FMS sheet (score banega)</button>
+          <button className={kind === "link" ? btnPrimary : btnGhost} onClick={() => setKind("link")}><Link2 size={14} className="inline" /> Sirf link</button>
+        </div>
+      )}
+
+      <div className="mt-4 grid gap-3 md:grid-cols-2">
+        {!setup && (
+          <label className="text-[13px] text-ink-2">Naam
+            <input className={`${inputCls} mt-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Jaise Grey to Program FMS" />
+          </label>
+        )}
+        <div className="text-[13px] text-ink-2">
+          {kind === "fms" ? "Sheet" : "Link (AppSheet, Looker, Site ya sheet)"}
+          <div className="mt-1 flex items-center gap-2">
+            {kind === "fms" && <SheetPicker selected={sheet ? [sheet] : []} onAdd={pick} />}
+            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder={kind === "fms" ? "Chuno, ya sheet ka link paste karo" : "https://..."}
+              onChange={(e) => { setSheet(null); setPasted(e.target.value); setPreview(null); }} />
+          </div>
+        </div>
+        {kind === "fms" && (
+          <label className="text-[13px] text-ink-2">Tab (khaali = pehla tab)
+            <input className={`${inputCls} mt-1`} value={tab} onChange={(e) => { setTab(e.target.value); setPreview(null); }} />
+          </label>
+        )}
+      </div>
+
+      {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+
+      {kind === "fms" && !preview && (
+        <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={check}>{busy ? "Padh raha hoon..." : "Sheet padho"}</button>
+      )}
+
+      {kind === "fms" && preview && (
+        <div className="mt-4">
+          <p className="text-[13.5px] text-ink-2">
+            {stages.length} stage mile · header row {preview.layout.header_row} · {preview.jobs} kaam Plan date ke saath
+            {preview.unparsed > 0 && <span className="text-attn"> · {preview.unparsed} date samajh nahi aayi</span>}.
+            Doer galat ho to theek karo; jis stage mein har row ka doer alag hai, wahan doer ka column chuno.
+          </p>
+          <div className="mt-2 overflow-x-auto rounded-lg border border-line">
+            <table className="w-full text-[13.5px]">
+              <thead className="text-left text-[12px] text-ink-3">
+                <tr className="border-b border-line">
+                  <th className="px-2 py-1.5 font-medium">Rakho</th><th className="px-2 py-1.5 font-medium">Stage</th>
+                  <th className="px-2 py-1.5 font-medium">Doer</th><th className="px-2 py-1.5 font-medium">Ya doer ka column</th>
+                  <th className="px-2 py-1.5 font-medium">Plan / Actual</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stages.map((s, i) => (
+                  <tr key={i} className="border-b border-line last:border-0">
+                    <td className="px-2 py-1.5"><input type="checkbox" checked={s.keep} aria-label={`${s.name} rakho`} onChange={(e) => setStage(i, { keep: e.target.checked })} /></td>
+                    <td className="px-2 py-1.5"><input className={inputCls} value={s.name} onChange={(e) => setStage(i, { name: e.target.value })} /></td>
+                    <td className="px-2 py-1.5"><input className={inputCls} value={s.doer} onChange={(e) => setStage(i, { doer: e.target.value })} /></td>
+                    <td className="px-2 py-1.5">
+                      <select className={inputCls} value={s.doer_col ?? ""} onChange={(e) => setStage(i, { doer_col: e.target.value === "" ? null : Number(e.target.value) })}>
+                        <option value="">—</option>
+                        {preview.header.map((h, c) => <option key={c} value={c}>{h || `Column ${c + 1}`}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-1.5 whitespace-nowrap text-ink-3">{preview.header[s.plan_col]} / {preview.header[s.actual_col]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {(kind === "link" || preview) && (
+        <div className="mt-4 flex gap-2">
+          <button className={btnPrimary} disabled={busy || !name.trim() || (kind === "fms" ? !stages.some((s) => s.keep) : !(pasted.trim() || id))} onClick={save}>
+            {busy ? "Jod raha hoon..." : "Save karo"}
+          </button>
+          <button className={btnGhost} onClick={onCancel}>Rehne do</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function JobsPanel({ filter, onClose }: { filter: JobFilter; onClose: () => void }) {
+  const [rows, setRows] = useState<Job[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const q = new URLSearchParams();
+    if (filter.system) q.set("system", filter.system);
+    if (filter.doer) q.set("doer", filter.doer);
+    if (filter.week) q.set("week", filter.week);
+    if (filter.late) q.set("late", "true");
+    api<Job[]>(filter.url ?? `/api/departments/${filter.dept}/jobs?${q}`).then(setRows).catch((e) => setError(errText(e)));
+  }, [filter]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
+      <div role="dialog" aria-label={filter.title} className="scroll-thin h-full w-full max-w-[720px] overflow-y-auto bg-paper p-4 shadow-xl md:p-6"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-[17px] font-semibold">{filter.title}</h2>
+          <button aria-label="Band karo" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={18} /></button>
+        </div>
+        {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+        {rows && <p className="mt-1 text-[13.5px] text-ink-3">{rows.length} kaam. Sabse zyada der wale upar.</p>}
+        <ul className="mt-3 space-y-2">
+          {rows?.map((j, i) => (
+            <li key={i} className="rounded-lg border border-line bg-surface p-3 text-[14px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{j.stage}{j.row_key && <span className="font-normal text-ink-3"> · {keyText(j.row_key)}</span>}</span>
+                {j.actual === null ? (
+                  <span className={`text-[12.5px] font-semibold ${j.delay_days > 0 ? "text-bad" : "text-ink-3"}`}>{j.delay_days > 0 ? `${j.delay_days} din late, abhi baaki` : "abhi baaki"}</span>
+                ) : (
+                  <span className={`text-[12.5px] font-semibold ${j.on_time ? "text-ok" : "text-attn"}`}>{j.on_time ? "time pe hua" : `${j.delay_days} din late hua`}</span>
+                )}
+              </div>
+              <div className="mt-1 text-[12.5px] text-ink-3">
+                {j.system} · row {j.row_no}{j.tab && ` (${j.tab})`} · {j.doer} · Plan {day(j.plan)}{j.actual && ` · Actual ${day(j.actual)}`}
+                {j.link && <> · <a className="hover:underline" href={j.link} target="_blank" rel="noreferrer">sheet kholo</a></>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function SettingsBox({ settings, onSaved, onError }: { settings: Settings; onSaved: () => void; onError: (t: string) => void }) {
+  const [s, setS] = useState(settings);
+  const changed = s.week_start !== settings.week_start || s.yellow !== settings.yellow || s.red !== settings.red;
+
+  async function save() {
+    try { await put("/api/departments/settings", s); onSaved(); } catch (e) { onError(errText(e)); }
+  }
+
+  return (
+    <Section title="Score ke niyam" note="Rang score se lagta hai.">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-[13px] text-ink-2">Hafta shuru
+          <select className={`${inputCls} mt-1`} value={s.week_start} onChange={(e) => setS({ ...s, week_start: Number(e.target.value) })}>
+            {WEEKDAYS.map((w, i) => <option key={w} value={i}>{w}</option>)}
+          </select>
+        </label>
+        <label className="text-[13px] text-ink-2">Peela isse neeche
+          <input type="number" className={`${inputCls} mt-1 w-28`} value={s.yellow} onChange={(e) => setS({ ...s, yellow: Number(e.target.value) })} />
+        </label>
+        <label className="text-[13px] text-ink-2">Laal isse neeche
+          <input type="number" className={`${inputCls} mt-1 w-28`} value={s.red} onChange={(e) => setS({ ...s, red: Number(e.target.value) })} />
+        </label>
+        <button className={btnPrimary} disabled={!changed} onClick={save}>Save karo</button>
+      </div>
+    </Section>
+  );
+}

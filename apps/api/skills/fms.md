@@ -52,6 +52,7 @@ Dono mein matlab same hai: stage ka naam, doer, TAT, aur har row ke liye Plan, A
 
 ## Jawab kaise nikaalna hai
 
+- **Kisi ek system ka sawaal ho** (jaise "Order FMS") to pehle uski apni skill (sys-...) padho: usmein uske stages, doers aur tab likhe hain.
 - **Pending:** Plan bhara hai aur Actual khaali. **Late:** pending aur Plan < aaj, ya Actual > Plan.
 - **Delay din:** Actual hai to Actual - Plan, warna aaj - Plan; minimum 0.
 - **Row kahan atki hai:** Final Status column ho to wahi lo. Na ho to peeche se aage dekho: sabse aakhri stage

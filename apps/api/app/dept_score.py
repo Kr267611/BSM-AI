@@ -41,17 +41,21 @@ def company_score(planned: int, done: int, on_time: int) -> float | None:
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
-def score(jobs: Iterable[StageJob], week: date) -> dict:
-    end = week + timedelta(days=7)
+def score_range(jobs: Iterable[StageJob], start: date, end: date) -> dict:
+    """Score for stage-jobs whose Plan is between start and end, both days included (like a sheet's From/To)."""
     planned = done = on_time = 0
     for j in jobs:
-        if week <= j.plan < end:
+        if start <= j.plan <= end:
             planned += 1
             if j.actual is not None:
                 done += 1
                 on_time += j.actual <= j.plan
     return {"planned": planned, "done": done, "done_on_time": on_time, "late": done - on_time,
             "pending": planned - done, "score_pct": company_score(planned, done, on_time)}
+
+
+def score(jobs: Iterable[StageJob], week: date) -> dict:
+    return score_range(jobs, week, week + timedelta(days=6))
 
 
 def scores_by(jobs: Iterable[StageJob], week: date, key: Callable[[StageJob], str]) -> dict[str, dict]:

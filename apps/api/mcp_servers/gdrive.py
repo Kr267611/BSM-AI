@@ -262,11 +262,34 @@ def _sample_fms(today: date) -> list[list]:
     return rows
 
 
+def _sample_task_count(today: date, fms: list[list], doer: str = "Kavita R") -> list[list]:
+    """A doer's company scoring tab (like "Task Count"), counted from the sample FMS so the FMS panel's accuracy
+    check has something to match, plus a #REF! row and a system the panel does not know."""
+    start = today - timedelta(days=20)
+    planned = actual = on_time = 0
+    for row in fms[1:]:
+        plan, act = row[6], row[7]
+        if row[4] == doer and start <= plan <= today:
+            planned += 1
+            if act:
+                actual += 1
+                on_time += act <= plan
+    late, pending = actual - on_time, planned - actual
+    score = round(-(pending + late / 2) / planned * 100, 2) if planned else 0
+    head = ["Sr", "System", "Total TODAY Activities (Planned)", "TOTAL Activities done (Actual)", "Activities Late Done",
+            "Activities done -On time", "PENDING ACTIVITES", "SCORING"]
+    return [["From", start, "To", today], [], head,
+            [1, "Order Flow FMS", planned, actual, late, on_time, pending, score],
+            [2, "Spare Part FMS", "#REF!", "#REF!", "#REF!", "#REF!", "#REF!", "#REF!"],
+            [3, "Gate Pass Checklist", 4, 4, 0, 4, 0, 0]]
+
+
 class SampleBackend:
     mode = "sample"
 
     def __init__(self):
         today = date.today()
+        fms = _sample_fms(today)
         self.modified = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.000Z")
         self.files = [
             {"id": "sample-fms", "name": "FMS - Order Flow", "mime_type": GSHEET, "path": "FMS - Order Flow"},
@@ -274,12 +297,14 @@ class SampleBackend:
             {"id": "sample-dispatch", "name": "Dispatch Checklist.txt", "mime_type": "text/plain",
              "path": "Policies/Dispatch Checklist.txt"},
             {"id": "sample-rates", "name": "Dyeing Rate List", "mime_type": GSHEET, "path": "Rate lists/Dyeing Rate List"},
+            {"id": "sample-taskcount", "name": "Scoring - Sample Doer", "mime_type": GSHEET, "path": "MIS/Scoring - Sample Doer"},
         ]
         for f in self.files:
             f.update(modified_time=self.modified, link=f"https://drive.google.com/sample/{f['id']}")
         self.texts = {"sample-policy": SAMPLE_POLICY, "sample-dispatch": SAMPLE_DISPATCH}
         self.sheets = {
-            "sample-fms": {"title": "FMS - Order Flow", "tabs": {"FMS": _sample_fms(today)}},
+            "sample-fms": {"title": "FMS - Order Flow", "tabs": {"FMS": fms}},
+            "sample-taskcount": {"title": "Scoring - Sample Doer", "tabs": {"Task Count": _sample_task_count(today, fms)}},
             "sample-rates": {"title": "Dyeing Rate List", "tabs": {"Rates": [
                 ["Item", "Rate (₹/kg)", "Valid till"], ["Reactive Red", 412.5, date(2027, 3, 31)],
                 ["Acid Black", 388, date(2027, 3, 31)], ["Disperse Blue", 455, date(2027, 1, 31)]]}},

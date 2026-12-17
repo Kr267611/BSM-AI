@@ -124,9 +124,17 @@ def _skills_section(bot: dict) -> str:
     items = store.skills_for_bot(bot["id"])
     if not items:
         return ""
-    lines = "\n".join(f"- {s['id']}: {s['name']}. {s['description']}" for s in items)
+    # Each FMS system (FMS panel) has its own skill; list those as "id: name (department)" only, since there can
+    # be dozens and this list goes with every message.
+    general = [x for x in items if not x["id"].startswith("sys-")]
+    systems = [x for x in items if x["id"].startswith("sys-")]
+    lines = "\n".join(f"- {x['id']}: {x['name']}. {x['description']}" for x in general)
+    if systems:
+        lines += ("\nFMS systems ki apni skills (kisi ek system ka sawaal ho to pehle uski padho):\n"
+                  + "\n".join(f"- {x['id']}: {x['description'].split('): ', 1)[0] + ')' if '): ' in x['description'] else x['name']}"
+                               for x in systems))
     return ("\nSkills (company ke likhe kaam ke tareeke). Jab sawaal inme se kisi kaam ka ho, jawab ya koi badlav "
-            "karne se pehle skill_read se poora tareeka padho aur usi hisaab se chalo:\n" + lines + "\n")
+            "karne se pehle skill_read se poora tareeka padho aur usi hisaab se chalo:\n" + lines.strip("\n") + "\n")
 
 
 def _bot_section(bot: dict) -> str:

@@ -188,3 +188,23 @@ def test_settings_validation(sheets):
         with pytest.raises(ValueError):
             dp.save_settings({**dp.get_settings(), **bad})
     dp.save_settings({"week_start": 0, "yellow": -10, "red": -25})
+
+
+def test_setup_system_after_import(sheets):
+    d = dp.add_department("Production")
+    s = dp.add_system(d["id"], name="Order FMS", kind="link", spreadsheet_id="SA", added_by=ADMIN)
+    assert s["kind"] == "link"
+    out = run(dp.setup_system(s["id"], source="shared", spreadsheet_id="SA", tab="",
+                              layout=fms_layout.detect(LAYOUT_A)))
+    assert out["ok"]
+    assert dp._system(s["id"])["kind"] == "fms"
+    assert roll(d["id"])["planned"] == 4
+
+
+def test_not_rolled_out_not_scored(sheets):
+    d = dp.add_department("Production")
+    s = dp.add_system(d["id"], name="Order FMS", kind="fms", spreadsheet_id="SA", layout=fms_layout.detect(LAYOUT_A),
+                      added_by=ADMIN, status="Hold")
+    assert run(dp.refresh_system(s["id"]))["skipped"]
+    run(dp.refresh_all())
+    assert db.rows("SELECT COUNT(*) AS n FROM warehouse.dept_stage_jobs")[0]["n"] == 0

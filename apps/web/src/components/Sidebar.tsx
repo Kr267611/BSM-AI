@@ -47,10 +47,26 @@ const SETTINGS: { href: string; label: string; icon: Icon }[] = [
   { href: "/usage", label: "Usage & budget", icon: BarChart3 },
 ];
 /** Only for admins (ADMIN_EMAILS on the server, or the password login when that is empty). */
+const ADMIN_MAIN: { href: string; label: string; icon: Icon }[] = [
+  { href: "/fms", label: "FMS", icon: ClipboardCheck },
+];
 const ADMIN_SETTINGS: { href: string; label: string; icon: Icon }[] = [
-  { href: "/departments", label: "Departments", icon: ClipboardCheck },
   { href: "/logs", label: "Run logs & evals", icon: Activity },
 ];
+
+/** Whether the signed-in person is an admin (asked once per email). */
+function useAdmin(): boolean {
+  const loggedIn = useSyncExternalStore(subscribeStorage, () => Boolean(getToken()), () => false);
+  const email = useSyncExternalStore(subscribeStorage, getUserEmail, () => "");
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    if (!loggedIn) return;
+    api<{ admin?: boolean }>("/api/me")
+      .then((m) => setAdmin(Boolean(m.admin)))
+      .catch(() => setAdmin(false));
+  }, [loggedIn, email]);
+  return loggedIn && admin;
+}
 
 export const CONVERSATIONS_CHANGED = "bsm:conversations";
 const COLLAPSE_KEY = "bsm:sidebar-collapsed";
@@ -335,6 +351,7 @@ export function MenuButton() {
 
 export function Sidebar() {
   const pathname = usePathname();
+  const admin = useAdmin();
   const panel = usePanel(); // inside the Chrome side panel there is no room for it
   const phone = useSyncExternalStore(subscribePhone, () => matchMedia(PHONE).matches, () => false);
   const open = useSyncExternalStore(subscribeDrawer, () => drawerOpen, () => false);
@@ -392,7 +409,7 @@ export function Sidebar() {
         />
         {/* Phone + search: the keyboard takes half the screen, so drop these rows to leave room for results. */}
         {!(phone && searching) &&
-          MAIN.map((n) => <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />)}
+          [...MAIN, ...(admin ? ADMIN_MAIN : [])].map((n) => <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />)}
       </nav>
 
       {collapsed ? (
@@ -443,13 +460,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
   const email = useSyncExternalStore(subscribeStorage, getUserEmail, () => "");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const [admin, setAdmin] = useState(false);
-  useEffect(() => {
-    if (!loggedIn) return;
-    api<{ admin?: boolean }>("/api/me")
-      .then((m) => setAdmin(Boolean(m.admin)))
-      .catch(() => setAdmin(false));
-  }, [loggedIn, email]);
+  const admin = useAdmin();
   const items = admin ? [...SETTINGS, ...ADMIN_SETTINGS] : SETTINGS;
   const inSettings = [...SETTINGS, ...ADMIN_SETTINGS].some((n) => pathname.startsWith(n.href));
 

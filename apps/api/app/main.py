@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -918,7 +918,7 @@ async def department_system_add(dept_id: str, body: SystemIn, request: Request):
     system = _dept_call(departments.add_system, dept_id, name=body.name, kind=body.kind, source=body.source,
                         spreadsheet_id=body.spreadsheet_id.strip(), tab=body.tab, link=body.link.strip(),
                         layout=body.layout, added_by=email)
-    return {"system": system, "refresh": await departments.refresh_system(system["id"])}
+    return {"system": system, "refresh": await departments.first_read(system["id"])}
 
 
 @app.get("/api/departments/{dept_id}/jobs")
@@ -926,6 +926,85 @@ def department_jobs(dept_id: str, request: Request, system: str = "", doer: str 
                     late: bool = False):
     _admin(request)
     return _dept_call(departments.jobs, dept_id, system or None, doer or None, week or None, late)
+
+
+# ---- FMS panel (admins only): system list import, setup, accuracy check ----------------------
+
+class FmsImportIn(BaseModel):
+    text: str
+
+
+@app.post("/api/fms/import")
+def fms_import_list(body: FmsImportIn, request: Request):
+    email = _admin(request)
+    rows = _dept_call(fms_import.parse, body.text)
+    return _dept_call(departments.import_systems, rows, email)
+
+
+class FmsSetupIn(BaseModel):
+    source: str = "shared"
+    spreadsheet_id: str
+    tab: str = ""
+    layout: dict
+
+
+@app.get("/api/fms")
+def fms_panel(request: Request):
+    _admin(request)
+    return departments.panel()
+
+
+@app.put("/api/fms/systems/{sid}/setup")
+async def fms_system_setup(sid: str, body: FmsSetupIn, request: Request):
+    _admin(request)
+    try:
+        refresh = await departments.setup_system(sid, source=body.source, spreadsheet_id=body.spreadsheet_id.strip(),
+                                                 tab=body.tab, layout=body.layout)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+    return {"refresh": refresh}
+
+
+@app.post("/api/fms/systems/{sid}/skill/redraft")
+async def fms_skill_redraft(sid: str, request: Request):
+    _admin(request)
+    try:
+        return await departments.redraft_skill(sid)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+class FmsCheckIn(BaseModel):
+    sheet_id: str
+    source: str = "shared"
+    tab: str = "Task Count"
+    doer: str = ""
+
+
+@app.post("/api/fms/check")
+async def fms_check_run(body: FmsCheckIn, request: Request):
+    email = _admin(request)
+    if not body.sheet_id.strip():
+        raise HTTPException(400, "Scoring sheet chuno")
+    try:
+        return await departments.run_check(sheet_id=body.sheet_id.strip(), source=body.source, tab=body.tab,
+                                           doer=body.doer, email=email)
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/fms/check/{sid}/jobs")
+def fms_check_jobs(sid: str, request: Request, doer: str = "", date_from: str = "", date_to: str = ""):
+    _admin(request)
+    try:
+        start, end = date.fromisoformat(date_from), date.fromisoformat(date_to)
+    except ValueError as e:
+        raise HTTPException(400, "date_from aur date_to YYYY-MM-DD mein do") from e
+    return _dept_call(departments.check_jobs, sid, doer, start, end)
 
 
 # ---- reports & alerts, business watch -------------------------------------
