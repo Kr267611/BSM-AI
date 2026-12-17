@@ -330,6 +330,11 @@ async def loop() -> None:
                 await sync_all()
             except Exception as e:
                 log.warning("Drive sync fail: %s", e)
+        try:  # department scores read their own sheets (shared folder or the admin's own Drive)
+            from . import departments
+            await departments.refresh_all()
+        except Exception as e:
+            log.warning("Department refresh fail: %s", e)
         await asyncio.sleep(max(1.0, SYNC_MINUTES) * 60)
 
 

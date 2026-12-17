@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import attached_sheets, chrome_link, db, drive_edit, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
+from . import attached_sheets, auth, chrome_link, db, drive_edit, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -44,12 +44,24 @@ class Tool:
         return await asyncio.to_thread(self.run, args)
 
 
+def dept_allowed() -> bool:
+    """Department scores (warehouse.dept_*) are for admins only, in chat as on the page."""
+    return auth.is_admin(google_login.CURRENT_USER.get() or "")
+
+
+def _dept_guard(sql: str) -> None:
+    if auth.dept_sql_blocked(sql, google_login.CURRENT_USER.get() or ""):
+        raise ToolInputError(auth.DEPT_REFUSED)
+
+
 def sql_list_tables(_: dict) -> dict:
     tables = db.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = %s "
                      "AND table_type = 'BASE TABLE' ORDER BY table_name", (db.WAREHOUSE,))
     out = []
     for t in tables:
         name = t["table_name"]
+        if name.startswith("dept_") and not dept_allowed():
+            continue
         count = db.rows(psql.SQL("SELECT COUNT(*) AS n FROM {}.{}").format(
             psql.Identifier(db.WAREHOUSE), psql.Identifier(name)))[0]["n"]
         out.append({"table": name, "rows": count})
@@ -60,6 +72,7 @@ def sql_describe(args: dict) -> dict:
     table = str(args.get("table", ""))
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
         raise ToolInputError("table ka naam sirf letters, numbers aur _ ho sakta hai")
+    _dept_guard(table)
     cols = db.rows("SELECT column_name, data_type FROM information_schema.columns "
                    "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position", (db.WAREHOUSE, table))
     if not cols:
@@ -75,6 +88,7 @@ def sql_query(args: dict) -> dict:
         raise ToolInputError("Sirf SELECT ya WITH query chal sakti hai (read-only).")
     if ";" in sql:
         raise ToolInputError("Ek baar mein ek hi query bhejo.")
+    _dept_guard(sql)
     started = time.perf_counter()
     try:
         cols, data, truncated = db.run_readonly(sql, SQL_ROW_LIMIT)

@@ -12,6 +12,7 @@ import {
   BookOpen,
   Brain,
   ChevronsUpDown,
+  ClipboardCheck,
   Cpu,
   LogOut,
   Menu,
@@ -46,7 +47,10 @@ const SETTINGS: { href: string; label: string; icon: Icon }[] = [
   { href: "/usage", label: "Usage & budget", icon: BarChart3 },
 ];
 /** Only for admins (ADMIN_EMAILS on the server, or the password login when that is empty). */
-const ADMIN_SETTINGS: { href: string; label: string; icon: Icon }[] = [{ href: "/logs", label: "Run logs & evals", icon: Activity }];
+const ADMIN_SETTINGS: { href: string; label: string; icon: Icon }[] = [
+  { href: "/departments", label: "Departments", icon: ClipboardCheck },
+  { href: "/logs", label: "Run logs & evals", icon: Activity },
+];
 
 export const CONVERSATIONS_CHANGED = "bsm:conversations";
 const COLLAPSE_KEY = "bsm:sidebar-collapsed";

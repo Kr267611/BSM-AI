@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import time
 
@@ -51,6 +52,18 @@ def is_admin(user: str) -> bool:
     ADMIN_EMAILS set: only those Google accounts. Not set: the shared password login (the owner's backup)."""
     admins = admin_emails()
     return user.lower() in admins if admins else user == ""
+
+
+# Department score tables, plus ways to name a table the text can't show: u&"..." escapes, and functions
+# that run a query or read a whole schema from a string (query_to_xml, schema_to_xml, ts_stat, ...),
+# and set_config, which can switch the reader role off.
+DEPT_SQL = re.compile(r"(?i)dept_\w+|u&\s*[\"']|\w*_to_xml\w*|ts_stat|dblink\w*|set_config")
+DEPT_REFUSED = "Department score sirf admin dekh sakte hain."
+
+
+def dept_sql_blocked(sql: str, user: str) -> bool:
+    """Department scores (warehouse.dept_*) are for admins only: True when this SQL touches them for a non-admin."""
+    return bool(DEPT_SQL.search(str(sql or ""))) and not is_admin(user)
 
 
 def sign(payload: str) -> str:

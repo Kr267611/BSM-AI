@@ -21,7 +21,7 @@ from pathlib import Path
 import psycopg
 import requests
 
-from . import db, google_login, store
+from . import auth, db, google_login, store
 from .errors import ToolInputError
 
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
@@ -175,6 +175,8 @@ def sql_rows(sql: str) -> tuple[list[str], list[list], bool]:
     sql = str(sql or "").strip().rstrip(";").strip()
     if not re.match(r"(?is)^(select|with)\b", sql) or ";" in sql:
         raise SheetError("Sheet ke liye sirf ek SELECT ya WITH query chal sakti hai.")
+    if auth.dept_sql_blocked(sql, google_login.CURRENT_USER.get() or ""):
+        raise SheetError(auth.DEPT_REFUSED)
     try:
         return db.run_readonly(sql, ROW_LIMIT)
     except PermissionError as e:

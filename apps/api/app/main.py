@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, chrome_link, db, drive_edit, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -46,6 +46,7 @@ def _embed_docs() -> None:
 async def lifespan(_: FastAPI):
     seed.build()
     store.init()
+    departments.init()
     office_pc.init()
     chrome_link.init()
     tracing.init()
@@ -741,6 +742,7 @@ def _report_sql(request: Request, message_id: str, step_id: str) -> tuple[str, s
                      (message_id,))
     if not msg or not store.owns_conversation(msg[0]["conversation_id"], _user(request)):
         raise HTTPException(404, "Report nahi mili")
+    google_login.CURRENT_USER.set(_user(request))  # sql_rows checks who is asking (department scores: admins)
     steps = json.loads(msg[0]["meta"] or "{}").get("steps") or []
     call = next((s for s in steps if s.get("type") == "tool_call" and s.get("id") == step_id
                  and s.get("name") == "sql_query"), None)
@@ -799,6 +801,131 @@ def exports_list(request: Request):
 def delete_artifact(aid: str):
     store.execute("DELETE FROM artifacts WHERE id=%s", (aid,))
     return {"ok": True}
+
+
+# ---- departments: weekly FMS scores (admins only) ----------------------------------
+
+class DepartmentIn(BaseModel):
+    name: str = ""
+
+
+class DepartmentPatch(BaseModel):
+    name: str | None = None
+    position: int | None = None
+
+
+class SystemPreviewIn(BaseModel):
+    spreadsheet_id: str = ""
+    tab: str = ""
+    source: str = "shared"
+
+
+class SystemIn(BaseModel):
+    name: str = ""
+    kind: str = "fms"
+    source: str = "shared"
+    spreadsheet_id: str = ""
+    tab: str = ""
+    link: str = ""
+    layout: dict | None = None
+
+
+class DeptSettingsIn(BaseModel):
+    week_start: int = 0
+    yellow: float = -10
+    red: float = -25
+
+
+def _dept_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/departments")
+def departments_overview(request: Request, week: str = ""):
+    _admin(request)
+    return _dept_call(departments.overview, week or None)
+
+
+@app.post("/api/departments")
+def department_add(body: DepartmentIn, request: Request):
+    _admin(request)
+    return _dept_call(departments.add_department, body.name)
+
+
+@app.get("/api/departments/settings")
+def department_settings(request: Request):
+    _admin(request)
+    return departments.get_settings()
+
+
+@app.put("/api/departments/settings")
+def department_settings_save(body: DeptSettingsIn, request: Request):
+    _admin(request)
+    return _dept_call(departments.save_settings, body.model_dump())
+
+
+@app.post("/api/departments/refresh")
+async def departments_refresh(request: Request):
+    _admin(request)
+    return {"systems": await departments.refresh_all()}
+
+
+@app.post("/api/departments/systems/preview")
+async def department_system_preview(body: SystemPreviewIn, request: Request):
+    email = _admin(request)
+    if not body.spreadsheet_id.strip():
+        raise HTTPException(400, "Sheet chuno ya uska link do")
+    try:
+        return await departments.preview(body.spreadsheet_id.strip(), body.tab, body.source, email)
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.delete("/api/departments/systems/{sid}")
+def department_system_remove(sid: str, request: Request):
+    _admin(request)
+    _dept_call(departments.remove_system, sid)
+    return {"ok": True}
+
+
+@app.get("/api/departments/{dept_id}")
+def department_get(dept_id: str, request: Request, week: str = ""):
+    _admin(request)
+    return _dept_call(departments.department_detail, dept_id, week or None)
+
+
+@app.patch("/api/departments/{dept_id}")
+def department_patch(dept_id: str, body: DepartmentPatch, request: Request):
+    _admin(request)
+    return _dept_call(departments.update_department, dept_id, body.name, body.position)
+
+
+@app.delete("/api/departments/{dept_id}")
+def department_delete(dept_id: str, request: Request):
+    _admin(request)
+    _dept_call(departments.delete_department, dept_id)
+    return {"ok": True}
+
+
+@app.post("/api/departments/{dept_id}/systems")
+async def department_system_add(dept_id: str, body: SystemIn, request: Request):
+    email = _admin(request)
+    system = _dept_call(departments.add_system, dept_id, name=body.name, kind=body.kind, source=body.source,
+                        spreadsheet_id=body.spreadsheet_id.strip(), tab=body.tab, link=body.link.strip(),
+                        layout=body.layout, added_by=email)
+    return {"system": system, "refresh": await departments.refresh_system(system["id"])}
+
+
+@app.get("/api/departments/{dept_id}/jobs")
+def department_jobs(dept_id: str, request: Request, system: str = "", doer: str = "", week: str = "",
+                    late: bool = False):
+    _admin(request)
+    return _dept_call(departments.jobs, dept_id, system or None, doer or None, week or None, late)
 
 
 # ---- reports & alerts, business watch -------------------------------------
@@ -870,9 +997,11 @@ def watches():
 
 
 @app.post("/api/watches")
-def add_watch(body: WatchIn):
+def add_watch(body: WatchIn, request: Request):
     if body.op not in {">", "<", ">=", "<="}:
         raise HTTPException(400, "op must be >, <, >= or <=")
+    if auth.dept_sql_blocked(body.sql, _user(request)):
+        raise HTTPException(403, auth.DEPT_REFUSED)
     store.execute("INSERT INTO watches VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                   (_new_id(), body.name, body.sql, body.op, body.threshold, body.channel, 1, None, None))
     return {"ok": True}

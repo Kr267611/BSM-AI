@@ -62,20 +62,46 @@ Dono mein matlab same hai: stage ka naam, doer, TAT, aur har row ke liye Plan, A
 - Key column (jaise Lot|Quality) se row pehchaano. Akele lot number pe bharosa mat karo: same lot alag
   quality/party mein repeat hota hai. "DUPLICATE" wali rows ka alag zikr karo.
 
-## MIS score (weekly, har doer ka)
+## MIS score (company ka formula)
 
-Do KPI, dono negative mein (0 = perfect):
+Ek hi score, negative mein (0 = perfect, -100 = kuch nahi hua). Company ki scoring sheets (Task Count,
+MIS Summary, Performance-daily) yahi formula lagati hain:
 
-| KRA | KPI | Formula |
-|---|---|---|
-| All work should be done | % work not done | -(Planned - Done) / Planned x 100 |
-| All work should be done on time | % work not done on time | -(Done - Done on time) / Done x 100 |
+**Score = -(Pending + Late / 2) / Planned x 100**
 
-- **Planned** = us hafte jin kaamon ka Plan date padta tha. **Done** = unme se jinka Actual bhara hai.
-  **Done on time** = Actual <= Plan.
-- Example (store FMS): Planned 150, Done 97 -> -35.33. Done 97, on time 0 -> -100.
-- Sheet mein "Data Feeder" jaisa score tab ho to pehle wahi numbers lo, aur hafte ki dates wahi maano.
-  Khud calculate karo to bata do ki kis hafte (from-to) ka hai.
+- **Planned** = jin kaamon ka Plan date us range mein padta hai. **Done** (Actual) = unme se jinka Actual bhara hai.
+- **On time** = Actual <= Plan. **Late** = Done - On time (kaam hua, par Plan ke baad). **Pending** = Planned - Done.
+- Late kaam aadha minus, pending kaam poora minus. Same baat: ((On time + Late / 2) / Planned - 1) x 100.
+- Examples (Task Count tab): Planned 140, Done 130, Late 30, Pending 10 -> -(10 + 15) / 140 x 100 = **-17.86**.
+  Planned 80, Done 73, On time 52 (Late 21, Pending 7) -> **-21.88**. QC: Planned 10, Done 5 late, 5 pending -> -75.
+- Do decimal tak round karo (half up), jaise sheet karti hai.
+
+**Score batane ke niyam (in pe galti hui hai, dhyan se):**
+1. Sheet mein SCORING ya TOTAL score pehle se bana ho (Task Count, MIS Summary) to **wahi number do**, khud dobara
+   hisaab mat karo. Uske From/To cells (jaise C2/D2) padho: wahi us number ki taareekh hai.
+2. **Kai din ya hafton ka score chahiye to daily rows ko kabhi mat jodo.** "Performance-daily" jaise daily tab mein
+   jo kaam pending reh gaya, wo agle din ke Planned mein phir se gina jaata hai. Din jodoge to ek pending kaam 2-3
+   baar gin jayega aur Planned/Pending zyada aayenge. (Asli galti: 1-15 Dec ke daily rows jode to Planned 164 aaya,
+   Task Count mein sahi 140 tha.) Range ka score chahiye to range wala tab padho, ya FMS ke kaam ek-ek karke gino:
+   har kaam (row x stage) sirf ek baar.
+3. Jawab mein hamesha likho: **kaunsa tab aur kaunsi taareekh (from-to)**. Do tab alag number dein to dono dikhao,
+   aur batao kyun alag hain (alag range, ya daily jod).
+4. User ne range nahi batayi ("is hafte", "score batao") aur sheet mein alag ranges ke score hain, to jo range le rahe
+   ho wo saaf likho; sheet ki From/To se alag ho to dono dikhao.
+5. Sheet mein `#REF!` ya ek hi system do baar dikhe to number dene ke saath ye bhi batao: score galat ho sakta hai.
+
+## Department score (Departments page)
+
+- Admin ne jo FMS sheets departments mein jodi hain, unka score BSM AI khud nikaalta hai (upar wala company formula, har kaam ek baar).
+  Ye **warehouse.dept_weekly_scores** mein hai: week_start (hafte ka pehla din), department, system, doer,
+  planned, done, done_on_time, late, pending, score_pct (company score).
+  - system = '' aur doer = '' : poore department ka total. doer = '' : ek system ka total.
+    system = '' aur doer bhara : us doer ka poore department mein total.
+- Score ke peeche ke kaam **warehouse.dept_stage_jobs** mein: department, system, row_no (sheet ki row), row_key,
+  stage, doer, plan_date, actual_date (NULL = nahi hua). "Kyun gira?" pe yahin se late kaam ki list do.
+- "Is hafte" ka matlab pichhla poora hafta (week_start = pichhle hafte ka Somvar) jab tak user chal raha hafta na
+  maange. Page pe bhi yahi dikhta hai, isliye jawab page se milega.
+- Ye tables sirf admin ke liye hain. Tool "sirf admin" bole to user ko yahi bata do.
 
 ## FMS mein badlav (likhna)
 
