@@ -224,6 +224,35 @@ def test_handle_call_and_error(tmp_path):
     assert asyncio.run(c.handle(cfg, {"type": "pong"})) is None
 
 
+def test_tool_list_with_opener(tmp_path):
+    import opener
+    cfg = make_cfg(tmp_path)
+    cfg.opener = opener.Opener([], [tmp_path / "docs"], launch=lambda p: None, browse=lambda u: None)
+    tools = {t["name"]: t for t in c.tool_list(cfg)}
+    assert set(c.OPEN_TOOLS) <= set(tools)
+    assert tools["open_url"]["read_only"] is False
+    assert all(tools[n]["read_only"] is True for n in ("open_app", "find_files", "open_file"))
+    assert "notepad" in tools["open_app"]["description"]
+
+
+def test_handle_routes_open_app(tmp_path):
+    import opener
+    launched = []
+    cfg = make_cfg(tmp_path)
+    cfg.opener = opener.Opener([], [], launch=launched.append, browse=lambda u: None)
+    ok = asyncio.run(c.handle(cfg, {"type": "call", "id": "1", "tool": "open_app", "args": {"name": "notepad"}}))
+    assert ok == {"type": "result", "id": "1", "result": {"opened": "notepad"}} and launched == ["notepad.exe"]
+    bad = asyncio.run(c.handle(cfg, {"type": "call", "id": "2", "tool": "open_url", "args": {"url": "file:///x"}}))
+    assert bad["type"] == "error" and "http/https" in bad["error"]
+
+
+def test_open_tools_refused_without_opener(tmp_path):
+    cfg = make_cfg(tmp_path)
+    assert not {"open_app", "open_url"} & {t["name"] for t in c.tool_list(cfg)}
+    r = asyncio.run(c.handle(cfg, {"type": "call", "id": "1", "tool": "open_app", "args": {"name": "notepad"}}))
+    assert r["type"] == "error" and "allowed nahi" in r["error"]
+
+
 # ---- the link -------------------------------------------------------------------------
 
 def test_run_forever_talks_protocol(tmp_path):

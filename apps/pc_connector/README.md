@@ -11,6 +11,9 @@ Ye chhota program office ke computer pe chalta hai. Isse BSM AI chat me poochh s
 
 ## Apna PC jodo (har staff member, 5 minute)
 
+**Sabse aasaan: BSM AI app.** Connectors page pe **BSM AI app download karo** dabao, install karo, **Is PC ko jodo**
+dabao. Python ya key ki zaroorat nahi. Details: `apps/desktop/README.md`. Neeche wala tareeka bina app ke hai.
+
 Isse BSM AI aapke chat se **sirf aapke** PC ki screen dekh aur chala sakta hai (har sawaal pe approval card ke baad).
 Admin ko pehle Connectors page pe **Computer control** on karna hota hai.
 

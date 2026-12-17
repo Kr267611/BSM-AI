@@ -42,6 +42,17 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run --no-project --python 3.12 --with-requirements requirements.txt --with pytest pytest -q tests
 
+  desktop:
+    name: Desktop app tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --no-project --python 3.12 --with-requirements ../pc_connector/requirements.txt --with pytest pytest -q tests
+
   web:
     name: Web checks
     runs-on: ubuntu-latest

@@ -36,6 +36,7 @@ import { MicButton, SpeakButton } from "./Voice";
 import { VoiceMode } from "./VoiceMode";
 import { BotMark, CONVERSATIONS_CHANGED, Logo, MenuButton } from "./Sidebar";
 import { listenForPanelTab, panelTab, usePanel } from "@/lib/panel";
+import { onDesktopVoice } from "@/lib/desktop";
 
 function subscribeName(onChange: () => void) {
   window.addEventListener("storage", onChange);
@@ -78,6 +79,7 @@ export function Chat() {
   const [sheets, setSheets] = useState<AttachedSheet[]>([]);
   const [offline, setOffline] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  useEffect(() => onDesktopVoice(() => setVoiceOpen(true)), []); // "Hey BSM" in the desktop app
   const convId = useRef<string | null>(convParam);
   const ownConv = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BSM AI</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #15161a; color: #ececec;
+         font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 26rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.6rem; font-weight: 600; margin: 0 0 .5rem; }
+  p { color: #b9bac0; margin: 0 0 1.5rem; }
+  button { font: inherit; font-weight: 600; padding: .75rem 1.5rem; border: 0; border-radius: .6rem;
+           background: #f0c040; color: #15161a; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  #msg { min-height: 1.5em; margin-top: 1rem; color: #f3a6a6; }
+  #msg.wait { color: #b9bac0; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">BSM AI ko is PC se jodo</h1>
+  <p id="lead">Button dabao. Browser khulega, wahan apne Google account se "Haan, jodo" dabao. Key copy karne ki zaroorat nahi.</p>
+  <button id="go" disabled>Is PC ko jodo</button>
+  <div id="msg" role="status"></div>
+</main>
+<script>
+  const go = document.getElementById("go");
+  const msg = document.getElementById("msg");
+  function say(text, wait) { msg.textContent = text; msg.className = wait ? "wait" : ""; }
+  async function ready() {
+    const api = window.pywebview.api;
+    const s = await api.state();
+    if (s.paired) {
+      document.getElementById("title").textContent = "Dobara login karo";
+      document.getElementById("lead").textContent =
+        "Ye PC jud hua hai, par login khatam ho gaya. Button dabao aur browser mein \"Haan, jodo\" dabao.";
+      go.textContent = "Dobara jodo";
+    }
+    go.disabled = false;
+    go.onclick = async () => {
+      go.disabled = true;
+      say("Browser mein \"Haan, jodo\" dabao, phir yahan wapas aao...", true);
+      const r = await api.pair();
+      if (r && r.error) { say(r.error, false); go.disabled = false; }
+      else { say("Jud gaya. Khul raha hai...", true); }
+    };
+  }
+  if (window.pywebview && window.pywebview.api) ready();
+  else window.addEventListener("pywebviewready", ready);
+</script>
+</body>
+</html>

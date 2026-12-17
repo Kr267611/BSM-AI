@@ -23,7 +23,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { api, del, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
+import { api, del, desktopVersion, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
 
 type Plugin = {
@@ -796,6 +796,11 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
   const [google, setGoogle] = useState(false);
+  const [app, setApp] = useState<{ version: string; url: string } | null>(null);
+
+  useEffect(() => {
+    desktopVersion().then(setApp).catch(() => setApp(null));
+  }, []);
 
   const load = useCallback(() => {
     api<PcDevice[]>("/api/pc/devices")
@@ -850,7 +855,23 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
         {admin && <Toggle on={on} onChange={onToggle} label="Computer control for everyone" />}
       </div>
 
-      <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <a
+          className={`${btnPrimary} inline-flex items-center gap-1.5`}
+          href={app?.url ?? "#"}
+          aria-disabled={!app}
+          onClick={(e) => !app && e.preventDefault()}
+        >
+          <Download size={16} /> BSM AI app download karo
+        </a>
+        <span className="text-[12.5px] text-ink-3">
+          Windows{app ? `, version ${app.version}` : ""}. Install karke &ldquo;Is PC ko jodo&rdquo; dabao: key copy nahi karni padti.
+        </span>
+      </div>
+
+      <details className="mt-4 text-[13.5px] text-ink-2">
+        <summary className="cursor-pointer select-none hover:text-ink">Bina app ke (advanced)</summary>
+      <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
         <li>
           Apne PC pe{" "}
           <a className="font-medium text-indigo hover:underline" href="https://www.python.org/downloads/" target="_blank" rel="noopener">
@@ -867,6 +888,16 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
         <li><b>Mera PC jodo</b> dabao aur key copy karo.</li>
         <li><code>start-connector.bat</code> pe double-click karo, key paste karo (right-click) aur Enter dabao.</li>
       </ol>
+      <div className="mt-3">
+        {google ? (
+          <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
+            <Plus size={16} /> Mera PC jodo
+          </button>
+        ) : (
+          <p className="text-[13px] text-ink-3">Apna PC jodne ke liye Google se login karo (password login se nahi judta).</p>
+        )}
+      </div>
+      </details>
 
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
 
@@ -894,15 +925,6 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
         </ul>
       )}
 
-      <div className="mt-4">
-        {google ? (
-          <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
-            <Plus size={16} /> Mera PC jodo
-          </button>
-        ) : (
-          <p className="text-[13px] text-ink-3">Apna PC jodne ke liye Google se login karo (password login se nahi judta).</p>
-        )}
-      </div>
       {adding && <AddMyPcDialog on={on} onClose={() => { setAdding(false); load(); }} />}
     </div>
   );

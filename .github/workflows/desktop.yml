@@ -1,0 +1,32 @@
+# Builds the Windows app installer and attaches it to a GitHub release.
+# Release: set the same version in apps/desktop/main.py (VERSION) and apps/api/app/pc_link.py (DESKTOP_VERSION),
+# push to main, then push a tag:  git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
+name: Desktop app release
+
+on:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build BSM-AI-Setup.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Desktop tests
+        working-directory: apps/desktop
+        run: uv run --no-project --python 3.12 --with-requirements ../pc_connector/requirements.txt --with pytest pytest -q tests
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^desktop-v', ''
+          ./apps/desktop/build.ps1 -Version $version
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: apps/desktop/dist/BSM-AI-Setup.exe

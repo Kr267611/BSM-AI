@@ -10,8 +10,9 @@ every module, the database and where to change what.
 
 - The repository is public. Never commit company sheet ids or links, real people's names, emails, keys or
   `.env`. Tests and examples use sample data (`GDRIVE_SAMPLE=1`, `seed.py`) and sample emails.
-- Every action that changes something outside the app (sheet, Drive, Chrome, PC, message) must go through an
-  approval card (`Tool.needs_approval`). Keep the agent's SQL read-only.
+- Every action that changes something or sends data outside the app (sheet, Drive, Chrome, PC, message) must go
+  through an approval card (`Tool.needs_approval`). Opening an app or a document on the person's own PC is
+  neither; opening a URL can send data, so it needs the card. Keep the agent's SQL read-only.
 - Write a failing test first, then the code. Run the full API suite and the web checks before pushing.
 - Pushing to `main` deploys to production (Render + Vercel). Work on a branch.
 - UI text is simple Hinglish; code, comments and docs are plain English.

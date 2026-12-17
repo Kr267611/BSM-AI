@@ -25,8 +25,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import opener as opener_mod  # noqa: E402
 import screen as screen_mod  # noqa: E402
 
 VERSION = "1"
@@ -81,6 +83,7 @@ class Config:
     tasks: dict[str, Task]
     log_file: Path | None = None
     screen: "screen_mod.Screen | None" = None  # None unless [screen] enabled = true
+    opener: "opener_mod.Opener | None" = None  # quick open commands: only the desktop app turns them on
 
 
 # ---- config ---------------------------------------------------------------------------
@@ -375,7 +378,36 @@ def tool_list(cfg: Config) -> list[dict]:
                       "input_schema": {"type": "object", "required": ["task"], "properties": {
                           "task": {"type": "string", "enum": sorted(cfg.tasks)},
                           "inputs": {"type": "object", "description": "Task ke inputs, naam: value"}}}})
+    if cfg.opener:
+        tools += open_tools(cfg.opener)
     return tools
+
+
+OPEN_TOOLS = ("open_app", "find_files", "open_file", "open_url")
+
+
+def open_tools(op: "opener_mod.Opener") -> list[dict]:
+    apps = sorted(op.apps())
+    shown = ", ".join(apps[:60]) + (" ..." if len(apps) > 60 else "")
+
+    def text(d: str) -> dict:
+        return {"type": "string", "description": d}
+
+    return [
+        {"name": "open_app", "read_only": True,
+         "description": f"Is PC pe koi app kholo, naam se (jaise notepad, excel). Apps: {shown}",
+         "input_schema": {"type": "object", "required": ["name"], "properties": {"name": text("App ka naam")}}},
+        {"name": "find_files", "read_only": True,
+         "description": "Desktop, Documents, Downloads mein naam se documents dhoondo (xlsx, csv, docx, pdf, txt, pptx, "
+                        "jpg, png). Max 20, naye pehle.",
+         "input_schema": {"type": "object", "required": ["query"], "properties": {"query": text("File ke naam ka hissa")}}},
+        {"name": "open_file", "read_only": True,
+         "description": "find_files se mili file uske apne app mein kholo (sirf Desktop, Documents, Downloads ki documents).",
+         "input_schema": {"type": "object", "required": ["path"], "properties": {"path": text("find_files ka diya poora path")}}},
+        {"name": "open_url", "read_only": False,
+         "description": "Is PC ke browser mein ek website kholo (sirf http/https). Person se pehle poochha jaata hai.",
+         "input_schema": {"type": "object", "required": ["url"], "properties": {"url": text("Poora address, https://...")}}},
+    ]
 
 
 def hello(cfg: Config) -> dict:
@@ -402,6 +434,12 @@ async def handle(cfg: Config, msg: dict) -> dict | None:
                                              args.get("max_rows") or MAX_ROWS)
         elif tool == "run_task" and cfg.tasks:
             result = await asyncio.to_thread(run_task, cfg, args.get("task", ""), args.get("inputs"))
+        elif tool in OPEN_TOOLS and cfg.opener:
+            arg = {"open_app": "name", "find_files": "query", "open_file": "path", "open_url": "url"}[tool]
+            try:
+                result = await asyncio.to_thread(getattr(cfg.opener, tool), str(args.get(arg, "")))
+            except opener_mod.OpenError as e:
+                raise ConnectorError(str(e))
         elif tool == "screen" and cfg.screen:
             try:
                 result = await asyncio.to_thread(cfg.screen.call, str(args.get("member", "")), args.get("input") or {},
@@ -425,7 +463,10 @@ def _brief(args) -> str:
         return ""
     if "member" in args:  # screen: the action only, never typed text
         return f"member={args['member']}"
-    return " ".join(f"{k}={str(v)[:60]}" for k, v in args.items() if k in ("folder", "subpath", "path", "task", "sheet"))
+    if "url" in args:  # a URL can carry private data: log only the site
+        return f"site={urlsplit(str(args['url'])).hostname or '?'}"
+    return " ".join(f"{k}={str(v)[:60]}" for k, v in args.items()
+                    if k in ("folder", "subpath", "path", "task", "sheet", "name", "query"))
 
 
 # ---- the link -------------------------------------------------------------------------

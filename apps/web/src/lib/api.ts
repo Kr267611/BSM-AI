@@ -1,4 +1,5 @@
 import type { PanelTab } from "./panel";
+import { desktopApi } from "./desktop";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -13,6 +14,7 @@ export function getToken(): string {
 export function setToken(token: string) {
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
+  desktopApi()?.save_token(token); // the desktop app keeps the login (encrypted) for its next start
 }
 
 const NAME_KEY = "bsm:name";
@@ -57,6 +59,11 @@ function keepFreshToken(res: Response) {
 function handleUnauthorized(res: Response) {
   if (res.status !== 401 || typeof window === "undefined") return;
   setToken("");
+  const app = desktopApi();
+  if (app) {
+    app.signed_out(); // Google refuses sign-in inside the app window: the app shows its own "Dobara jodo" page
+    return;
+  }
   if (window.location.pathname !== "/login") {
     const next = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.href = `/login?next=${next}`;
@@ -130,6 +137,12 @@ export const put = <T = unknown>(path: string, body: unknown) =>
 export const patch = <T = unknown>(path: string, body: unknown) =>
   api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 export const del = <T = unknown>(path: string) => api<T>(path, { method: "DELETE" });
+
+/** The /link page: approve pairing the BSM AI desktop app on this computer (Google login only). */
+export const linkPc = (challenge: string, pc: string) => post<{ code: string }>("/api/pc/link", { challenge, pc });
+
+/** The latest BSM AI desktop app (Windows installer). */
+export const desktopVersion = () => api<{ version: string; url: string }>("/api/desktop/version");
 
 // ---- types ------------------------------------------------------------------
 

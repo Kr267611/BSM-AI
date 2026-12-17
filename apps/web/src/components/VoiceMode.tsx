@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { speakAudio, transcribeAudio, voiceConfig } from "@/lib/api";
 import { pendingApproval, type Turn } from "@/lib/turns";
 import { pickVoice, pieces, recordingType, speakable } from "./Voice";
+import { desktopApi } from "@/lib/desktop";
 
 type Phase =
   | "starting"
@@ -57,6 +58,14 @@ export function VoiceMode({
   const tts = useRef<"elevenlabs" | "browser">("browser");
   const phaseRef = useRef<Phase>("starting");
   const listenRef = useRef<() => void>(() => {});
+
+  // The desktop app stops its "Hey BSM" listener while voice mode has the microphone.
+  useEffect(() => {
+    desktopApi()?.voice_state(true);
+    return () => {
+      desktopApi()?.voice_state(false);
+    };
+  }, []);
 
   const go = useCallback((p: Phase) => {
     phaseRef.current = p;

@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ["connector.py", "screen.py", "requirements.txt", "start-connector.bat", "config.example.toml", "README.md"]
+FILES = ["connector.py", "opener.py", "screen.py", "requirements.txt", "start-connector.bat", "config.example.toml", "README.md"]
 FOLDER = "bsm-pc-connector/"
 OUT = HERE.parent / "web" / "public" / "bsm-pc-connector.zip"
 

@@ -94,7 +94,9 @@ apps/web/                  Next.js 16 (App Router, Turbopack, cacheComponents), 
 
 apps/chrome_extension/     Manifest V3 extension: chat in Chrome's side panel, drives the open tab
 apps/pc_connector/         small Python program for a Windows PC: read allowed folders, run allowed tasks,
-                           screen control; dials in to the backend
+                           screen control, quick open commands (opener.py); dials in to the backend
+apps/desktop/              BSM AI for Windows: the website in its own window + the PC connector in-process,
+                           browser pairing, offline "Hey BSM", tray; built to BSM-AI-Setup.exe on a tag
 ```
 
 ---
@@ -334,6 +336,18 @@ Nothing connects *to* the device, so no ports are opened.
 - **PC connector** (`apps/pc_connector`, Python): read folders listed in `config.toml`, run tasks listed there
   (with approval), and screen control through Claude's computer-use toolset (one approval per question).
   Admin switch "Computer control" must be on. Started with `start-connector.bat`.
+- **Desktop app** (`apps/desktop`, Python + pywebview/WebView2): the usual way to connect a PC. It shows the
+  website in a window and runs the connector on a thread, with quick tools from `pc_connector/opener.py`:
+  `open_app`, `find_files`, `open_file` (no approval: they only open things on the person's own PC) and
+  `open_url` (approval: a URL can carry data out). Pairing needs no key: the app opens `/link?port&challenge&pc`
+  in the normal browser, the signed-in person approves, the page sends a one-time code to
+  `127.0.0.1:<port>/done`, and the app trades code + PKCE verifier at `POST /api/pc/link/exchange`
+  (`pc_link.py`, codes live 5 minutes, single use, hashed) for a device key and a login token. Both are kept
+  with Windows DPAPI in `%APPDATA%\BSM AI`. The page talks to the app through `window.pywebview.api`
+  (`src/lib/desktop.ts`): token saved for the next start, voice mode pauses the offline Vosk "Hey BSM"
+  listener, a 401 shows the app's own start page (Google refuses sign-in inside an embedded window).
+  Esc twice stops screen control; a yellow click-through border shows while it acts. Release: same version in
+  `main.py` and `pc_link.DESKTOP_VERSION` (served at `GET /api/desktop/version`), then tag `desktop-v<version>`.
 
 ---
 

@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { api, del, getToken, getUserEmail, patch, setToken, setUserEmail, type Bot } from "@/lib/api";
+import { desktopApi } from "@/lib/desktop";
 
 type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
 type Icon = typeof Plug;
@@ -365,7 +366,7 @@ export function Sidebar() {
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [open]);
-  if (pathname === "/login" || panel) return null;
+  if (pathname === "/login" || pathname === "/link" || panel) return null;
 
   return (
     <>
@@ -502,7 +503,9 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
                 onClick={() => {
                   setToken("");
                   setUserEmail("");
-                  window.location.href = "/login";
+                  const app = desktopApi();
+                  if (app) app.signed_out(); // the desktop app shows its own start page
+                  else window.location.href = "/login";
                 }}
                 className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[14px] text-white/80 hover:bg-white/6 hover:text-white"
               >

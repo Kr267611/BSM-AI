@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -48,6 +48,7 @@ async def lifespan(_: FastAPI):
     store.init()
     departments.init()
     office_pc.init()
+    pc_link.init()
     chrome_link.init()
     tracing.init()
     evals.init()
@@ -1204,6 +1205,42 @@ def add_pc_device(body: PcDeviceIn, request: Request):
     """Pair an office PC. The key is shown only in this reply."""
     _admin(request)
     return office_pc.create_device(body.name)
+
+
+class PcLinkIn(BaseModel):
+    challenge: str
+    pc: str
+
+
+class PcLinkExchangeIn(BaseModel):
+    code: str
+    verifier: str
+
+
+@app.post("/api/pc/link")
+def start_pc_link(body: PcLinkIn, request: Request):
+    """The /link page: the signed-in person approves pairing the desktop app on this computer."""
+    user = _user(request)
+    if not user:
+        raise HTTPException(400, "PC jodne ke liye Google se login karo.")
+    try:
+        return {"code": pc_link.start(user, body.challenge, body.pc)}
+    except pc_link.LinkError as e:
+        raise HTTPException(e.status, e.message)
+
+
+@app.post("/api/pc/link/exchange")
+def exchange_pc_link(body: PcLinkExchangeIn):
+    """The desktop app trades the one-time code (plus its PKCE verifier) for a device key and a login."""
+    try:
+        return pc_link.exchange(body.code, body.verifier)
+    except pc_link.LinkError as e:
+        raise HTTPException(e.status, e.message)
+
+
+@app.get("/api/desktop/version")
+def desktop_version():
+    return {"version": pc_link.DESKTOP_VERSION, "url": pc_link.DESKTOP_URL}
 
 
 @app.post("/api/pc/mine")
