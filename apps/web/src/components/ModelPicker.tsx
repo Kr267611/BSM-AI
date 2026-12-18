@@ -55,7 +55,7 @@ export function ModelPicker({
       {open && (
         <div
           role="listbox"
-          className="scroll-thin absolute right-0 z-30 mt-1.5 max-h-[min(70vh,520px)] w-[min(330px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-[0_12px_32px_-12px_rgba(21,26,45,0.28)]"
+          className="scroll-thin absolute right-0 z-30 mt-1.5 max-h-[min(70vh,520px)] w-[min(330px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-[0_8px_24px_rgba(28,31,29,0.10)]"
         >
           <Option
             selected={value === "auto"}

@@ -85,7 +85,7 @@ export function SheetPicker({
         <div
           role="dialog"
           aria-label="Add a sheet from Drive"
-          className="absolute bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,60vh)] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-[0_12px_40px_rgba(0,0,0,0.35)]"
+          className="absolute bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,60vh)] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-[0_8px_24px_rgba(28,31,29,0.10)]"
         >
           <div className="border-b border-line px-3 pt-3 pb-2">
             <p className="text-[13px] font-semibold text-ink">

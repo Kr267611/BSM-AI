@@ -66,7 +66,7 @@ export default function MemoryPage() {
                   <Trash2 size={15} />
                 </button>}
               </div>
-              <pre className="scroll-thin mt-2 overflow-x-auto rounded-md bg-night px-3 py-2 text-[12px] leading-relaxed text-white/90">{v.sql}</pre>
+              <pre className="scroll-thin mt-2 overflow-x-auto rounded-md border border-line bg-paper px-3 py-2 text-[12px] leading-relaxed text-ink">{v.sql}</pre>
               <p className="mt-1.5 text-[12px] text-ink-3">{timeAgo(v.created_at)}</p>
             </li>
           ))}

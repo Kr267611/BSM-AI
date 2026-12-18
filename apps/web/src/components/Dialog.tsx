@@ -34,7 +34,7 @@ export function Dialog({ title, label, onClose, compact, wide, children }: { tit
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 md:items-center md:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 md:items-center md:p-6"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
@@ -43,7 +43,7 @@ export function Dialog({ title, label, onClose, compact, wide, children }: { tit
         role="dialog"
         aria-modal="true"
         aria-label={title ?? label}
-        className={`bsm-rise max-h-[90dvh] outline-none w-full overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.5)] md:rounded-2xl md:p-6 ${compact ? "md:max-w-[380px]" : wide ? "md:max-w-[680px]" : "md:max-w-[460px]"}`}
+        className={`bsm-rise max-h-[90dvh] outline-none w-full overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_16px_40px_rgba(28,31,29,0.12)] md:rounded-2xl md:p-6 ${compact ? "md:max-w-[380px]" : wide ? "md:max-w-[680px]" : "md:max-w-[460px]"}`}
       >
         {title && (
           <div className="mb-1 flex items-center justify-between gap-3">

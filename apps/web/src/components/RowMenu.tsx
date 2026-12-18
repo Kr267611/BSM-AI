@@ -48,7 +48,7 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
         <div
           role="menu"
           aria-label={label}
-          className="absolute right-0 top-10 z-40 min-w-[170px] rounded-xl border border-line bg-surface p-1 shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
+          className="absolute right-0 top-10 z-40 min-w-[170px] rounded-xl border border-line bg-surface p-1 shadow-[0_8px_24px_rgba(28,31,29,0.10)]"
         >
           {items.map((it) => (
             <button

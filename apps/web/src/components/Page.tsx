@@ -3,19 +3,19 @@ import { MenuButton } from "./Sidebar";
 export function Page({ title, intro, actions, children }: { title: string; intro?: string; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="scroll-thin h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1080px] px-4 pt-3 pb-16 md:px-8 md:pt-9">
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-[1080px] flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 pt-3 pb-4 md:px-8 md:pt-6 md:pb-5">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <MenuButton />
-              <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em] md:text-[28px]">{title}</h1>
+              <h1 className="font-serif text-[22px] leading-tight font-medium tracking-[-0.01em] text-ink">{title}</h1>
             </div>
-            {intro && <p className="mt-2 max-w-[68ch] text-[15px] leading-relaxed text-ink-2">{intro}</p>}
+            {intro && <p className="mt-1.5 max-w-[72ch] text-[13.5px] leading-relaxed text-ink-3">{intro}</p>}
           </div>
           {actions}
-        </header>
-        <div className="mt-6 md:mt-8">{children}</div>
-      </div>
+        </div>
+      </header>
+      <div className="mx-auto max-w-[1080px] px-4 pt-5 pb-16 md:px-8 md:pt-7">{children}</div>
     </div>
   );
 }

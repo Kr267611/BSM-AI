@@ -17,8 +17,6 @@
   --accent: #1f4a3a;
   --accent-soft: #e9f1ec;
   --accent-deep: #163a2d;
-  --night: #030407;
-  --night-2: #0d0f14;
   --ok: #2f7a55;
   --ok-soft: #e8f3ec;
   --attn: #965e14;
@@ -47,8 +45,6 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-deep: var(--accent-deep);
-  --color-night: var(--night);
-  --color-night-2: var(--night-2);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
   --color-attn: var(--attn);
@@ -75,7 +71,7 @@ body {
   outline-offset: 2px;
   border-radius: 6px;
 }
-/* Text fields show focus with their own blue border (or their frame's), so they draw no second ring.
+/* Text fields show focus with their own accent border (or their frame's), so they draw no second ring.
    Checkboxes, radios, buttons and links keep the outline above. */
 :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus-visible {
   outline: none;
@@ -88,48 +84,6 @@ body {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-/* Light rising from the bottom of the chat screen. Three layers:
-   a fixed horizon, a wide wash that breathes, and a bright core that drifts.
-   While the AI is answering (.is-busy) the core pulses faster. */
-.bsm-glow {
-  overflow: hidden;
-  background: linear-gradient(to top, rgba(20, 50, 140, 0.35), transparent 60%);
-  transition: opacity 400ms ease;
-}
-.bsm-glow::before,
-.bsm-glow::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  will-change: transform, opacity;
-}
-.bsm-glow::before {
-  background: radial-gradient(150% 80% at 50% 100%, rgba(29, 78, 216, 0.55), rgba(23, 58, 160, 0.22) 50%, transparent 82%);
-  transform-origin: 50% 100%;
-  animation: bsm-breathe 9s ease-in-out infinite alternate;
-}
-.bsm-glow::after {
-  background: radial-gradient(45% 38% at 50% 100%, rgba(110, 160, 255, 0.42), transparent 75%);
-  transform-origin: 50% 100%;
-  animation: bsm-drift 14s ease-in-out infinite alternate;
-}
-.bsm-glow.is-busy::after {
-  animation: bsm-busy 1.8s ease-in-out infinite alternate;
-}
-@keyframes bsm-breathe {
-  from { opacity: 0.8; transform: scaleY(0.94); }
-  to { opacity: 1; transform: scaleY(1.06); }
-}
-@keyframes bsm-drift {
-  0% { opacity: 0.75; transform: translateX(-14%) scale(1); }
-  50% { opacity: 1; transform: translateX(4%) scale(1.12); }
-  100% { opacity: 0.85; transform: translateX(14%) scale(1); }
-}
-@keyframes bsm-busy {
-  from { opacity: 0.65; transform: scale(0.95); }
-  to { opacity: 1; transform: scale(1.25); }
 }
 
 /* Answer text (markdown) */
@@ -300,7 +254,7 @@ td.text-right,
   inset: -45%;
   z-index: -1;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(90, 140, 255, 0.45), transparent 65%);
+  background: radial-gradient(circle, rgba(31, 74, 58, 0.22), transparent 65%);
   filter: blur(6px);
   animation: bsm-halo 4.5s ease-in-out infinite alternate;
 }
@@ -309,29 +263,16 @@ td.text-right,
   to { opacity: 0.9; transform: scale(1.08); }
 }
 
-/* Background silk threads drift slowly sideways. */
-.bsm-thread-drift {
-  transform-box: view-box;
-  animation: bsm-thread-drift 20s ease-in-out infinite alternate;
-}
-@keyframes bsm-thread-drift {
-  from { transform: translate(-50px, 8px); }
-  to { transform: translate(50px, -10px); }
-}
-
-/* Composer frame: a plain line at rest, a slow silk sheen with a blue glow while typing. */
+/* Composer frame: a plain line at rest, the accent line and a soft green ring while typing. */
 .bsm-sheen {
   background: var(--line-strong);
-  box-shadow: 0 6px 24px rgba(17, 24, 39, 0.07);
-  transition: box-shadow 300ms ease;
+  box-shadow: 0 4px 16px rgba(28, 31, 29, 0.05);
+  transition: box-shadow 200ms ease, background-color 200ms ease;
 }
 .bsm-sheen:focus-within {
-  background: linear-gradient(110deg, #1d5fd6, #8fb6ff 25%, #2f6ae0 50%, #8fb6ff 75%, #1d5fd6);
-  background-size: 200% 100%;
-  animation: bsm-sheen 7s linear infinite;
-  box-shadow: 0 0 0 4px rgba(58, 123, 239, 0.12), 0 12px 40px rgba(29, 95, 214, 0.22);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(31, 74, 58, 0.1), 0 4px 16px rgba(28, 31, 29, 0.06);
 }
-@keyframes bsm-sheen { to { background-position: -200% 0; } }
 
 /* Horizontal button rows on phones scroll without a visible bar. */
 .scroll-none { scrollbar-width: none; }
@@ -339,49 +280,7 @@ td.text-right,
 
 /* Endless motion stops completely for people who turn animations off (the global rule above only shortens it). */
 @media (prefers-reduced-motion: reduce) {
-  .bsm-glow::before,
-  .bsm-glow::after,
-  .bsm-halo::before,
-  .bsm-thread-drift,
-  .bsm-sheen:focus-within {
+  .bsm-halo::before {
     animation: none !important;
   }
-}
-
-/* Chat backdrop (components/HomeScene.tsx): a BSM cargo ship at sea. Each element's own style is the finished scene;
-   the ship sails in once (fill-mode backwards), then the sea, the wake, the rocking and the deck scan keep moving. */
-@keyframes bsm-ship-in { from { transform: translate(-460px, 220px); opacity: 0.2; } }
-@keyframes bsm-ship-appear { from { opacity: 0; } }
-@keyframes bsm-ship-rock { from { transform: rotate(-0.6deg) translateY(-2px); } to { transform: rotate(0.6deg) translateY(2px); } }
-@keyframes bsm-ship-sea { to { transform: translateX(-1400px); } }
-@keyframes bsm-ship-wake-flow { to { stroke-dashoffset: 64; } }
-@keyframes bsm-ship-sweep { 0% { transform: translateX(0); } 70%, 100% { transform: translateX(1400px); } }
-@keyframes bsm-ship-turn { to { transform: rotate(360deg); } }
-@keyframes bsm-ship-blink { from { opacity: 0.45; } to { opacity: 1; } }
-.bsm-ship-sail { animation: bsm-ship-in 6s cubic-bezier(0.2, 0.7, 0.2, 1) 150ms backwards; }
-@media (max-width: 767px) {
-  .bsm-ship-sail { transform: translateY(-190px); } /* phones: input sits at the bottom, so lift the ship clear of it */
-}
-.bsm-ship-bob { transform-box: fill-box; transform-origin: center; animation: bsm-ship-rock 6s ease-in-out infinite alternate; }
-.bsm-ship-flow { animation: bsm-ship-sea 70s linear infinite; }
-.bsm-ship-wake { stroke-dasharray: 22 10; animation: bsm-ship-wake-flow 1.4s linear infinite; }
-.bsm-ship-wake-slow { stroke-dasharray: 10 18; animation-duration: 2.2s; }
-.bsm-ship-scan { animation: bsm-ship-sweep 7s ease-in-out 6s infinite; }
-.bsm-ship-hud { animation: bsm-ship-appear 1s ease-out 5.5s backwards; }
-.bsm-ship-ring { transform-box: fill-box; transform-origin: center; animation: bsm-ship-turn 40s linear infinite; }
-.bsm-ship-pulse { animation: bsm-ship-blink 1.6s ease-in-out infinite alternate; }
-/* Text over the scene keeps a soft shadow so it stays readable. */
-.bsm-on-scene { text-shadow: 0 1px 14px rgb(4 12 28 / 0.55); }
-@media (prefers-reduced-motion: reduce) {
-  .bsm-ship-sail,
-  .bsm-ship-bob,
-  .bsm-ship-flow,
-  .bsm-ship-wake,
-  .bsm-ship-scan,
-  .bsm-ship-hud,
-  .bsm-ship-ring,
-  .bsm-ship-pulse {
-    animation: none !important;
-  }
-  .bsm-ship-scan { display: none; }
 }

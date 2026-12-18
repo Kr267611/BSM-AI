@@ -598,9 +598,9 @@ export function Logo({ size = 26, draw = false }: { size?: number; draw?: boolea
     <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden className={`flex-none ${draw ? "bsm-pop" : ""}`}>
       <defs>
         <radialGradient id={id} cx="0.35" cy="0.3" r="0.8">
-          <stop offset="0" stopColor="#6fa2ff" />
-          <stop offset="0.55" stopColor="#1d5fd6" />
-          <stop offset="1" stopColor="#0d3a94" />
+          <stop offset="0" stopColor="#cfe3d8" />
+          <stop offset="0.55" stopColor="#1f4a3a" />
+          <stop offset="1" stopColor="#123326" />
         </radialGradient>
       </defs>
       <circle cx="14" cy="14" r="10.5" fill={`url(#${id})`} />

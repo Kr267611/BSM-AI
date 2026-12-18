@@ -31,7 +31,6 @@ import { RunSummaryBar, StepList } from "./RunTrace";
 import { ApprovalCard } from "./ApprovalCard";
 import { OpenInSheets, ReportCard, SheetCards } from "./ReportCard";
 import { SheetUndo } from "./SheetChanges";
-import { HomeScene } from "./HomeScene";
 import { MAX_SHEETS, SheetChips, SheetPicker } from "./SheetPicker";
 import { MicButton, SpeakButton } from "./Voice";
 import { VoiceMode } from "./VoiceMode";
@@ -190,16 +189,8 @@ export function Chat() {
 
   return (
     <div className="relative isolate flex h-full flex-col">
-      {/* Cobalt light rising from the bottom edge; brighter on the empty home screen, pulsing while the AI answers. */}
-      <div
-        aria-hidden
-        className={`bsm-glow pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[60%] ${empty ? "" : "opacity-60"} ${running ? "is-busy" : ""}`}
-      />
-      {/* Stays mounted from the home screen into the conversation, so sending the first message doesn't replay the ship sailing in;
-          in a conversation it sits under a dark veil so the answers stay easy to read. */}
-      <HomeScene dim={!empty} />
       {voiceOpen && <VoiceMode ask={send} onClose={() => setVoiceOpen(false)} />}
-      <header className="flex items-center justify-between gap-2 border-b border-line bg-surface/70 px-3 py-2.5 backdrop-blur md:gap-4 md:px-6 md:py-3">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2.5 md:gap-4 md:px-6 md:py-3">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
           {!panel && <MenuButton />}
           {bot && bot.id !== DEFAULT_BOT && (
@@ -243,7 +234,7 @@ export function Chat() {
       )}
 
       {empty ? (
-        <div className="bsm-on-scene flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
+        <div className="flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
           {/* Phones: greeting in the middle, input at the bottom (thumb reach). Desktop: both centred. */}
           <div className="flex flex-1 items-center md:flex-none">
             <Greeting />
@@ -310,7 +301,7 @@ function Greeting() {
         <Logo size={38} draw />
       </span>
       {/* Each word rises out of a soft blur, one after another. Keyed on the text so a name change replays it. */}
-      <h2 key={text} aria-label={text} className="text-[27px] leading-tight font-semibold tracking-[-0.025em] text-ink md:text-[38px]">
+      <h2 key={text} aria-label={text} className="font-serif text-[28px] leading-tight font-medium tracking-[-0.015em] text-ink md:text-[38px]">
         {words.map((w, i) => (
           <span key={i} aria-hidden className="bsm-word" style={{ animationDelay: `${140 + i * 90}ms` }}>
             {w}
@@ -337,7 +328,7 @@ function Starters({ onPick }: { onPick: (q: string) => void }) {
         <button
           key={s.label}
           onClick={() => onPick(s.question)}
-          className="bsm-fade-up group flex flex-none items-center gap-2 rounded-full border border-line bg-surface/70 px-3.5 py-2 text-[13.5px] text-ink-2 backdrop-blur transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface hover:text-ink"
+          className="bsm-fade-up group flex flex-none items-center gap-2 rounded-full border border-line-strong bg-surface px-3.5 py-2 text-[13.5px] text-ink-2 transition duration-200 hover:border-accent hover:text-ink"
           style={{ animationDelay: `${560 + i * 70}ms` }}
         >
           <s.icon size={15} className="text-ink-3 transition-colors group-hover:text-accent" />
@@ -351,7 +342,7 @@ function Starters({ onPick }: { onPick: (q: string) => void }) {
 function UserBubble({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[86%] rounded-2xl md:max-w-[78%] rounded-br-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-white">
+      <p className="max-w-[86%] rounded-2xl md:max-w-[78%] rounded-br-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-ink">
         {text}
       </p>
     </div>
@@ -571,7 +562,7 @@ function Composer(props: {
             onClick={props.onVoice}
             aria-label="Voice mode"
             title="Voice mode: talk instead of typing"
-            className="grid size-10 place-items-center rounded-xl bg-accent text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-accent-deep active:scale-90"
+            className="grid size-10 place-items-center rounded-xl bg-accent text-white transition duration-200 hover:bg-accent-deep active:scale-90"
           >
             <AudioLines size={18} />
           </button>
@@ -580,7 +571,7 @@ function Composer(props: {
             onClick={props.onSend}
             disabled={!props.value.trim()}
             aria-label="Send"
-            className="grid size-10 place-items-center rounded-xl bg-accent text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-accent-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
+            className="grid size-10 place-items-center rounded-xl bg-accent text-white transition duration-200 hover:bg-accent-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
           >
             <ArrowUp size={18} />
           </button>

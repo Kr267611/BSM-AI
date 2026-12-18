@@ -62,3 +62,17 @@ test("no indigo left", () => {
   const left = sourceFiles().filter((f) => fs.readFileSync(f, "utf8").includes("indigo")).map((f) => path.relative(ROOT, f));
   assert.deepEqual(left, []);
 });
+
+const DARK = [
+  "HomeScene", "bsm-glow", "bsm-ship", "bg-night", "text-night", "--night", "text-white/", "bg-white/", "border-white/",
+  "bg-black/60", "#04060c", "rgba(0,0,0,0.5)", "rgba(0, 0, 0, 0.5)", "rgba(29,95,214", "#7ea6f2", "#1d5fd6",
+];
+
+test("no dark leftovers", () => {
+  const left = [];
+  for (const f of sourceFiles()) {
+    const text = fs.readFileSync(f, "utf8");
+    for (const p of DARK) if (text.includes(p)) left.push(`${path.relative(ROOT, f)}: ${p}`);
+  }
+  assert.deepEqual(left, []);
+});

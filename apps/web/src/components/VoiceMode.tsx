@@ -286,13 +286,13 @@ export function VoiceMode({
       role="dialog"
       aria-modal="true"
       aria-label="Voice mode"
-      className="fixed inset-0 z-50 flex flex-col items-center bg-[#04060c]/95 px-6 py-8 text-paper backdrop-blur-md"
+      className="fixed inset-0 z-50 flex flex-col items-center bg-paper/95 px-6 py-8 text-ink backdrop-blur-md"
     >
       <div className="flex w-full max-w-[720px] justify-end">
         <button
           onClick={onClose}
           aria-label="Close voice mode"
-          className="grid size-11 place-items-center rounded-full bg-white/10 hover:bg-white/20"
+          className="grid size-11 place-items-center rounded-full border border-line bg-surface text-ink-2 hover:bg-line hover:text-ink"
         >
           <X size={20} />
         </button>
@@ -312,12 +312,12 @@ export function VoiceMode({
             transform: `scale(${scale})`,
             background:
               phase === "speaking"
-                ? "radial-gradient(circle at 35% 30%, #9cc2ff, #1d5fd6 55%, #0b2a6b)"
-                : "radial-gradient(circle at 35% 30%, #e8f0ff, #5b8def 50%, #16357a)",
-            boxShadow: "0 0 80px rgba(29,95,214,0.55)",
+                ? "radial-gradient(circle at 35% 30%, #cfe3d8, #1f4a3a 55%, #123326)"
+                : "radial-gradient(circle at 35% 30%, #e9f1ec, #4f7d68 50%, #1f4a3a)",
+            boxShadow: "0 0 70px rgba(31,74,58,0.28)",
           }}
         />
-        <p aria-live="polite" className="text-center text-[16px] text-white/80">
+        <p aria-live="polite" className="text-center text-[16px] text-ink-2">
           {LABEL[phase]}
         </p>
         {error && (
@@ -328,13 +328,13 @@ export function VoiceMode({
       </div>
       <div className="w-full max-w-[720px] space-y-2 text-[15px]">
         {heard && (
-          <p className="text-white/60">
-            <span className="font-semibold text-white/80">You: </span>
+          <p className="text-ink-3">
+            <span className="font-semibold text-ink-2">You: </span>
             {heard}
           </p>
         )}
         {reply && (
-          <p className="line-clamp-4 text-white/90">{speakable(reply)}</p>
+          <p className="line-clamp-4 text-ink">{speakable(reply)}</p>
         )}
       </div>
     </div>,
