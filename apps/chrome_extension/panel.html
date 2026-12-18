@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <title>BSM AI</title>
 <style>
-  :root { color-scheme: dark; --paper: #0b0d12; --surface: #13161d; --ink: #e7eaf1; --ink-2: #b3bbca; --line: #242936;
-          --indigo: #3a7bef; --bad: #b91c1c; --ok: #34d399; }
+  :root { color-scheme: light; --paper: #f7f6f3; --surface: #ffffff; --ink: #1c1f1d; --ink-2: #545a56; --line: #e8e6e1;
+          --accent: #1f4a3a; --bad: #b4432f; --ok: #2f7a55; }
   html, body { height: 100%; margin: 0; }
   body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 13px system-ui, sans-serif; }
   header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
@@ -13,7 +13,7 @@
   #dot.on { background: var(--ok); }
   #status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
   button { font: 600 12px system-ui, sans-serif; border: 0; border-radius: 6px; cursor: pointer; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .icon { width: 28px; height: 28px; background: transparent; color: var(--ink-2); font-size: 15px; }
   .icon:hover { background: var(--line); color: var(--ink); }
   #stop { background: var(--bad); color: #fff; padding: 6px 10px; }
@@ -21,7 +21,7 @@
   label { display: block; font-weight: 600; margin: 8px 0 4px; }
   input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
           background: var(--paper); color: var(--ink); font: inherit; }
-  #save { margin-top: 10px; padding: 7px 12px; background: var(--indigo); color: #fff; }
+  #save { margin-top: 10px; padding: 7px 12px; background: var(--accent); color: #fff; }
   iframe { flex: 1; width: 100%; border: 0; background: var(--paper); }
   .hidden { display: none !important; }
 </style>

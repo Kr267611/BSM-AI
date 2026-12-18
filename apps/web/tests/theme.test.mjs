@@ -76,3 +76,17 @@ test("no dark leftovers", () => {
   }
   assert.deepEqual(left, []);
 });
+
+test("other screens are light", () => {
+  const checks = [
+    ["../desktop/start.html", ["color-scheme: dark", "#15161a", "#0b0d12", "#13161d", "#f0c040"]],
+    ["../chrome_extension/panel.html", ["color-scheme: dark", "#15161a", "#0b0d12", "#13161d", "#f0c040"]],
+    ["src/app/icon.svg", ["#1d5fd6", "#6fa2ff"]],
+  ];
+  const left = [];
+  for (const [file, patterns] of checks) {
+    const text = fs.readFileSync(path.join(ROOT, file), "utf8").toLowerCase();
+    for (const p of patterns) if (text.includes(p)) left.push(`${file}: ${p}`);
+  }
+  assert.deepEqual(left, []);
+});
