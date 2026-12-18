@@ -75,18 +75,19 @@ function finish(actions: Action[], remove: boolean): Action[] {
   return remove ? [...actions, "details", "remove"] : [...actions, "details"];
 }
 
-function driveRows(plugin: Plugin | null, drive: DriveSummary | null, failed: boolean, edit: boolean): Row[] {
+function driveRows(plugin: Plugin | null, drive: DriveSummary | null, failed: boolean, edit: boolean, syncing: boolean): Row[] {
   const state = driveState(plugin, drive, failed);
   const on = plugin ? !!plugin.enabled : true;
   const reachable = !!drive && drive.mode !== "off" && drive.connected;
   const working = state.label === "Connected" || state.label === "Sample data";
 
   const driveActions: Action[] = [];
-  if (edit && reachable) driveActions.push("sync");
+  if (edit && reachable && !syncing) driveActions.push("sync");
   if (edit && plugin && drive && drive.mode !== "off" && !isBroken(plugin)) driveActions.push(on ? "turn_off" : "turn_on");
 
   let driveFact = "";
-  if (state.label === "Sample data") driveFact = "Sample folder";
+  if (syncing && reachable) driveFact = "Syncing now";
+  else if (state.label === "Sample data") driveFact = "Sample folder";
   else if (state.label === "Connected" && drive?.files != null) driveFact = plural(drive.files, "document");
 
   let sheetsFact = "";
@@ -142,8 +143,10 @@ export function buildRows(input: {
   driveFailed: boolean;
   access: Access;
   timeAgo: (ts: number) => string;
+  /** A Sync now is running: the Drive line says so and Sync now is left out until it ends. */
+  syncing?: boolean;
 }): { rows: Row[]; later: Row[] } {
-  const { plugins, drive, driveFailed, access, timeAgo } = input;
+  const { plugins, drive, driveFailed, access, timeAgo, syncing = false } = input;
   const usable = (p: Plugin) => p.status !== "not_connected" || !!p.mcp;
   const shown = (p: Plugin) =>
     p.id === "chrome" ? access.chrome : p.id === "computer" ? access.computer : access.view;
@@ -157,7 +160,7 @@ export function buildRows(input: {
   ];
 
   const rows: Row[] = [];
-  if (access.view) rows.push(...driveRows(plugins.find((p) => p.id === DRIVE_ID) ?? null, drive, driveFailed, access.edit));
+  if (access.view) rows.push(...driveRows(plugins.find((p) => p.id === DRIVE_ID) ?? null, drive, driveFailed, access.edit, syncing));
   rows.push(...ordered.map((p) => pluginRow(p, access, timeAgo)));
 
   const later: Row[] = access.view

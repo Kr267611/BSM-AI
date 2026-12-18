@@ -179,6 +179,7 @@ export default function PluginsPage() {
     driveFailed,
     access: { view, edit, admin, chrome: can(me, "chrome"), computer: can(me, "computer") },
     timeAgo,
+    syncing,
   });
   // A row that is gone after a reload (removed, or access taken away) closes its details by itself.
   const current = open ? (rows.find((r) => r.key === open) ?? null) : null;
@@ -250,6 +251,9 @@ export default function PluginsPage() {
           onClose={() => setOpen(null)}
         >
           <p className="mb-4 text-[13.5px]"><Line row={current} /></p>
+          {error && <div className="mb-4"><ErrorNote text={error} /></div>}
+          {current.detail === "chrome" && <p className="mb-4 text-[14px] text-ink-2">BSM AI can open sites in your own Chrome, read them, click and type.</p>}
+          {current.detail === "computer" && <p className="mb-4 text-[14px] text-ink-2">Each person connects their own PC. BSM AI can use a PC&apos;s screen only from its owner&apos;s chats.</p>}
           {current.detail === "drive" && (
             <DriveDetails
               drive={drive}
@@ -262,7 +266,7 @@ export default function PluginsPage() {
             />
           )}
           {current.detail === "sheets" && (
-            <SheetsDetails drive={drive} edit={edit && current.actions.includes("add_sheet")} onAdd={() => setAddingSheet(true)} onChange={load} />
+            <SheetsDetails drive={drive} edit={edit} canAdd={current.actions.includes("add_sheet")} onAdd={() => setAddingSheet(true)} onChange={load} />
           )}
           {current.detail === "chrome" && (
             <ChromePanel plugin={current.plugin ?? undefined} admin={admin} onToggle={(v) => current.plugin && toggle(current.plugin, v)} />
@@ -371,8 +375,8 @@ function DriveDetails({
   );
 }
 
-/** Google Sheets' details: the sheets BSM AI reads, with Add a sheet and Remove. */
-function SheetsDetails({ drive, edit, onAdd, onChange }: { drive: DriveStatus | null; edit: boolean; onAdd: () => void; onChange: () => void }) {
+/** Google Sheets' details: the sheets BSM AI reads, with Add a sheet (while Drive is on) and Remove. */
+function SheetsDetails({ drive, edit, canAdd, onAdd, onChange }: { drive: DriveStatus | null; edit: boolean; canAdd: boolean; onAdd: () => void; onChange: () => void }) {
   const [error, setError] = useState("");
   async function removeSheet(s: SheetSync) {
     if (!confirm(`Stop using "${s.spreadsheet ?? s.tab}"? Your Google Sheet itself is not changed.`)) return;
@@ -390,14 +394,14 @@ function SheetsDetails({ drive, edit, onAdd, onChange }: { drive: DriveStatus | 
     <div>
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-[14px] font-semibold">Sheets BSM AI reads</h3>
-        {edit && (
+        {canAdd && (
           <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={onAdd}>
             <Plus size={15} /> Add a sheet
           </button>
         )}
       </div>
       {drive.sheets.length === 0 ? (
-        <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet.{edit && " Add your FMS sheet and BSM AI will answer from it."}</p>
+        <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet.{canAdd && " Add your FMS sheet and BSM AI will answer from it."}</p>
       ) : (
         <ul className="mt-2 divide-y divide-line">
           {drive.sheets.map((s) => (

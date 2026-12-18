@@ -5,7 +5,8 @@ import { Ellipsis } from "lucide-react";
 
 export type MenuItem = { label: string; onSelect: () => void; danger?: boolean };
 
-/** A three-dot button with a small menu. Closes on Escape, on a click outside it, and after a pick. */
+/** A three-dot button with a small menu. Closes on Escape, on a click outside it, and after a pick;
+ * the focus goes back to the button, so a dialog the pick opens can give it back there. */
 export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -57,6 +58,7 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
               className={`block w-full rounded-lg px-3 py-2 text-left text-[13.5px] font-medium hover:bg-paper ${it.danger ? "text-bad" : "text-ink"}`}
               onClick={() => {
                 setOpen(false);
+                button.current?.focus();
                 it.onSelect();
               }}
             >

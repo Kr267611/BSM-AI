@@ -32,8 +32,8 @@ const LIVE = { mode: "live", connected: true, files: 42, sheets: 3 };
 const FULL = { view: true, edit: true, admin: true, chrome: true, computer: true };
 const ago = () => "5 min ago";
 
-function build({ plugins = allPlugins(), drive = LIVE, driveFailed = false, access = FULL } = {}) {
-  return buildRows({ plugins, drive, driveFailed, access, timeAgo: ago });
+function build({ plugins = allPlugins(), drive = LIVE, driveFailed = false, access = FULL, syncing = false } = {}) {
+  return buildRows({ plugins, drive, driveFailed, access, timeAgo: ago, syncing });
 }
 const row = (rows, key) => rows.find((r) => r.key === key);
 
@@ -117,4 +117,13 @@ test("never by Google", () => {
   for (const r of [...rows, ...later]) {
     assert.ok(!subtitle(r).replace("Follows Google Drive", "").includes("Google"), subtitle(r));
   }
+});
+
+test("drive while syncing", () => {
+  assert.deepEqual(row(build().rows, "drive").actions, ["sync", "turn_off", "details"]);
+  assert.deepEqual(row(build().rows, "sheets").actions, ["add_sheet", "details"]);
+  const busy = build({ syncing: true }).rows;
+  assert.equal(subtitle(row(busy, "drive")), "Connected · Built in · Syncing now");
+  assert.deepEqual(row(busy, "drive").actions, ["turn_off", "details"]);
+  assert.equal(subtitle(row(busy, "sheets")), "Connected · Built in · 3 sheets");
 });
