@@ -23,7 +23,8 @@ Three mockups were shown and accepted as the direction (session files, not in th
 - **Light only.** Remove the dark theme; no light/dark switch.
 - **Navigation like the mockup:** a slim icon rail always on the left, with a second panel beside it where a
   page has a sub-list (see Navigation).
-- **Remove the ship scene** from the chat home (and its glow). The home is plain: greeting and the input box.
+- **Remove the ship scene** from the chat home (and its glow). The home keeps the greeting, the input box and the
+  starter buttons it has today.
 - **FMS stays as it is.** Its tabs, tables, drawers and behaviour do not change; it only takes the new colours,
   fonts and page header like every other page.
 
@@ -40,16 +41,24 @@ Three mockups were shown and accepted as the direction (session files, not in th
 7. Every screen that has its own hard-coded dark colours is redone light: sidebar, chat home, chat messages,
    voice mode, login, dialogs and menus, and the desktop app's start page (`apps/desktop/start.html`).
 8. The logo keeps its shape (the orb with a silk thread) and is recoloured to the new green, in the sidebar, on
-   the home screen and in the favicon (`apps/web/src/app/icon.svg`).
+   the home screen, in the favicon (`apps/web/src/app/icon.svg`) and in the desktop app's icon
+   (`apps/desktop/bsm.ico`).
+9. The Chrome extension's side panel page (`apps/chrome_extension/panel.html`: its own header, status dot, Stop,
+   reload and settings buttons, and settings strip, above the chat frame) is restyled light, so no dark band sits
+   over the light chat.
 
 ## Non-goals
 
 - No new features or flows. In particular **no FMS "order page"** (the step-by-step order view in the third
-  mockup) and no suggestion chips on the chat home (the second mockup's chips are not wanted; the home keeps
-  "nothing else to read").
+  mockup) and no new suggestion chips: the chat home keeps exactly the four starter buttons it has today
+  (`Starters` in `Chat.tsx`), restyled as rounded chips like the second mockup.
 - No change to any page's content, order of sections, tables or behaviour beyond what Goals 5 and 6 name.
-- No change to the API, the database, access rules or the Chrome extension's own popup/options pages (its side
-  panel shows the web chat and turns light with it).
+- No change to the API, the database or access rules. The Chrome extension changes only in how `panel.html`
+  looks (Goal 9).
+- No desktop release in this work. `start.html` and `bsm.ico` change in the repo; they reach installed apps with
+  the next desktop release (version bump in `apps/desktop/main.py` and `apps/api/app/pc_link.py`, `desktop-v*`
+  tag), which the owner approves separately. Do not bump those versions here: the API bump makes installed apps
+  offer a download before the new installer exists.
 - No dark mode, no theme switch, no "follow the system" setting.
 
 ## Anti-goals (would be a failure even if it looks right)
@@ -136,16 +145,18 @@ and lists New chat, Search, the main pages, Recents and the account row with the
 
 ## Page header (shared `Page` component)
 
-A header band across the main area: the serif title (about 21-22px), one grey line under it (today's `intro`, kept
-to one or two lines), actions on the right, a thin `line` under the band. The page content follows below with the
+A header band across the main area: the serif title (about 21-22px), today's `intro` in grey under it, word for
+word and wrapping to as many lines as it needs (no rewriting, no cutting off: some intros carry facts such as the
+budget rule on Usage), actions on the right, a thin `line` under the band. The page content follows below with the
 same widths as today. On a phone the header keeps the menu button at the left and wraps actions under the title.
 This applies to every page that uses `Page`, FMS included. `Section` headings stay in the body font.
 
 ## Screen by screen
 
 - **Chat home:** remove `HomeScene` (the ship) and the `.bsm-glow` light, and their CSS and animations. Keep the
-  greeting with the person's name, now in the serif font, the logo above it (recoloured), and the input box (white,
-  `line-strong` border, soft shadow; the send button is the green accent). Phone layout stays: greeting in the
+  greeting with the person's name, now in the serif font, the logo above it (recoloured), the input box (white,
+  `line-strong` border, soft shadow; the send button is the green accent; no blue focus glow) and today's starter
+  buttons as rounded chips with a thin border. Phone layout stays: greeting in the
   middle, input at the bottom.
 - **Chat conversation:** light background, light user bubbles, everything else through tokens. The approval
   card, run trace, tables and charts in answers keep working through tokens; check each for hard-coded colours.
@@ -154,12 +165,17 @@ This applies to every page that uses `Page`, FMS included. `Section` headings st
 - **Login:** light through tokens; the Google button stays as Google requires.
 - **Connectors:** each row's state moves from coloured text in the line to a pill on the right of the row, before
   the ⋯ menu; the line under the name keeps the source and the fact ("Built in · 42 documents"). Above the list, a
-  bold "Your connectors" with a pill counting rows that need a look (state tone `bad` or `attn`), and one grey
-  sentence naming them; when none need a look, "All working" and no sentence. The row model
+  bold "Your connectors" with a pill counting rows that need a look, and one grey sentence naming them; when none
+  need a look, "All working" and no sentence. Only "Not working" and "Offline" rows need a look; "Sample data",
+  "Turned off", "Not connected" and "Checking" do not (as in the accepted mockup: "2 need a look" with WhatsApp on
+  sample data), so a normal day reads "All working". The row model
   (`lib/connectors.ts`) already has each row's tone; the summary should be a pure function there with tests.
 - **Dialogs and row menus:** white panels, light backdrop, soft shadow.
-- **Desktop start page** (`apps/desktop/start.html`, its own HTML): the same palette and the serif title; the
-  button in the green accent instead of yellow.
+- **Desktop start page** (`apps/desktop/start.html`, its own HTML, no web fonts: use a system serif such as
+  Georgia for the title): the same palette; the button in the green accent instead of yellow.
+- **Chrome extension side panel** (`apps/chrome_extension/panel.html`): the same palette for its header and settings
+  strip; rebuild `apps/web/public/bsm-ai-chrome.zip` as its tests require. Staff get it when they reload the
+  extension from the new zip.
 - **Every other page** (Skills, Drive changes, Saved reports, FMS, Access, Reports, Memory, Models, Usage, Logs,
   Bots, Link): only the tokens, the header and any hard-coded colour found in it.
 
@@ -175,7 +191,18 @@ Today the hard-coded colours are concentrated in `Sidebar.tsx`, `HomeScene.tsx`,
 - A browser check (Playwright, sample data) that opens every page at desktop (1280x900) and phone (375x812):
   no page errors, no element with a near-black background, the rail shows exactly the pages the sample admin may
   open, the panel appears on chat and settings pages only, and screenshots of each page for the owner.
-- The web checks, the API suite and the desktop tests pass.
+- The web checks, the API suite, the desktop tests and the Chrome extension tests pass.
+
+## Settled after the builder review
+
+These were open questions in a review of this document; they were settled as follows, by the designer, from the
+accepted mockups and the rule that nothing works differently:
+
+1. The Connectors summary counts only "Not working" and "Offline" rows.
+2. The chat home keeps today's four starter buttons, restyled; nothing is added.
+3. The Chrome extension's side panel page is restyled too, and its zip rebuilt.
+4. Page intros stay word for word and may wrap; the header grows to fit them.
+5. The desktop start page and app icon change in the repo only; releasing the desktop app is a separate step.
 
 ## Left to the builder
 
