@@ -27,20 +27,7 @@ import { api, del, desktopVersion, getUserEmail, patch, post, put, timeAgo } fro
 import { Dialog } from "@/components/Dialog";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
 import { can, useMe } from "@/lib/access";
-
-type Plugin = {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  status: "connected" | "demo" | "not_connected" | "error";
-  enabled: number;
-  tools: string[];
-  needs_approval: string[];
-  mcp: { error: string; kind: string; builtin: boolean; mode: string; setup_hint: string; url_host: string } | null;
-  /** An office PC running BSM Connector (apps/pc_connector). */
-  pc: { online: boolean; last_seen: number | null; pc_name: string; screen_ready?: boolean; screen_enabled?: boolean } | null;
-};
+import type { Plugin } from "@/lib/connectors";
 
 type SheetSync = {
   table: string;
