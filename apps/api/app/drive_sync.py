@@ -267,7 +267,7 @@ async def sync_sheets(spreadsheet_id: str | None = None) -> dict:
 
 async def sync_all() -> dict:
     if not connected():
-        raise ToolInputError("Google Drive juda nahi hai. Plugins page pe status dekho.")
+        raise ToolInputError("Google Drive is not connected. Check its status on the Connectors page.")
     async with _lock:
         started = time.time()
         result: dict = {"at": started}

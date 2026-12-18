@@ -38,8 +38,8 @@ def pool() -> ConnectionPool:
     if _pool is None:
         if not DATABASE_URL:
             raise RuntimeError(
-                "DATABASE_URL set nahi hai. apps/api/.env mein Postgres ka URL daalo "
-                "(local ke liye README dekho; Render pe ye apne aap aata hai)."
+                "DATABASE_URL is not set. Put the Postgres URL in apps/api/.env "
+                "(see the README for local setup; Render sets it automatically)."
             )
         _pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=10, kwargs={"row_factory": dict_row}, open=True)
     return _pool
@@ -109,10 +109,10 @@ _SCHEMA_REF = re.compile(r'(?i)\b(public|pg_catalog|information_schema)\s*\.|\bp
 def _fallback_check(query: str) -> None:
     low = query.lower()
     if _SCHEMA_REF.search(query):
-        raise PermissionError("Sirf warehouse ki tables padh sakte ho.")
+        raise PermissionError("Only warehouse tables can be read.")
     for t in APP_TABLES:
         if re.search(rf'(?<![a-z0-9_]){re.escape(t)}(?![a-z0-9_])', low):
-            raise PermissionError(f"'{t}' app ki table hai, warehouse ki nahi.")
+            raise PermissionError(f"'{t}' is an app table, not a warehouse table.")
 
 
 def run_readonly(query: str, max_rows: int) -> tuple[list[str], list[list], bool]:

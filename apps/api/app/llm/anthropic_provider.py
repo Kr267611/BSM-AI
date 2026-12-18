@@ -173,7 +173,7 @@ class AnthropicProvider:
             # The server stopped its tool loop early: send the paused turn back unchanged and it carries on.
             sent = sent + [{"role": "assistant", "content": content}]
         else:
-            raise LLMError(f"Claude ka kaam {MAX_RESUMES} baar ruk ke bhi poora nahi hua.")
+            raise LLMError(f"Claude did not finish even after {MAX_RESUMES} pauses.")
         data = {**data, "content": blocks}
         return await self._result(model, data, totals, container_id, container_expires)
 
@@ -186,19 +186,19 @@ class AnthropicProvider:
             else:
                 resp = await self.client.messages.create(**kwargs)
         except anthropic.AuthenticationError as e:
-            raise LLMError("Claude API key galat hai ya expire ho gayi (ANTHROPIC_API_KEY check karo).") from e
+            raise LLMError("The Claude API key is wrong or has expired (check ANTHROPIC_API_KEY).") from e
         except anthropic.PermissionDeniedError as e:
-            raise LLMError(f"Is key ko {model} use karne ki permission nahi hai.") from e
+            raise LLMError(f"This key is not allowed to use {model}.") from e
         except anthropic.NotFoundError as e:
-            raise LLMError(f"Model {model} nahi mila.") from e
+            raise LLMError(f"Model {model} not found.") from e
         except anthropic.RateLimitError as e:
-            raise LLMError("Claude rate limit lag gaya. Thodi der baad try karo.") from e
+            raise LLMError("Claude rate limit reached. Please try again shortly.") from e
         except anthropic.BadRequestError as e:
             raise LLMError(f"Claude ne request reject ki: {e.message}") from e
         except anthropic.APIStatusError as e:
-            raise LLMError(f"Claude server error ({e.status_code}). Thodi der baad try karo.") from e
+            raise LLMError(f"Claude server error ({e.status_code}). Please try again shortly.") from e
         except anthropic.APIConnectionError as e:
-            raise LLMError("Claude API tak connection nahi hua. Internet check karo.") from e
+            raise LLMError("Could not connect to the Claude API. Check the internet connection.") from e
         return resp.to_dict()
 
     async def _meta(self, file_id: str) -> tuple[str, str]:
@@ -217,7 +217,7 @@ class AnthropicProvider:
             if inspect.isawaitable(data):
                 data = await data
         except anthropic.APIError as e:
-            raise LLMError(f"File Claude se download nahi hui: {e}") from e
+            raise LLMError(f"Could not download the file from Claude: {e}") from e
         return data, name, mime
 
     async def _result(self, model, data: dict, totals: dict, container_id: str | None,
@@ -240,7 +240,7 @@ class AnthropicProvider:
                 calls.append(ToolCall(id=block["id"], name=block["name"], input=block.get("input") or {},
                                       toolset=block.get("toolset_name")))
             elif t == "fallback":
-                notes.append(f"{block.get('from', {}).get('model')} ne mana kiya, {block.get('to', {}).get('model')} ne jawab diya")
+                notes.append(f"{block.get('from', {}).get('model')} declined, {block.get('to', {}).get('model')} answered")
 
         files = []
         for fid in file_ids:

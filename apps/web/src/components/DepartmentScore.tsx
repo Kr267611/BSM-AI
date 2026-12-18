@@ -38,7 +38,7 @@ export type JobFilter = { title: string; dept: string; system?: string; doer?: s
 const GRADE_CLS: Record<string, string> = {
   green: "bg-ok-soft text-ok", yellow: "bg-attn-soft text-attn", red: "bg-bad-soft text-bad", none: "bg-paper text-ink-3",
 };
-const WEEKDAYS = ["Somvar", "Mangalvar", "Budhvar", "Guruvar", "Shukravar", "Shanivar", "Ravivar"];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 function pct(v: number | null) {
   return v === null ? "—" : v.toFixed(2);
@@ -77,9 +77,9 @@ function GradeChip({ grade }: { grade: Grade }) {
 }
 
 function Trend({ trend }: { trend: Card["trend"] }) {
-  if (trend === "up") return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-ok"><ArrowUp size={13} /> sudhra</span>;
-  if (trend === "down") return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-bad"><ArrowDown size={13} /> bigda</span>;
-  return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-ink-3"><ArrowRight size={13} /> waisa hi</span>;
+  if (trend === "up") return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-ok"><ArrowUp size={13} /> improved</span>;
+  if (trend === "down") return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-bad"><ArrowDown size={13} /> worse</span>;
+  return <span className="inline-flex items-center gap-0.5 text-[12.5px] text-ink-3"><ArrowRight size={13} /> unchanged</span>;
 }
 
 /** Last 4 weeks of the score; 0 at the top, more negative lower. */
@@ -89,7 +89,7 @@ function Spark({ points }: { points: { week: string; score: number | null }[] })
   const xy = vals.map((v, i) => (v === null ? null : [4 + i * 20, 3 + (v / low) * 16] as const));
   const line = xy.filter((p) => p !== null).map((p) => p!.join(",")).join(" ");
   return (
-    <svg width="72" height="22" viewBox="0 0 72 22" aria-label="Pichhle 4 hafte" className="text-ink-2">
+    <svg width="72" height="22" viewBox="0 0 72 22" aria-label="Last 4 weeks" className="text-ink-2">
       <line x1="0" x2="72" y1="3" y2="3" className="stroke-line" strokeWidth="1" />
       {line && <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" />}
       {xy.map((p, i) => p && <circle key={i} cx={p[0]} cy={p[1]} r="2" fill="currentColor" />)}
@@ -102,7 +102,7 @@ function ScoreBlock({ s }: { s: Score }) {
     <div>
       <div className="text-[28px] leading-none font-semibold tabular-nums">{pct(s.score_pct)}</div>
       <div className="mt-1.5 text-[12.5px] text-ink-3">
-        {s.planned} kaam · {s.done_on_time} time pe · {s.late} late · {s.pending} baaki
+        {s.planned} planned · {s.done_on_time} on time · {s.late} late · {s.pending} pending
       </div>
     </div>
   );
@@ -157,18 +157,18 @@ export default function DepartmentScore() {
     <div className="flex flex-wrap items-center gap-2">
       {shownWeek && (
         <div className="flex items-center rounded-lg border border-line-strong bg-surface">
-          <button className="p-1.5 hover:bg-paper" aria-label="Pichhla hafta" onClick={() => setWeek(addDays(shownWeek, -7))}>
+          <button className="p-1.5 hover:bg-paper" aria-label="Previous week" onClick={() => setWeek(addDays(shownWeek, -7))}>
             <ChevronLeft size={16} />
           </button>
           <span className="px-2 text-[13.5px] tabular-nums">{weekLabel(shownWeek)}</span>
-          <button className="p-1.5 hover:bg-paper disabled:opacity-30" aria-label="Agla hafta" disabled={!data || shownWeek >= data.current_week}
+          <button className="p-1.5 hover:bg-paper disabled:opacity-30" aria-label="Next week" disabled={!data || shownWeek >= data.current_week}
             onClick={() => setWeek(addDays(shownWeek, 7))}>
             <ChevronRight size={16} />
           </button>
         </div>
       )}
       <button className={btnGhost} onClick={refresh} disabled={busy}>
-        <span className="inline-flex items-center gap-1.5"><RefreshCw size={14} className={busy ? "animate-spin" : ""} /> Abhi update karo</span>
+        <span className="inline-flex items-center gap-1.5"><RefreshCw size={14} className={busy ? "animate-spin" : ""} /> Update now</span>
       </button>
     </div>
   );
@@ -176,12 +176,12 @@ export default function DepartmentScore() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-2xl text-[14px] text-ink-2">Har department ka hafte ka MIS score, uski FMS sheets se, company ke formula se: -(Baaki + Late ÷ 2) ÷ Kaam × 100. 0 matlab sab kaam time pe hua; jitna minus, utna kharab.</p>
+        <p className="max-w-2xl text-[14px] text-ink-2">Each department&apos;s weekly MIS score from its FMS sheets, using the company formula: −(Pending + Late ÷ 2) ÷ Planned × 100. 0 means every job was on time; the more negative, the worse.</p>
         {actions}
       </div>
       {error && <ErrorNote text={error} />}
       {data && shownWeek === data.current_week && (
-        <p className="mb-4 text-[13.5px] text-attn">Ye chal raha hafta hai, abhi poora nahi hua. Number badalte rahenge.</p>
+        <p className="mb-4 text-[13.5px] text-attn">This week is still in progress. The numbers will keep changing.</p>
       )}
       {open ? (
         <DepartmentView id={open} week={shownWeek} onBack={() => { setOpen(null); load(); }} onJobs={setJobs} onError={setError} />
@@ -189,9 +189,9 @@ export default function DepartmentScore() {
         data && (
           <>
             <Summary data={data} lastFull={lastFull} onOpen={setOpen} />
-            <Section title="Saare departments" note="Card kholo: har doer ka score, har system, aur system jodna.">
+            <Section title="All departments" note="Open a card for each doer's score, each system, and to add systems.">
               {data.departments.length === 0 && (
-                <p className="text-[14px] text-ink-2">Abhi koi department nahi hai. Neeche naam likh ke pehla department jodo.</p>
+                <p className="text-[14px] text-ink-2">No departments yet. Type a name below to add the first one.</p>
               )}
               <div className="grid gap-3 md:grid-cols-2">
                 {data.departments.map((c) => (
@@ -203,27 +203,27 @@ export default function DepartmentScore() {
                     </div>
                     <div className="mt-3">
                       {c.scored_systems === 0 ? (
-                        <p className="text-[13.5px] text-ink-3">Koi FMS nahi joda</p>
+                        <p className="text-[13.5px] text-ink-3">No FMS connected</p>
                       ) : c.score.planned === 0 ? (
-                        <p className="text-[13.5px] text-ink-3">Is hafte koi kaam plan nahi tha</p>
+                        <p className="text-[13.5px] text-ink-3">No jobs planned this week</p>
                       ) : (
                         <ScoreBlock s={c.score} />
                       )}
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12.5px] text-ink-2">
                       <span className="flex items-center gap-2 whitespace-nowrap"><Trend trend={c.trend} /><Spark points={c.history} /></span>
-                      <span className={`whitespace-nowrap ${c.late_now ? "font-semibold text-bad" : ""}`}>{c.late_now} late abhi</span>
+                      <span className={`whitespace-nowrap ${c.late_now ? "font-semibold text-bad" : ""}`}>{c.late_now} late now</span>
                     </div>
                     <div className="mt-1 text-[12px] text-ink-3">
-                      {c.systems} system{c.errors > 0 && <span className="text-bad"> · {c.errors} mein dikkat</span>}
+                      {c.systems} {c.systems === 1 ? "system" : "systems"}{c.errors > 0 && <span className="text-bad"> · {c.errors} with problems</span>}
                     </div>
                   </button>
                 ))}
               </div>
               <div className="mt-4 flex max-w-md gap-2">
-                <input className={inputCls} placeholder="Naya department, jaise Production" value={newName}
+                <input className={inputCls} placeholder="New department, e.g. Production" value={newName}
                   onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addDept()} />
-                <button className={btnPrimary} onClick={addDept} disabled={!newName.trim()}>Jodo</button>
+                <button className={btnPrimary} onClick={addDept} disabled={!newName.trim()}>Add</button>
               </div>
             </Section>
             <SettingsBox settings={data.settings} onSaved={load} onError={setError} />
@@ -240,12 +240,12 @@ function Summary({ data, lastFull, onOpen }: { data: Overview; lastFull: string;
   if (!data.departments.some((c) => c.scored_systems > 0)) return null;
   return (
     <section className="mb-8 rounded-xl border border-line bg-surface p-4 md:p-5">
-      <h2 className="text-[17px] font-semibold">{data.week === lastFull ? "Pichhle hafte ka haal" : `Hafta ${weekLabel(data.week)}`}</h2>
+      <h2 className="text-[17px] font-semibold">{data.week === lastFull ? "Last week at a glance" : `Week ${weekLabel(data.week)}`}</h2>
       <div className="mt-3 grid gap-5 md:grid-cols-3">
         <div>
-          <h3 className="text-[13px] font-semibold text-ink-2">Sabse kharab</h3>
+          <h3 className="text-[13px] font-semibold text-ink-2">Lowest scores</h3>
           <ol className="mt-1.5 space-y-1 text-[14px]">
-            {s.worst.length === 0 && <li className="text-ink-3">Is hafte koi score nahi</li>}
+            {s.worst.length === 0 && <li className="text-ink-3">No scores this week</li>}
             {s.worst.map((w) => (
               <li key={w.id}><button className="hover:underline" onClick={() => onOpen(w.id)}>{w.name}</button>{" "}
                 <span className="tabular-nums text-ink-3">{w.score.toFixed(2)}</span></li>
@@ -253,16 +253,16 @@ function Summary({ data, lastFull, onOpen }: { data: Overview; lastFull: string;
           </ol>
         </div>
         <div className="md:col-span-2">
-          <h3 className="text-[13px] font-semibold text-ink-2">Sabse zyada atka hua kaam</h3>
+          <h3 className="text-[13px] font-semibold text-ink-2">Most overdue jobs</h3>
           <ul className="mt-1.5 space-y-1 text-[14px]">
-            {s.stuck.length === 0 && <li className="text-ink-3">Koi kaam late nahi hai</li>}
+            {s.stuck.length === 0 && <li className="text-ink-3">No jobs are late</li>}
             {s.stuck.map((j, i) => (
-              <li key={i}><span className="font-semibold text-bad tabular-nums">{j.delay_days} din</span> · {j.department} · {j.system} · {j.stage}
+              <li key={i}><span className="font-semibold text-bad tabular-nums">{j.delay_days} {j.delay_days === 1 ? "day" : "days"}</span> · {j.department} · {j.system} · {j.stage}
                 {j.row_key && <span className="text-ink-3"> ({keyText(j.row_key)})</span>} · {j.doer}</li>
             ))}
           </ul>
           {s.biggest_drop && (
-            <p className="mt-3 text-[14px]">Sabse zyada gira: <b>{s.biggest_drop.name}</b>, {s.biggest_drop.points.toFixed(1)} point</p>
+            <p className="mt-3 text-[14px]">Biggest drop: <b>{s.biggest_drop.name}</b>, {s.biggest_drop.points.toFixed(1)} points</p>
           )}
         </div>
       </div>
@@ -285,18 +285,18 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
   if (!d) return null;
 
   async function rename() {
-    const name = window.prompt("Department ka naya naam", d!.name);
+    const name = window.prompt("New name for the department", d!.name);
     if (!name?.trim()) return;
     try { await patch(`/api/departments/${id}`, { name }); load(); } catch (e) { onError(errText(e)); }
   }
 
   async function remove() {
-    if (!window.confirm(`${d!.name} aur uske saare systems hata dein? Sheets ko kuch nahi hoga.`)) return;
+    if (!window.confirm(`Remove ${d!.name} and all its systems? The sheets are not touched.`)) return;
     try { await del(`/api/departments/${id}`); onBack(); } catch (e) { onError(errText(e)); }
   }
 
   async function removeSystem(s: SystemRow) {
-    if (!window.confirm(`${s.name} ko is department se hata dein? Sheet ko kuch nahi hoga.`)) return;
+    if (!window.confirm(`Remove ${s.name} from this department? The sheet is not touched.`)) return;
     try { await del(`/api/departments/systems/${s.id}`); load(); } catch (e) { onError(errText(e)); }
   }
 
@@ -308,29 +308,29 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
       <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface p-4 md:p-5">
         <div>
           <div className="flex items-center gap-2"><h2 className="text-[20px] font-semibold">{d.name}</h2><GradeChip grade={d.grade} /></div>
-          <p className="mt-1 text-[13.5px] text-ink-3">Hafta {weekLabel(d.week)}</p>
+          <p className="mt-1 text-[13.5px] text-ink-3">Week {weekLabel(d.week)}</p>
           <div className="mt-3 max-w-xs"><ScoreBlock s={d.score} /></div>
         </div>
         <div className="flex flex-wrap gap-2">
           {d.late_now > 0 && (
-            <button className={btnGhost} onClick={() => onJobs({ title: `${d.name}: abhi late kaam`, dept: id, late: true })}>{d.late_now} late kaam dekho</button>
+            <button className={btnGhost} onClick={() => onJobs({ title: `${d.name}: late jobs`, dept: id, late: true })}>See {d.late_now} late jobs</button>
           )}
-          <button className={btnGhost} onClick={rename}>Naam badlo</button>
-          <button className={btnGhost} onClick={remove}><Trash2 size={14} className="inline" /> Hatao</button>
+          <button className={btnGhost} onClick={rename}>Rename</button>
+          <button className={btnGhost} onClick={remove}><Trash2 size={14} className="inline" /> Remove</button>
         </div>
       </div>
 
-      <Section title="Doer-wise" note="Sabse kharab upar. Kisi number pe click karo to uske peeche ke kaam dikhenge.">
+      <Section title="By doer" note="Lowest first. Click a number to see the jobs behind it.">
         {d.doers.length === 0 ? (
-          <p className="text-[14px] text-ink-3">Is hafte kisi doer ka kaam plan nahi tha.</p>
+          <p className="text-[14px] text-ink-3">No doer had jobs planned this week.</p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-line bg-surface">
             <table className="w-full text-[14px]">
               <thead className="text-left text-[12.5px] text-ink-3">
                 <tr className="border-b border-line">
-                  <th className="px-3 py-2 font-medium">Doer</th><th className="px-3 py-2 font-medium">Kaam</th><th className="px-3 py-2 font-medium">Hua</th>
-                  <th className="px-3 py-2 font-medium">Time pe</th><th className="px-3 py-2 font-medium">Late</th>
-                  <th className="px-3 py-2 font-medium">Baaki</th><th className="px-3 py-2 font-medium">Score</th><th className="px-3 py-2" />
+                  <th className="px-3 py-2 font-medium">Doer</th><th className="px-3 py-2 font-medium">Planned</th><th className="px-3 py-2 font-medium">Done</th>
+                  <th className="px-3 py-2 font-medium">On time</th><th className="px-3 py-2 font-medium">Late</th>
+                  <th className="px-3 py-2 font-medium">Pending</th><th className="px-3 py-2 font-medium">Score</th><th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody>
@@ -339,7 +339,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
                     <td className="px-3 py-2 font-medium">{x.doer}</td>
                     <td className="px-3 py-2 tabular-nums">
                       <button className="underline decoration-line-strong underline-offset-2 hover:decoration-ink"
-                        onClick={() => onJobs({ title: `${x.doer}: hafta ${weekLabel(d.week)}`, dept: id, doer: x.doer, week: d.week })}>{x.planned}</button>
+                        onClick={() => onJobs({ title: `${x.doer}: week ${weekLabel(d.week)}`, dept: id, doer: x.doer, week: d.week })}>{x.planned}</button>
                     </td>
                     <td className="px-3 py-2 tabular-nums">{x.done}</td>
                     <td className="px-3 py-2 tabular-nums">{x.done_on_time}</td>
@@ -355,7 +355,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
         )}
       </Section>
 
-      <Section title="Systems" note="Is department ki FMS sheets (score inse banta hai) aur baaki links.">
+      <Section title="Systems" note="This department's FMS sheets (the score comes from these) and other links.">
         <ul className="space-y-2">
           {d.systems.map((s) => (
             <li key={s.id} className="rounded-xl border border-line bg-surface p-3">
@@ -363,21 +363,21 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{s.name}</span>
-                    {s.kind === "link" ? <span className="text-[12px] text-ink-3">sirf link</span> : <GradeChip grade={s.grade} />}
-                    {s.link && <a href={s.link} target="_blank" rel="noreferrer" className="text-ink-3 hover:text-ink" aria-label="Kholo"><ExternalLink size={14} /></a>}
+                    {s.kind === "link" ? <span className="text-[12px] text-ink-3">link only</span> : <GradeChip grade={s.grade} />}
+                    {s.link && <a href={s.link} target="_blank" rel="noreferrer" className="text-ink-3 hover:text-ink" aria-label="Open"><ExternalLink size={14} /></a>}
                   </div>
                   {s.kind === "fms" && (
                     <div className="mt-0.5 text-[12.5px] text-ink-3">
-                      {s.stages} stage · {s.score.planned} kaam is hafte ·{" "}
-                      <button className="hover:underline" onClick={() => onJobs({ title: `${s.name}: hafta ${weekLabel(d.week)}`, dept: id, system: s.id, week: d.week })}>kaam dekho</button>
+                      {s.stages} {s.stages === 1 ? "stage" : "stages"} · {s.score.planned} jobs this week ·{" "}
+                      <button className="hover:underline" onClick={() => onJobs({ title: `${s.name}: week ${weekLabel(d.week)}`, dept: id, system: s.id, week: d.week })}>see jobs</button>
                       {s.late_now > 0 && <> · <button className="font-semibold text-bad hover:underline"
-                        onClick={() => onJobs({ title: `${s.name}: abhi late`, dept: id, system: s.id, late: true })}>{s.late_now} late abhi</button></>}
-                      {s.last_read_at && <> · padha {timeAgo(s.last_read_at)}</>}
-                      {s.unparsed > 0 && <> · {s.unparsed} date samajh nahi aayi</>}
+                        onClick={() => onJobs({ title: `${s.name}: late now`, dept: id, system: s.id, late: true })}>{s.late_now} late now</button></>}
+                      {s.last_read_at && <> · read {timeAgo(s.last_read_at)}</>}
+                      {s.unparsed > 0 && <> · {s.unparsed} dates not understood</>}
                     </div>
                   )}
                 </div>
-                <button className="text-ink-3 hover:text-bad" aria-label={`${s.name} hatao`} onClick={() => removeSystem(s)}><Trash2 size={15} /></button>
+                <button className="text-ink-3 hover:text-bad" aria-label={`Remove ${s.name}`} onClick={() => removeSystem(s)}><Trash2 size={15} /></button>
               </div>
               {s.last_error && <p className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad">{s.last_error}</p>}
             </li>
@@ -386,7 +386,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
         {adding ? (
           <SystemForm deptId={id} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} />
         ) : (
-          <button className={`${btnPrimary} mt-3`} onClick={() => setAdding(true)}>+ System jodo</button>
+          <button className={`${btnPrimary} mt-3`} onClick={() => setAdding(true)}>+ Add system</button>
         )}
       </Section>
     </div>
@@ -445,7 +445,7 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
       if (setup) {
         const { layout } = body as { layout: Layout };
         const r = await put<{ refresh: { ok: boolean; error?: string } }>(`/api/fms/systems/${setup.id}/setup`, { source, spreadsheet_id: id, tab, layout });
-        if (!r.refresh.ok) throw new Error(r.refresh.error || "Sheet nahi padh paaye");
+        if (!r.refresh.ok) throw new Error(r.refresh.error || "Could not read the sheet");
       } else {
         await post(`/api/departments/${deptId}/systems`, body);
       }
@@ -463,27 +463,27 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
   return (
     <div className="mt-3 rounded-xl border border-line-strong bg-surface p-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-[15px] font-semibold">{setup ? `${setup.name}: sheet aur stages pakke karo` : "System jodo"}</h3>
-        <button aria-label="Band karo" onClick={onCancel} className="text-ink-3 hover:text-ink"><X size={16} /></button>
+        <h3 className="text-[15px] font-semibold">{setup ? `${setup.name}: confirm the sheet and stages` : "Add system"}</h3>
+        <button aria-label="Close" onClick={onCancel} className="text-ink-3 hover:text-ink"><X size={16} /></button>
       </div>
       {!setup && (
         <div className="mt-3 flex gap-2 text-[13.5px]">
-          <button className={kind === "fms" ? btnPrimary : btnGhost} onClick={() => setKind("fms")}>FMS sheet (score banega)</button>
-          <button className={kind === "link" ? btnPrimary : btnGhost} onClick={() => setKind("link")}><Link2 size={14} className="inline" /> Sirf link</button>
+          <button className={kind === "fms" ? btnPrimary : btnGhost} onClick={() => setKind("fms")}>FMS sheet (scored)</button>
+          <button className={kind === "link" ? btnPrimary : btnGhost} onClick={() => setKind("link")}><Link2 size={14} className="inline" /> Link only</button>
         </div>
       )}
 
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         {!setup && (
-          <label className="text-[13px] text-ink-2">Naam
-            <input className={`${inputCls} mt-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Jaise Grey to Program FMS" />
+          <label className="text-[13px] text-ink-2">Name
+            <input className={`${inputCls} mt-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Grey to Program FMS" />
           </label>
         )}
         <div className="text-[13px] text-ink-2">
-          {kind === "fms" ? "Sheet" : "Link (AppSheet, Looker, Site ya sheet)"}
+          {kind === "fms" ? "Sheet" : "Link (AppSheet, Looker, site or sheet)"}
           <div className="mt-1 flex items-center gap-2">
             {kind === "fms" && <SheetPicker selected={sheet ? [sheet] : []} onAdd={pick} />}
-            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder={kind === "fms" ? "Chuno, ya sheet ka link paste karo" : "https://..."}
+            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder={kind === "fms" ? "Pick one, or paste a sheet link" : "https://..."}
               onChange={(e) => { setSheet(null); setPasted(e.target.value); setPreview(null); }} />
           </div>
         </div>
@@ -497,29 +497,29 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
 
       {kind === "fms" && !preview && (
-        <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={check}>{busy ? "Padh raha hoon..." : "Sheet padho"}</button>
+        <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={check}>{busy ? "Reading..." : "Read sheet"}</button>
       )}
 
       {kind === "fms" && preview && (
         <div className="mt-4">
           <p className="text-[13.5px] text-ink-2">
-            {stages.length} stage mile · header row {preview.layout.header_row} · {preview.jobs} kaam Plan date ke saath
-            {preview.unparsed > 0 && <span className="text-attn"> · {preview.unparsed} date samajh nahi aayi</span>}.
-            Doer galat ho to theek karo; jis stage mein har row ka doer alag hai, wahan doer ka column chuno.
+            {stages.length} stages found · header row {preview.layout.header_row} · {preview.jobs} jobs with a Plan date
+            {preview.unparsed > 0 && <span className="text-attn"> · {preview.unparsed} dates not understood</span>}.
+            Fix any wrong doer; where each row of a stage has its own doer, pick the doer column.
           </p>
           <div className="mt-2 overflow-x-auto rounded-lg border border-line">
             <table className="w-full text-[13.5px]">
               <thead className="text-left text-[12px] text-ink-3">
                 <tr className="border-b border-line">
-                  <th className="px-2 py-1.5 font-medium">Rakho</th><th className="px-2 py-1.5 font-medium">Stage</th>
-                  <th className="px-2 py-1.5 font-medium">Doer</th><th className="px-2 py-1.5 font-medium">Ya doer ka column</th>
+                  <th className="px-2 py-1.5 font-medium">Keep</th><th className="px-2 py-1.5 font-medium">Stage</th>
+                  <th className="px-2 py-1.5 font-medium">Doer</th><th className="px-2 py-1.5 font-medium">Or doer column</th>
                   <th className="px-2 py-1.5 font-medium">Plan / Actual</th>
                 </tr>
               </thead>
               <tbody>
                 {stages.map((s, i) => (
                   <tr key={i} className="border-b border-line last:border-0">
-                    <td className="px-2 py-1.5"><input type="checkbox" checked={s.keep} aria-label={`${s.name} rakho`} onChange={(e) => setStage(i, { keep: e.target.checked })} /></td>
+                    <td className="px-2 py-1.5"><input type="checkbox" checked={s.keep} aria-label={`Keep ${s.name}`} onChange={(e) => setStage(i, { keep: e.target.checked })} /></td>
                     <td className="px-2 py-1.5"><input className={inputCls} value={s.name} onChange={(e) => setStage(i, { name: e.target.value })} /></td>
                     <td className="px-2 py-1.5"><input className={inputCls} value={s.doer} onChange={(e) => setStage(i, { doer: e.target.value })} /></td>
                     <td className="px-2 py-1.5">
@@ -540,9 +540,9 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
       {(kind === "link" || preview) && (
         <div className="mt-4 flex gap-2">
           <button className={btnPrimary} disabled={busy || !name.trim() || (kind === "fms" ? !stages.some((s) => s.keep) : !(pasted.trim() || id))} onClick={save}>
-            {busy ? "Jod raha hoon..." : "Save karo"}
+            {busy ? "Saving..." : "Save"}
           </button>
-          <button className={btnGhost} onClick={onCancel}>Rehne do</button>
+          <button className={btnGhost} onClick={onCancel}>Cancel</button>
         </div>
       )}
     </div>
@@ -574,24 +574,24 @@ export function JobsPanel({ filter, onClose }: { filter: JobFilter; onClose: () 
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <h2 className="text-[17px] font-semibold">{filter.title}</h2>
-          <button aria-label="Band karo" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={18} /></button>
+          <button aria-label="Close" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={18} /></button>
         </div>
         {error && <div className="mt-3"><ErrorNote text={error} /></div>}
-        {rows && <p className="mt-1 text-[13.5px] text-ink-3">{rows.length} kaam. Sabse zyada der wale upar.</p>}
+        {rows && <p className="mt-1 text-[13.5px] text-ink-3">{rows.length} jobs. Most overdue first.</p>}
         <ul className="mt-3 space-y-2">
           {rows?.map((j, i) => (
             <li key={i} className="rounded-lg border border-line bg-surface p-3 text-[14px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">{j.stage}{j.row_key && <span className="font-normal text-ink-3"> · {keyText(j.row_key)}</span>}</span>
                 {j.actual === null ? (
-                  <span className={`text-[12.5px] font-semibold ${j.delay_days > 0 ? "text-bad" : "text-ink-3"}`}>{j.delay_days > 0 ? `${j.delay_days} din late, abhi baaki` : "abhi baaki"}</span>
+                  <span className={`text-[12.5px] font-semibold ${j.delay_days > 0 ? "text-bad" : "text-ink-3"}`}>{j.delay_days > 0 ? `${j.delay_days} ${j.delay_days === 1 ? "day" : "days"} late, still pending` : "pending"}</span>
                 ) : (
-                  <span className={`text-[12.5px] font-semibold ${j.on_time ? "text-ok" : "text-attn"}`}>{j.on_time ? "time pe hua" : `${j.delay_days} din late hua`}</span>
+                  <span className={`text-[12.5px] font-semibold ${j.on_time ? "text-ok" : "text-attn"}`}>{j.on_time ? "done on time" : `done ${j.delay_days} ${j.delay_days === 1 ? "day" : "days"} late`}</span>
                 )}
               </div>
               <div className="mt-1 text-[12.5px] text-ink-3">
                 {j.system} · row {j.row_no}{j.tab && ` (${j.tab})`} · {j.doer} · Plan {day(j.plan)}{j.actual && ` · Actual ${day(j.actual)}`}
-                {j.link && <> · <a className="hover:underline" href={j.link} target="_blank" rel="noreferrer">sheet kholo</a></>}
+                {j.link && <> · <a className="hover:underline" href={j.link} target="_blank" rel="noreferrer">open sheet</a></>}
               </div>
             </li>
           ))}
@@ -610,20 +610,20 @@ function SettingsBox({ settings, onSaved, onError }: { settings: Settings; onSav
   }
 
   return (
-    <Section title="Score ke niyam" note="Rang score se lagta hai.">
+    <Section title="Score settings" note="Colours come from the score.">
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-[13px] text-ink-2">Hafta shuru
+        <label className="text-[13px] text-ink-2">Week starts
           <select className={`${inputCls} mt-1`} value={s.week_start} onChange={(e) => setS({ ...s, week_start: Number(e.target.value) })}>
             {WEEKDAYS.map((w, i) => <option key={w} value={i}>{w}</option>)}
           </select>
         </label>
-        <label className="text-[13px] text-ink-2">Peela isse neeche
+        <label className="text-[13px] text-ink-2">Yellow below
           <input type="number" className={`${inputCls} mt-1 w-28`} value={s.yellow} onChange={(e) => setS({ ...s, yellow: Number(e.target.value) })} />
         </label>
-        <label className="text-[13px] text-ink-2">Laal isse neeche
+        <label className="text-[13px] text-ink-2">Red below
           <input type="number" className={`${inputCls} mt-1 w-28`} value={s.red} onChange={(e) => setS({ ...s, red: Number(e.target.value) })} />
         </label>
-        <button className={btnPrimary} disabled={!changed} onClick={save}>Save karo</button>
+        <button className={btnPrimary} disabled={!changed} onClick={save}>Save</button>
       </div>
     </Section>
   );

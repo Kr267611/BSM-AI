@@ -39,7 +39,7 @@ def test_where_numeric_uses_raw_and_skips_text():
     raw = [["Asha", 82, "Active", ""], ["Bala", "n/a", "Active", ""]]
     cells, warnings = run([{"rows": {"where": "Score > 80"}, "set": {"Status": "Top"}}], values=vals, raw=raw)
     assert [c.row for c in cells] == [2]
-    assert any("1 row chhodi" in w for w in warnings)
+    assert any("1 row skipped" in w for w in warnings)
 
 
 def test_formula_row_placeholder():
@@ -79,7 +79,7 @@ def test_value_over_formula_warns():
     forms[0][3] = "=B2*2"
     cells, warnings = run([{"rows": {"match": {"Name": "Asha"}}, "set": {"Total": "5"}}], formulas=forms)
     assert cells[0].before_formula == "=B2*2"
-    assert any("formula hat ke value aayegi" in w for w in warnings)
+    assert any("formula replaced by a value" in w for w in warnings)
     _, warnings = run([{"rows": {"match": {"Name": "Asha"}}, "set": {"Total": "=B2*3"}}], formulas=forms)
     assert any("formula column badlega" in w for w in warnings)
 

@@ -307,16 +307,16 @@ async def call(server_id: str, tool: str, args: dict, timeout: float = CALL_TIME
     s = SERVERS.get(server_id)
     if not s or not s.client:
         name = s.name if s else server_id
-        raise ToolInputError(f"{name} abhi juda nahi hai. Plugins page pe status dekho.")
+        raise ToolInputError(f"{name} is not connected right now. Check its status on the Connectors page.")
     try:
         res = await asyncio.wait_for(s.client.call_tool(tool, args), timeout)
     except asyncio.TimeoutError as e:
-        raise ToolInputError(f"{s.name} ne {timeout:.0f} second mein jawab nahi diya.") from e
+        raise ToolInputError(f"{s.name} did not answer within {timeout:.0f} seconds.") from e
     except ToolInputError:
         raise
     except Exception as e:  # broken pipe, server crash: reconnect in the background
         s.reconnect.set()
-        raise ToolInputError(f"{s.name} se baat nahi hui ({_short(e)}). Thodi der mein dobara try karo.") from e
+        raise ToolInputError(f"Could not reach {s.name} ({_short(e)}). Please try again shortly.") from e
     return _result_dict(res)
 
 

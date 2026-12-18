@@ -79,7 +79,7 @@ def test_report_sheet_makes_sheet(client, answer, google):
 def test_report_sheet_needs_google_login(client, answer, google, monkeypatch):
     monkeypatch.setattr(google_login, "can_create_files", lambda email: False)
     r = client.post("/api/exports/sheet", json={"message": answer["message"], "step": "t1"}, headers=H(USER))
-    assert r.status_code == 400 and "dobara Google se login" in r.json()["detail"]
+    assert r.status_code == 400 and "sign in with Google again" in r.json()["detail"]
 
 
 def test_to_sheet_only_for_spreadsheets(client, answer, google, monkeypatch):

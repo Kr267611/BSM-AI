@@ -39,20 +39,20 @@ FIELDS = ("id,name,mimeType,parents,trashed,modifiedTime,webViewLink,"
           "capabilities(canRename,canTrash,canUntrash,canEdit,canAddChildren)")
 ACTIONS = ("rename", "move", "trash", "restore", "doc_replace", "doc_append")
 DOC_ACTIONS = ("doc_replace", "doc_append")
-LABELS = {"rename": "Naam badlo", "move": "Folder badlo", "trash": "Trash mein daalo", "restore": "Trash se wapas",
-          "doc_replace": "Doc mein text badlo", "doc_append": "Doc ke end mein jodo"}
+LABELS = {"rename": "Rename", "move": "Move to folder", "trash": "Move to Trash", "restore": "Restore from Trash",
+          "doc_replace": "Replace text in Doc", "doc_append": "Add to end of Doc"}
 KIND = {FOLDER: "Folder", GDOC: "Doc", GSHEET: "Sheet", "application/pdf": "PDF"}
 ID_LIKE = re.compile(r"^[A-Za-z0-9_-]{10,200}$")
 
-NEED_GOOGLE = "Drive ki file badalne ke liye Google se login karo."
-RELOGIN = "Drive ki file badalne ki nayi permission chahiye: ek baar Sign out karke dobara Google se login karo."
-NO_RIGHTS = "Google ne mana kiya: is file pe ye karne ki ijazat aapke paas nahi hai (shayad file kisi aur ki hai)."
+NEED_GOOGLE = "Sign in with Google to change Drive files."
+RELOGIN = "Changing Drive files needs a new permission: sign out once and sign in with Google again."
+NO_RIGHTS = "Google refused: you do not have permission to do this on the file (it may belong to someone else)."
 MESSAGES = {
-    "stale": "Card ke baad file badal gayi thi; kuch nahi badla. Naya preview banao.",
-    "expired": "Ye card 15 minute purana ho gaya; kuch nahi badla. Naya preview banao.",
-    "rejected": "User ne ye badlaav cancel kiya. Ise dobara mat chalao.",
-    "missing": "Ye plan nahi mila. Pehle mydrive_change_preview chalao.",
-    "unknown": "Beech mein connection toota; kya hua pakka nahi pata. Drive changes page dekho.",
+    "stale": "The file changed after the card was made; nothing was changed. Make a new preview.",
+    "expired": "This card is more than 15 minutes old; nothing was changed. Make a new preview.",
+    "rejected": "The user cancelled this change. Do not run it again.",
+    "missing": "Plan not found. Run mydrive_change_preview first.",
+    "unknown": "The connection dropped midway; the outcome is unclear. Check the Drive changes page.",
 }
 
 
@@ -91,9 +91,9 @@ def _explain(e: HttpError) -> str:
     if e.status in (403, 404):
         return NO_RIGHTS
     if e.status == 429:
-        return "Google abhi busy hai (bahut saari requests). Thodi der baad dobara try karo."
+        return "Google is busy right now (too many requests). Please try again shortly."
     log.warning("Google error %s: %s", e.status, e.detail)
-    return f"Google ne mana kiya ({e.status}): {google_login.google_reason(e.detail)}"
+    return f"Google refused ({e.status}): {google_login.google_reason(e.detail)}"
 
 
 def can_edit(email: str) -> str | None:
@@ -182,12 +182,12 @@ def _action(email: str, a: dict) -> dict:
     kind = str(a.get("action") or "").strip()
     if kind not in ACTIONS:
         return {"need": ("action", list(ACTIONS),
-                         f"'{kind}' nahi hota. Pakka delete kabhi nahi hota; hatana ho to 'trash'.")}
+                         f"'{kind}' is not supported. Files are never deleted for good; use 'trash' to remove one.")}
     f, options, reason = _find(email, a.get("file"), trashed=kind == "restore")
     if f is None:
-        where = "Trash mein" if kind == "restore" else "Drive mein"
-        return {"need": (reason, options, f"'{a.get('file') or ''}' {where} nahi mili" if not options else
-                         f"'{a.get('file')}' naam ki kai files mili; id do")}
+        where = "in Trash" if kind == "restore" else "in Drive"
+        return {"need": (reason, options, f"'{a.get('file') or ''}' not found {where}" if not options else
+                         f"Several files are named '{a.get('file')}'; give the id")}
     caps = f.get("capabilities") or {}
     row = {"file_id": f["id"], "file": f["name"], "kind": KIND.get(f.get("mimeType"), "File"), "action": kind,
            "label": LABELS[kind], "link": f.get("webViewLink", ""), "state": _state(f)}
@@ -196,30 +196,30 @@ def _action(email: str, a: dict) -> dict:
     if kind == "rename":
         new = (_text(a, "new_name", MAX_NAME) or "").strip()
         if not new or new == f["name"]:
-            return {"need": ("new_name", [], f"'{f['name']}' ka naya naam do (1-{MAX_NAME} akshar)")}
+            return {"need": ("new_name", [], f"Give a new name for '{f['name']}' (1-{MAX_NAME} characters)")}
         if not caps.get("canRename", True):
             return no_rights
         return {**row, "before": f["name"], "after": new}
     if kind == "move":
         to, options, reason = _find(email, a.get("folder"), folder=True)
         if to is None:
-            return {"need": (reason, options, f"Folder '{a.get('folder') or ''}' nahi mila" if not options else
-                             "Is naam ke kai folders mile; id do")}
+            return {"need": (reason, options, f"Folder '{a.get('folder') or ''}' not found" if not options else
+                             "Several folders have this name; give the id")}
         if to.get("mimeType", FOLDER) != FOLDER:
-            return {"need": ("folder_none", [], f"'{to['name']}' folder nahi hai")}
+            return {"need": ("folder_none", [], f"'{to['name']}' is not a folder")}
         parents = f.get("parents") or []
         if to["id"] in parents:
-            return {"need": ("same_folder", [], f"'{f['name']}' pehle se '{to['name']}' mein hai")}
+            return {"need": ("same_folder", [], f"'{f['name']}' is already in '{to['name']}'")}
         if not (to.get("capabilities") or {}).get("canAddChildren", True):
             return no_rights
         return {**row, "before": _folder_names(email, parents), "after": to["name"], "to_folder": to["id"],
                 "from_parents": parents}
     if kind == "trash":
         if f.get("trashed"):
-            return {"need": ("already", [], f"'{f['name']}' pehle se Trash mein hai")}
+            return {"need": ("already", [], f"'{f['name']}' is already in Trash")}
         if not caps.get("canTrash", True):
             return no_rights
-        return {**row, "before": "Drive mein", "after": "Trash (30 din tak wapas aa sakti hai)"}
+        return {**row, "before": "In Drive", "after": "Trash (can be restored for 30 days)"}
     if kind == "restore":
         if not caps.get("canUntrash", True):
             return no_rights
@@ -227,7 +227,7 @@ def _action(email: str, a: dict) -> dict:
 
     # Google Docs: text only, tied to the Doc's revision when the card was made
     if f.get("mimeType") != GDOC:
-        return {"need": ("not_a_doc", [], f"'{f['name']}' Google Doc nahi hai; iska content nahi badal sakte")}
+        return {"need": ("not_a_doc", [], f"'{f['name']}' is not a Google Doc; its content cannot be changed")}
     if not caps.get("canEdit", True):
         return no_rights
     revision = _http(email, "GET", f"{DOCS}/documents/{f['id']}", params={"fields": "revisionId"})["revisionId"]
@@ -238,11 +238,11 @@ def _action(email: str, a: dict) -> dict:
         return {**row, "before": "(Doc ka end)", "after": text, "revision": revision}
     find, replace = _text(a, "find", MAX_FIND), str(a.get("replace") or "")
     if find is None or len(replace) > MAX_TEXT:
-        return {"need": ("text", [], "Kaunsa text dhoondhna hai aur kya likhna hai, dono do")}
+        return {"need": ("text", [], "Give both the text to find and the text to write")}
     body = _http(email, "GET", f"{DRIVE}/files/{f['id']}/export", params={"mimeType": "text/plain"}, raw=True)
     count = body.count(find)
     if not count:
-        return {"need": ("text_not_found", [], f"'{f['name']}' mein '{find}' nahi mila")}
+        return {"need": ("text_not_found", [], f"'{find}' not found in '{f['name']}'")}
     return {**row, "before": find, "after": replace, "count": count, "revision": revision}
 
 
@@ -256,9 +256,9 @@ def preview(args: dict, email: str) -> dict:
         return {"status": "not_allowed", "message": refused, "steps": [refused]}
     actions = args.get("actions")
     if not isinstance(actions, list) or not actions:
-        return _need("actions_none", [], ["Koi kaam nahi diya"])
+        return _need("actions_none", [], ["No actions given"])
     if len(actions) > MAX_ACTIONS:
-        return _need("too_many", [], [f"Ek card mein {MAX_ACTIONS} se zyada kaam nahi; hisson mein karo"])
+        return _need("too_many", [], [f"At most {MAX_ACTIONS} actions per card; split the work"])
     rows, steps = [], []
     try:
         for a in actions:
@@ -280,8 +280,8 @@ def preview(args: dict, email: str) -> dict:
                   "receipt) VALUES (%s,%s,%s,%s,'pending',%s,%s,NULL)",
                   (plan_id, run.get("run_id", ""), email, json.dumps(rows, ensure_ascii=False), now, now + PLAN_TTL))
     return {"status": "ready", "plan_id": plan_id, "actions": [public(r) for r in rows], "count": len(rows),
-            "steps": steps + [f"Card taiyaar: {len(rows)} kaam"],
-            "next": "Ab mydrive_change_apply ko ye plan_id do; user card dekh ke approve karega."}
+            "steps": steps + [f"Card ready: {len(rows)} actions"],
+            "next": "Now pass this plan_id to mydrive_change_apply; the user approves it on the card."}
 
 
 def _plan(plan_id: str, email: str | None) -> dict | None:
@@ -392,21 +392,21 @@ def apply(args: dict, email: str) -> dict:
                       "RETURNING plan_id", (plan_id,)):
         return _ended(_plan(plan_id, email))  # a double click got here first
 
-    rows, steps = p["actions"], ["Approve hua"]
+    rows, steps = p["actions"], ["Approved"]
 
     def finish(status: str, message: str, done: int, more: list[str]) -> dict:
         receipt = {"status": status, "message": message, "plan_id": plan_id, "done": done, "steps": steps + more,
-                   "undo": "Galat laga to Drive changes page se Undo karo." if done else ""}
+                   "undo": "If this looks wrong, Undo it from the Drive changes page." if done else ""}
         _set_status(plan_id, status, receipt)
         return receipt
 
     try:
         for row in rows:
             if row["action"] not in DOC_ACTIONS and _state(_get_file(email, row["file_id"]) or {}) != row["state"]:
-                return finish("stale", MESSAGES["stale"], 0, [f"'{row['file']}' card ke baad badli"])
+                return finish("stale", MESSAGES["stale"], 0, [f"'{row['file']}' changed after the card was made"])
     except HttpError as e:
         return finish("failed", _explain(e), 0, [_explain(e)])
-    steps.append("Dobara check: files nahi badli")
+    steps.append("Checked again: files unchanged")
 
     done = 0
     for i, row in enumerate(rows):
@@ -417,7 +417,7 @@ def apply(args: dict, email: str) -> dict:
             msg = MESSAGES["stale"] if stale else _explain(e)
             if not done:
                 return finish("stale" if stale else "failed", msg, 0, [f"'{row['file']}': {msg}"])
-            return finish("partial", f"{done} of {len(rows)} kaam hue, phir ruk gaya: {msg}", done,
+            return finish("partial", f"{done} of {len(rows)} actions done, then stopped: {msg}", done,
                           [f"'{row['file']}': {msg}"])
         except (requests.RequestException, ToolInputError) as e:
             if row["action"] in DOC_ACTIONS or not _reached(_get_file(email, row["file_id"]), row):
@@ -428,7 +428,7 @@ def apply(args: dict, email: str) -> dict:
         _log(plan_id, email, i, row, result)
         done += 1
         n = result.get("occurrences")
-        steps.append(f"{row['label']}: {row['file']}" + (f" ({n} jagah)" if n is not None else ""))
+        steps.append(f"{row['label']}: {row['file']}" + (f" ({n} places)" if n is not None else ""))
     return finish("applied", f"{done} kaam ho gaye", done, [])
 
 
@@ -437,16 +437,16 @@ def apply(args: dict, email: str) -> dict:
 def undo(plan_id: str, email: str, any_user: bool = False) -> dict:
     p = _plan(plan_id, None if any_user else email)
     if not p:
-        return {"status": "missing", "message": "Ye badlaav nahi mila.", "steps": []}
+        return {"status": "missing", "message": "Change not found.", "steps": []}
     owner = p["user_email"]
     done = store.rows("SELECT * FROM drive_changes WHERE plan_id=%s ORDER BY id DESC", (plan_id,))
     if not done:
-        return {"status": "not_applied", "message": "Is plan se kuch badla hi nahi.", "steps": []}
+        return {"status": "not_applied", "message": "Nothing was changed by this plan.", "steps": []}
     if any(r["undone_at"] for r in done):
-        return {"status": "already_undone", "message": "Ye badlaav pehle hi Undo ho chuka hai.", "steps": []}
+        return {"status": "already_undone", "message": "This change has already been undone.", "steps": []}
     docs = [r for r in done if r["action"] in DOC_ACTIONS]
     files = [r for r in done if r["action"] not in DOC_ACTIONS]
-    doc_note = [f"'{r['file_name']}' (Doc) ka text Google Docs mein File > Version history se wapas karo"
+    doc_note = [f"Restore the text of '{r['file_name']}' (Doc) from File > Version history in Google Docs"
                 for r in docs]
     if not files:
         return {"status": "not_undoable", "message": "; ".join(doc_note), "steps": doc_note,
@@ -455,7 +455,7 @@ def undo(plan_id: str, email: str, any_user: bool = False) -> dict:
     for r in files:
         row = json.loads(r["detail"])
         if not _reached(_get_file(owner, row["file_id"]), row):
-            skipped.append(f"'{row['file']}' baad mein kisi ne badli; Undo nahi kiya")
+            skipped.append(f"'{row['file']}' was changed by someone later; not undone")
             continue
         try:
             _do(owner, row, undo=True)
@@ -463,7 +463,7 @@ def undo(plan_id: str, email: str, any_user: bool = False) -> dict:
             skipped.append(f"'{row['file']}': {_explain(e)}")
             continue
         store.execute("UPDATE drive_changes SET undone_at=%s WHERE id=%s", (time.time(), r["id"]))
-        undone.append(f"Wapas: {row['label']} ({row['file']})")
+        undone.append(f"Reverted: {row['label']} ({row['file']})")
     if not undone:
         return {"status": "stale", "message": "; ".join(skipped), "steps": skipped + doc_note}
     return {"status": "applied", "undone": len(undone), "steps": undone + skipped + doc_note}

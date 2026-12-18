@@ -402,7 +402,7 @@ def test_start_uses_open_tab_when_its_site_is_approved(agent):
     ev = run(agent, tab=TAB)
     assert chrome.calls[0][0] == "start" and chrome.calls[0][1]["tab"] == 5
     card = next(e for e in ev if e["type"] == "approval_required")
-    assert "khule tab" in card["summary"] and "seller.indiamart.com" in card["summary"]
+    assert "your open tab" in card["summary"] and "seller.indiamart.com" in card["summary"]
 
 
 def test_start_ignores_tab_of_another_site(agent):

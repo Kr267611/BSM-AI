@@ -21,13 +21,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 WEB_URL = os.environ.get("BSM_WEB_URL", "https://bsm-ai-rho.vercel.app").rstrip("/")
 API_URL = os.environ.get("BSM_API_URL", "https://bsm-ai.onrender.com").rstrip("/")
-UNREACHABLE = "BSM AI tak nahi pahunche. Internet check karke dobara koshish karo."
+UNREACHABLE = "Could not reach BSM AI. Check the internet connection and try again."
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>BSM AI</title>
 <body style="font-family:Segoe UI,sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:90vh">
 <p style="font-size:18px">{text}</p></body>"""
-DONE_TEXT = "Ho gaya. BSM AI app mein wapas jao, ye tab band kar sakte ho."
-CANCEL_TEXT = "Jodna cancel hua. Ye tab band kar sakte ho."
+DONE_TEXT = "Done. Go back to the BSM AI app; you can close this tab."
+CANCEL_TEXT = "Connecting was cancelled. You can close this tab."
 
 
 class PairingError(Exception):
@@ -104,7 +104,7 @@ def exchange(code: str, verifier: str) -> dict:
             detail = json.loads(e.read()).get("detail")
         except (ValueError, AttributeError, OSError):
             detail = None
-        raise PairingError(detail if isinstance(detail, str) else f"BSM AI ne mana kiya ({e.code}).")
+        raise PairingError(detail if isinstance(detail, str) else f"BSM AI refused the request ({e.code}).")
     except (urllib.error.URLError, OSError, ValueError):
         raise PairingError(UNREACHABLE)
 

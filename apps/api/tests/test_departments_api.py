@@ -72,7 +72,7 @@ def test_create_and_list_departments(api):
 def test_preview_bad_sheet_400(api):
     h = H(ADMIN)
     r = api.post("/api/departments/systems/preview", json={"spreadsheet_id": "PLAIN", "source": "shared"}, headers=h)
-    assert r.status_code == 400 and "Stage blocks nahi mile" in r.json()["detail"]
+    assert r.status_code == 400 and "No stage blocks found" in r.json()["detail"]
     r = api.post("/api/departments/systems/preview", json={"spreadsheet_id": "BAD", "source": "shared"}, headers=h)
     assert r.status_code == 400 and "shared BSM AI folder" in r.json()["detail"]
 

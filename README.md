@@ -1,100 +1,105 @@
 # BSM AI — Business Agent
 
-Bhaskar Silk Mills ka AI business agent. Log Hinglish mein sawaal puchhte hain; agent khud ERP / FMS data (SQL), company documents aur WhatsApp tools se jawab nikaalta hai. Har jawab ke saath steps dikhte hain (kaunsi query chali, kitni rows padhi, kaunsa model, kitna kharcha), aur kuch bhi bhejne se pehle approval leta hai.
+The AI business agent for Bhaskar Silk Mills. Staff ask questions in English, Hindi or Hinglish; the agent answers in
+the same language from ERP / FMS data (SQL), company documents and WhatsApp tools. Every answer shows its steps (which
+query ran, how many rows were read, which model, what it cost), and it asks for approval before sending anything.
 
-Ek se zyada AI models (Claude Opus 5.5 main, saath mein Sonnet, Haiku, xAI Grok, OpenAI, Gemini) ek router ke peeche chalte hain. Details: [docs/MODEL-PLAN.md](docs/MODEL-PLAN.md).
+Several AI models (Claude Opus 5.5 as the main one, plus Sonnet, Haiku, xAI Grok, OpenAI, Gemini) run behind a router.
+Details: [docs/MODEL-PLAN.md](docs/MODEL-PLAN.md). The whole system for a new developer: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Folder
+## Folders
 
 ```
 apps/
   api/   FastAPI + agent orchestrator (Python)
-    app/llm/        providers: anthropic, openai + xai (Grok), gemini, demo (bina key)
-    app/router.py   sawaal ka type -> tier -> model
-    app/orchestrator.py  agent loop: LLM -> tools -> approval -> jawab (SSE events)
+    app/llm/        providers: anthropic, openai + xai (Grok), gemini, demo (no key)
+    app/router.py   question type -> tier -> model
+    app/orchestrator.py  agent loop: LLM -> tools -> approval -> answer (SSE events)
     app/tools.py    sql_list_tables, sql_describe, sql_query, docs_search, wa_send + MCP tools
-    app/mcp_hub.py  MCP client: Google Drive + Plugins page se jode servers
-    app/drive_sync.py  Drive docs -> search, chuni hui sheets -> warehouse.sheet_* tables
-    mcp_servers/gdrive.py  Google Drive / Sheets MCP server (sirf shared folder)
-    skills/*.md     built-in skills (kaam ke tareeke), jaise fms.md: Rahul Jain FMS method
-    app/db.py       Postgres pool + agent ke liye read-only SQL (sirf warehouse schema)
+    app/mcp_hub.py  MCP client: Google Drive + servers added on the Connectors page
+    app/drive_sync.py  Drive docs -> search, chosen sheets -> warehouse.sheet_* tables
+    mcp_servers/gdrive.py  Google Drive / Sheets MCP server (shared folder only)
+    skills/*.md     built-in skills (ways of working), e.g. fms.md: Rahul Jain FMS method
+    app/db.py       Postgres pool + read-only SQL for the agent (warehouse schema only)
     app/rag.py      documents: full-text + pgvector hybrid search
-    app/seed.py     sample warehouse (fake BSM data) jab tak asli ERP sync nahi juda
+    app/seed.py     sample warehouse (fake BSM data) until the real ERP sync is connected
     sample_docs/    sample SOP/policy documents
   web/   Next.js frontend
     /            chat + steps + approval cards (/?bot=fms = FMS Bot)
     /bots        bots: instructions, plugins, model
-    /skills      skills: likhe hue tareeke jo har model (Claude, Grok, Gemini) padhta hai
+    /skills      skills: written ways of working that every model (Claude, Grok, Gemini) reads
     /models      models & routing
-    /usage       budget aur kharcha
-    /plugins     connectors, Google Drive sheets, MCP server jodo
+    /usage       budget and spend
+    /plugins     connectors, Google Drive sheets, MCP servers
     /reports     scheduled reports + Business Watch alerts
     /memory      preferences + verified queries
     /artifacts   saved tables (CSV)
 docs/MODEL-PLAN.md
 ```
 
-## Chalana (Windows / PowerShell)
+## Run locally (Windows / PowerShell)
 
-Zaroorat: Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 20+.
+Needs: Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 20+.
 
-Database (Postgres 16 + pgvector), pehle terminal mein. Kuch install nahi karna; ye Python 3.12 pe chalta hai aur `DATABASE_URL` print karta hai:
+Database (Postgres 16 + pgvector) first, in its own terminal. Nothing to install; it runs on Python 3.12 and prints a
+`DATABASE_URL`:
 
 ```powershell
 cd apps/api; uv run --no-project --python 3.12 --with pgserver scripts/local_postgres.py
 ```
 
-Wo URL `apps/api/.env` mein `DATABASE_URL=` ke aage daalo. Phir backend (port 8000), doosre terminal mein:
+Put that URL after `DATABASE_URL=` in `apps/api/.env`. Then the backend (port 8000), in a second terminal:
 
 ```powershell
 cd apps/api; uv sync; uv run uvicorn app.main:app --port 8000 --reload
 ```
 
-Pehli baar chalne pe backend khud tables aur sample warehouse bana deta hai.
+On its first run the backend creates its tables and the sample warehouse.
 
-Frontend (port 3000), teesre terminal mein:
+Frontend (port 3000), in a third terminal:
 
 ```powershell
 cd apps/web; npm install; npm run dev
 ```
 
-Browser mein http://localhost:3000 kholo.
+Open http://localhost:3000 in the browser.
 
-Bina API key ke app **Demo mode** mein chalta hai: sample data pe asli SQL chalti hai, par "model" ek fixed script hai. Asli model ke liye `apps/api/.env.example` ko `apps/api/.env` mein copy karo aur kam se kam ek key bharo:
+Without an API key the app runs in **Demo mode**: real SQL runs on sample data, but the "model" is a fixed script. For a
+real model, copy `apps/api/.env.example` to `apps/api/.env` and fill in at least one key:
 
-- Claude (Opus 5.5 main model): `ANTHROPIC_API_KEY` (Claude Console se)
-- Grok: `XAI_API_KEY` (xAI console se), model `GROK_MODEL=grok-4.7`
+- Claude (Opus 5.5, the main model): `ANTHROPIC_API_KEY` (from the Claude Console)
+- Grok: `XAI_API_KEY` (from the xAI console), model `GROK_MODEL=grok-4.7`
 - OpenAI: `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`
 - Gemini: `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`
 
-Backend restart karo; Models page pe "Key mili" dikhega.
+Restart the backend; the Models page shows "Key found".
 
 ## Deploy
 
-Company ke Render (backend) + Vercel (frontend) account pe: [docs/DEPLOY.md](docs/DEPLOY.md). Server pe `APP_PASSWORD` zaroor set karo, warna login band rehta hai.
+On the company's Render (backend) + Vercel (frontend) accounts: [docs/DEPLOY.md](docs/DEPLOY.md). Always set
+`APP_PASSWORD` on the server, otherwise password sign-in stays off.
 
-## Abhi kya asli hai, kya demo
+## What is real and what is demo
 
-| Hissa | Halat |
+| Part | State |
 |---|---|
-| Multi-model providers + router + agent loop + approvals | Asli (key daalte hi) |
-| Database | Postgres + pgvector (Render); app data `public` mein, ERP data `warehouse` schema mein |
-| SQL tools (read-only) | Asli, par sample warehouse data pe |
-| Documents search | Keyword + pgvector hybrid; meaning wali search ke liye `GEMINI_API_KEY` ya `OPENAI_API_KEY` chahiye |
-| Google Drive (MCP) | Asli: shared folder ke Docs/PDF search mein, chuni hui sheets SQL table; sheet mein likhna approval ke baad. Key na ho to `GDRIVE_SAMPLE=1` se sample folder |
-| Bots | Asli: BSM Agent + FMS Bot; Bots page se naye bot (instructions, plugins, model) |
-| Skills | Asli: FMS skill (Rahul Jain method) built-in; Skills page se nayi likho. Agent zaroorat pe `skill_read` se padhta hai, har provider ke saath |
-| Doosre MCP servers | Plugins page se HTTPS URL jodo; read-only tools seedha, baaki approval se |
-| WhatsApp | Demo: outbox table mein save hota hai, bhejta nahi |
-| Reports / Business Watch | "Abhi chalao" se chalte hain; cron scheduler baaki |
-| Login | Ek shared password (`APP_PASSWORD`) |
-| Alag-alag user, roles, row-level security | Baaki |
+| Multi-model providers + router + agent loop + approvals | Real (as soon as a key is set) |
+| Database | Postgres + pgvector (Render); app data in `public`, ERP data in the `warehouse` schema |
+| SQL tools (read-only) | Real, but on sample warehouse data |
+| Document search | Keyword + pgvector hybrid; meaning-based search needs `GEMINI_API_KEY` or `OPENAI_API_KEY` |
+| Google Drive (MCP) | Real: shared-folder Docs/PDFs in search, chosen sheets as SQL tables; writing to a sheet after approval. Without a key, `GDRIVE_SAMPLE=1` uses a sample folder |
+| Bots | Real: BSM Agent + FMS Bot; new bots (instructions, plugins, model) from the Bots page |
+| Skills | Real: the FMS skill (Rahul Jain method) is built in; write new ones on the Skills page. The agent reads them with `skill_read` when needed, with every provider |
+| Other MCP servers | Add an HTTPS URL on the Connectors page; read-only tools run directly, the rest after approval |
+| WhatsApp | Demo: saved to the outbox table, not sent |
+| Reports / Business Watch | Run with "Run now"; the cron scheduler is still to do |
+| Windows app + PC control | Real: `apps/desktop` (installer on GitHub releases), `apps/pc_connector` |
 
-## Aage (plan ke 12 hafte ke hisaab se)
+## Next (following the 12-week plan)
 
-1. Decent ERP export → `warehouse` schema mein sync job (sample data hatao).
-2. 50 eval sawaal + expected answers; har change pe eval script.
-3. Master mapping table (doer/party IDs) taaki FMS doers ka WhatsApp number mile.
-4. Orchestrator ko LangGraph pe le jaana (checkpoints, resume after approval).
-5. WhatsApp Cloud API (utility templates) + follow-up engine, ElevenLabs voice, office PC connector.
-6. Langfuse tracing, alag-alag user + roles, rate limiting.
+1. Decent ERP export → sync job into the `warehouse` schema (remove the sample data).
+2. 50 eval questions + expected answers; an eval script on every change.
+3. A master mapping table (doer/party IDs) so FMS doers' WhatsApp numbers can be found.
+4. Move the orchestrator to LangGraph (checkpoints, resume after approval).
+5. WhatsApp Cloud API (utility templates) + follow-up engine.
+6. Langfuse tracing, rate limiting.

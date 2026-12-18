@@ -23,7 +23,7 @@ log = logging.getLogger("bsm.departments")
 WEEKS_KEPT = 8
 SETTINGS_KEY = "dept_settings"
 DEFAULT_SETTINGS = {"week_start": 0, "yellow": -10, "red": -25}
-LAYOUT_CHANGED = "Layout badal gaya, dobara confirm karo"
+LAYOUT_CHANGED = "The layout changed; please confirm again"
 SHEET_URL = "https://docs.google.com/spreadsheets/d/{}/edit"
 ROLL_OUT = "Roll out"  # only systems with this status are read and scored
 MAX_ROWS = 50_000
@@ -94,9 +94,9 @@ def save_settings(values: dict) -> dict:
     s = {"week_start": int(values.get("week_start", 0)), "yellow": float(values.get("yellow", -10)),
          "red": float(values.get("red", -25))}
     if not 0 <= s["week_start"] <= 6:
-        raise ValueError("Hafte ka pehla din 0 (Somvar) se 6 (Ravivar) tak ho sakta hai.")
+        raise ValueError("The first day of the week must be 0 (Monday) to 6 (Sunday).")
     if not s["red"] < s["yellow"] <= 0:
-        raise ValueError("Seema aisi ho: 0 >= peela > laal (jaise -10 aur -25).")
+        raise ValueError("Limits must be 0 >= yellow > red (for example -10 and -25).")
     s["yellow"], s["red"] = (int(v) if float(v).is_integer() else v for v in (s["yellow"], s["red"]))
     store.set_setting(SETTINGS_KEY, s)
     return s
@@ -111,16 +111,16 @@ def list_departments() -> list[dict]:
 def _department(dept_id: str) -> dict:
     r = db.rows("SELECT * FROM departments WHERE id=%s", (dept_id,))
     if not r:
-        raise KeyError("Department nahi mila")
+        raise KeyError("Department not found")
     return r[0]
 
 
 def add_department(name: str) -> dict:
     name = str(name or "").strip()
     if not name:
-        raise ValueError("Department ka naam do")
+        raise ValueError("Give the department a name")
     if any(d["name"].lower() == name.lower() for d in list_departments()):
-        raise ValueError(f"'{name}' department pehle se hai")
+        raise ValueError(f"The '{name}' department already exists")
     pos = (db.rows("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM departments")[0]["p"])
     d = {"id": _id(), "name": name, "position": pos}
     db.execute("INSERT INTO departments VALUES (%s,%s,%s)", (d["id"], d["name"], d["position"]))
@@ -132,7 +132,7 @@ def update_department(dept_id: str, name: str | None = None, position: int | Non
     if name is not None:
         name = name.strip()
         if not name:
-            raise ValueError("Department ka naam do")
+            raise ValueError("Give the department a name")
         db.execute("UPDATE departments SET name=%s WHERE id=%s", (name, dept_id))
         db.execute("UPDATE warehouse.dept_stage_jobs SET department=%s WHERE department_id=%s", (name, dept_id))
         db.execute("UPDATE warehouse.dept_weekly_scores SET department=%s WHERE department_id=%s", (name, dept_id))
@@ -156,7 +156,7 @@ def delete_department(dept_id: str) -> None:
 def _system(system_id: str) -> dict:
     r = db.rows("SELECT * FROM dept_systems WHERE id=%s", (system_id,))
     if not r:
-        raise KeyError("System nahi mila")
+        raise KeyError("System not found")
     return r[0]
 
 
@@ -169,13 +169,13 @@ def add_system(department_id: str, *, name: str, kind: str, added_by: str, sourc
         raise ValueError(str(e)) from e
     name = str(name or "").strip()
     if not name:
-        raise ValueError("System ka naam do")
+        raise ValueError("Give the system a name")
     if kind not in ("fms", "link"):
         raise ValueError("kind 'fms' ya 'link' ho")
     if source not in ("shared", "mine"):
         raise ValueError("source 'shared' ya 'mine' ho")
     if kind == "fms" and not (spreadsheet_id and layout and layout.get("stages")):
-        raise ValueError("FMS ke liye sheet aur uske stages (preview se) chahiye")
+        raise ValueError("An FMS needs a sheet and its stages (from the preview)")
     if kind == "link" and not (link or spreadsheet_id):
         raise ValueError("Link do")
     s = {"id": _id(), "department_id": department_id, "name": name, "kind": kind, "source": source,
@@ -197,10 +197,10 @@ def import_systems(rows: list[dict], added_by: str) -> dict:
     for i, r in enumerate(rows, start=2):
         dept, name = str(r.get("department") or "").strip(), str(r.get("system") or "").strip()
         if not name:
-            skipped.append({"row": i, "reason": "System ka naam nahi"})
+            skipped.append({"row": i, "reason": "No system name"})
             continue
         if not dept:
-            skipped.append({"row": i, "reason": "Department ka naam nahi"})
+            skipped.append({"row": i, "reason": "No department name"})
             continue
         d = depts.get(dept.lower()) or add_department(dept)
         depts[dept.lower()] = d
@@ -216,7 +216,7 @@ def import_systems(rows: list[dict], added_by: str) -> dict:
             updated += 1
             continue
         if not link:
-            skipped.append({"row": i, "reason": "Link nahi"})
+            skipped.append({"row": i, "reason": "No link"})
             continue
         add_system(d["id"], name=name, kind="link", added_by=added_by, spreadsheet_id=sid, link=link,
                    format=fmt, status=status or ROLL_OUT)
@@ -230,7 +230,7 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
     if source not in ("shared", "mine"):
         raise ValueError("source 'shared' ya 'mine' ho")
     if not (spreadsheet_id and layout and layout.get("stages")):
-        raise ValueError("FMS ke liye sheet aur uske stages (preview se) chahiye")
+        raise ValueError("An FMS needs a sheet and its stages (from the preview)")
     link = s["link"] if s["link"] and spreadsheet_id == s["spreadsheet_id"] else SHEET_URL.format(spreadsheet_id)
     db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, "
                "last_error='' WHERE id=%s", (source, spreadsheet_id, tab or "", link, json.dumps(layout), system_id))
@@ -272,7 +272,7 @@ async def redraft_skill(system_id: str) -> dict:
     """Write the system's skill again from its sheet, replacing an edited copy (the admin asked for it)."""
     s = _system(system_id)
     if not s["layout"]:
-        raise ValueError("Pehle is system ki sheet aur stages pakke karo")
+        raise ValueError("Confirm this system's sheet and stages first")
     values = await READER(s)
     rules = await _rules(s)
     db.execute("UPDATE skills SET edited=0 WHERE id=%s", (skill_id(system_id),))
@@ -289,7 +289,7 @@ def save_system_skill(system_id: str, values: list[list], rules: list[dict] | No
     dept = _department(s["department_id"])["name"]
     sid = skill_id(system_id)
     content = fms_skill.draft(s["name"], dept, s["tab"], json.loads(s["layout"]), values, rules=rules)
-    desc = f"{s['name']} ({dept}): stages, doers aur score kaise nikle"[:300]
+    desc = f"{s['name']} ({dept}): stages, doers and how the score is worked out"[:300]
     cur = db.rows("SELECT edited FROM skills WHERE id=%s", (sid,))
     if not cur:
         db.execute("INSERT INTO skills VALUES (%s,%s,%s,%s,NULL,0,'',0,%s)",
@@ -423,7 +423,7 @@ def _resolve_doer(sheet_id: str, doer: str) -> str:
         return doer
     saved = db.rows("SELECT doer FROM dept_doer_alias WHERE alias=%s LIMIT 1", (sheet_id,))
     if not saved:
-        raise ValueError("Doer ka naam do, jaise FMS sheet mein likha hai (pehli baar ke baad yaad rahega)")
+        raise ValueError("Give the doer's name as written in the FMS sheet (remembered after the first time)")
     return saved[0]["doer"]
 
 
@@ -523,7 +523,7 @@ async def set_master(link: str, tab: str, source: str, email: str) -> dict:
     m = _SHEET_ID.search(link)
     sid = m[1] if m else (link if _RAW_ID.fullmatch(link) else "")
     if not sid:
-        raise ValueError("System list ki Google Sheet ka link do")
+        raise ValueError("Give the link to the system list's Google Sheet")
     if source not in ("shared", "mine"):
         raise ValueError("source 'shared' ya 'mine' ho")
     _save_master({"spreadsheet_id": sid, "tab": (tab or "").strip() or MASTER_TAB, "source": source,
@@ -656,7 +656,7 @@ async def propose(system_id: str) -> dict:
             db.execute("UPDATE dept_systems SET proposal=%s, added_by=%s WHERE id=%s", (json.dumps(p), who, system_id))
             return p
         break  # the sheet opened but no tab had stage blocks: no need to try the other place
-    msg = next((e for e in errors if "Stage blocks" in e), errors[-1] if errors else "Sheet mein FMS tab nahi mila")
+    msg = next((e for e in errors if "Stage blocks" in e), errors[-1] if errors else "No FMS tab found in the sheet")
     p = {"error": msg[:300], "at": time.time()}
     db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(p), system_id))
     return p
@@ -681,7 +681,7 @@ async def accept(system_id: str) -> dict:
     s = _system(system_id)
     p = json.loads(s["proposal"]) if s["proposal"] else {}
     if not p.get("layout"):
-        raise ValueError("Is system ke stages abhi mile nahi. Pehle 'Stages dhoondo' chalao ya khud setup karo.")
+        raise ValueError("No stages found for this system yet. Run 'Find stages' first, or set it up manually.")
     return await setup_system(system_id, source=p["source"], spreadsheet_id=s["spreadsheet_id"], tab=p["tab"],
                               layout=p["layout"])
 

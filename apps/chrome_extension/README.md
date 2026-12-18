@@ -1,32 +1,33 @@
 # BSM AI Chrome extension
 
-BSM AI ka chat Chrome ke side panel mein, Claude in Chrome jaisa. Aap jis tab pe ho, BSM AI usi pe kaam karta hai (approval ke baad).
+BSM AI chat in Chrome's side panel, like Claude in Chrome. BSM AI works on the tab you are on (after your approval).
 
-## Lagana (ek baar)
+## Install (once)
 
-1. BSM AI website → **Connectors** → **Chrome** → "Extension download karo" (zip). Zip ko kisi folder mein kholo.
-2. Chrome mein `chrome://extensions` kholo → upar right **Developer mode** on → **Load unpacked** → wo folder chuno.
-3. BSM AI website pe normal tab mein ek baar login karo.
-4. Toolbar mein **B** icon (ya puzzle icon → BSM AI) dabao: right side mein chat khulega.
-5. Panel mein ⚙ → Connectors page se **Chrome jodo** wali key paste karo → **Save karke jodo**. Upar "Juda hua" dikhe to tayyar.
-   Admin ka "Chrome control" switch on hona chahiye.
+1. On the BSM AI website, go to **Connectors** → **Chrome** → "Download the extension" (zip). Unzip it into a folder.
+2. In Chrome open `chrome://extensions` → turn on **Developer mode** (top right) → **Load unpacked** → choose that folder.
+3. Sign in to the BSM AI website once in a normal tab.
+4. Click the **B** icon in the toolbar (or the puzzle icon → BSM AI): the chat opens on the right.
+5. In the panel click ⚙ → paste the key from **Connect Chrome** on the Connectors page → **Save and connect**. When the top
+   says "Connected", you are ready. An admin must turn on the "Chrome control" switch.
 
-## Chalana
+## Use
 
-- Kisi bhi page pe panel kholo aur poochho, jaise "is page pe kya likha hai" ya "is form mein party ka naam bharo".
-- Approval card pe site dikhegi; approve karne ke baad BSM AI usi khule tab mein kaam karta hai.
-- Panel mein login na dikhe to website pe normal tab mein login karke panel ka ⟳ dabao.
+- Open the panel on any page and ask, for example "what does this page say" or "fill the party name in this form".
+- The approval card shows the site; after you approve, BSM AI works in that same open tab.
+- If the panel shows no sign-in, sign in to the website in a normal tab and click ⟳ in the panel.
 
-Microsoft Edge mein bhi `edge://extensions` se isi tarah lagta hai.
+It installs the same way in Microsoft Edge from `edge://extensions`.
 
-## Suraksha
+## Safety
 
-- AI sirf session ka tab chalata hai: aapka khula tab (jab panel se poocha aur uski site approve ki), warna apna "BSM AI" tab.
-- Bank, payment ya account page khula ho to uska address BSM AI ko bheja hi nahi jaata.
-- Har sawaal pe pehle approval card (plan + sites); har Send/Submit/Pay/Delete/Save se pehle alag card.
-- Password, OTP, PIN, card number ke field mein kabhi type nahi karta.
-- BSM AI site, Google account pages, bank aur payment sites pe kaam nahi karta.
-- Page pe upar ki neeli patti ya panel ka **Stop** turant rokta hai.
+- The AI uses only the session's tab: your open tab (when you asked from the panel and approved its site), otherwise its
+  own "BSM AI" tab.
+- The address of an open banking, payment or account page is never sent to BSM AI.
+- Every request needs an approval card first (plan + sites); every Send/Submit/Pay/Delete/Save needs a separate card.
+- It never types into password, OTP, PIN or card number fields.
+- It does not work on the BSM AI site, Google account pages, or banking and payment sites.
+- The blue bar at the top of the page, or **Stop** in the panel, stops it at once.
 
 ## Tests
 

@@ -153,7 +153,7 @@ async def prompt_section(sheets: list[dict] | None, email: str = "") -> str:
 async def sheet_total(args: dict) -> dict:
     sid = str(args.get("spreadsheet_id", "")).strip()
     if not _ID.fullmatch(sid):
-        raise ToolInputError("spreadsheet_id galat hai: jodi hui sheet ka id do")
+        raise ToolInputError("spreadsheet_id is wrong: give the id of an attached sheet")
     read = {"spreadsheet_id": sid, "max_rows": TOTAL_ROWS, "header_row": max(1, int(args.get("header_row") or 1))}
     if args.get("tab"):
         read["tab"] = str(args["tab"])

@@ -317,7 +317,7 @@ def test_undo_endpoint_requires_connected_drive(client, monkeypatch):
     P = pw_headers(client)
     _, plan_id = _sheet_change(monkeypatch, "")
     r = client.post(f"/api/sheet-changes/{plan_id}/undo", headers=P)
-    assert r.status_code == 403 and "Google se login" in r.json()["detail"]
+    assert r.status_code == 403 and "Sign in with Google" in r.json()["detail"]
     _forget_sheet("")
 
 

@@ -24,12 +24,12 @@ def parse(text: str) -> list[dict]:
         if header is None:
             header = [c.strip().lower() for c in row]
             if "department" not in header or "system" not in header:
-                raise ValueError("Pehli line mein column ke naam chahiye: Department, System, Format, Link, Status")
+                raise ValueError("The first line must hold the column names: Department, System, Format, Link, Status")
             continue
         cells = dict(zip(header, (c.strip() for c in row)))
         out.append({k: cells.get(k, "") for k in COLUMNS})
     if header is None:
-        raise ValueError("List khaali hai")
+        raise ValueError("The list is empty")
     return out
 
 

@@ -156,7 +156,7 @@ def test_overview_summary(sheets):
     assert ov["week"] == WEEK.isoformat()
     assert [c["name"] for c in ov["departments"]] == ["Production", "Store"]
     prod_card = ov["departments"][0]
-    assert prod_card["grade"] == ["red", "Kharab"] and prod_card["late_now"] == 2 and len(prod_card["history"]) == 4
+    assert prod_card["grade"] == ["red", "Poor"] and prod_card["late_now"] == 2 and len(prod_card["history"]) == 4
     assert [d["name"] for d in ov["summary"]["worst"]] == ["Production", "Store"]
     assert [(j["row_no"], j["delay_days"]) for j in ov["summary"]["stuck"]] == [(7, 6), (9, 5)]
     assert ov["summary"]["biggest_drop"] is None  # no earlier week had work

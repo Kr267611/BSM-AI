@@ -76,8 +76,8 @@ def test_import_skips_rows_without_system(clean):
     out = dp.import_systems([{"department": "QC", "system": " ", "format": "", "link": "", "status": ""},
                              {"department": "", "system": "Loose FMS", "format": "", "link": "", "status": ""}], ADMIN)
     assert out["new"] == 0
-    assert out["skipped"] == [{"row": 2, "reason": "System ka naam nahi"},
-                              {"row": 3, "reason": "Department ka naam nahi"}]
+    assert out["skipped"] == [{"row": 2, "reason": "No system name"},
+                              {"row": 3, "reason": "No department name"}]
 
 
 @pytest.mark.db

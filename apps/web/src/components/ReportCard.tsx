@@ -19,7 +19,7 @@ export function SheetProblem({ text }: { text: string }) {
       {text}{" "}
       {text.includes(RELOGIN_HINT) && (
         <a className="font-medium text-indigo underline" href={googleReloginUrl()}>
-          Google se login karo
+          Sign in with Google again
         </a>
       )}
     </p>
@@ -71,21 +71,21 @@ export function ReportCard({ turn, question }: { turn: Turn; question: string })
       <div className="mt-2.5 flex flex-wrap gap-2">
         <button className={chip} disabled={!!busy}
           onClick={() => run("csv", () => downloadAnswerCsv(turn.messageId!, step.id, `${title.replace(/[^\w\- ]+/g, "").trim() || "report"}.csv`))}>
-          <Download size={14} className="text-indigo" /> {busy === "csv" ? "Ban rahi hai…" : "CSV"}
+          <Download size={14} className="text-indigo" /> {busy === "csv" ? "Creating…" : "CSV"}
         </button>
         {sheet ? (
           <OpenSheet sheet={sheet} />
         ) : (
           <button className={chip} disabled={!!busy}
             onClick={() => run("sheet", async () => setSheet(await post<SheetMade>("/api/exports/sheet", { message: turn.messageId, step: step.id, title })))}>
-            <FileSpreadsheet size={14} className="text-indigo" /> {busy === "sheet" ? "Sheet ban rahi hai…" : "Google Sheet"}
+            <FileSpreadsheet size={14} className="text-indigo" /> {busy === "sheet" ? "Creating sheet…" : "Google Sheet"}
           </button>
         )}
         <button className={chip} disabled={!!busy || !!saved}
           onClick={() => run("save", async () => {
             const r = await post<{ id: string }>("/api/artifacts", { title, columns: result.columns, rows: result.rows, sql: result.sql ?? "" });
             if (sheet) await patch(`/api/artifacts/${r.id}`, { sheet_url: sheet.url }).catch(() => {});
-            setSaved("Saved reports mein save ho gayi");
+            setSaved("Saved to Saved reports");
           })}>
           <Bookmark size={14} className="text-indigo" /> Save
         </button>
@@ -108,8 +108,8 @@ export function SheetCards({ turn }: { turn: Turn }) {
           <div className="min-w-0 flex-1">
             <p className="truncate text-[14px] font-medium">{s.title}</p>
             <p className="text-[12.5px] text-ink-3">
-              Aapki Google Drive mein
-              {s.tabs?.length ? `: ${s.tabs.map((t) => `${t.name} (${t.rows.toLocaleString("en-IN")} rows${t.truncated ? ", aadhi" : ""})`).join(", ")}` : ""}
+              In your Google Drive
+              {s.tabs?.length ? `: ${s.tabs.map((t) => `${t.name} (${t.rows.toLocaleString("en-IN")} rows${t.truncated ? ", partial" : ""})`).join(", ")}` : ""}
             </p>
           </div>
           <OpenSheet sheet={s} />
@@ -145,7 +145,7 @@ export function OpenInSheets({ file }: { file: AgentFile }) {
           }
         }}
       >
-        <FileSpreadsheet size={14} className="text-indigo" /> {busy ? "Khul rahi hai…" : "Open in Google Sheets"}
+        <FileSpreadsheet size={14} className="text-indigo" /> {busy ? "Opening…" : "Open in Google Sheets"}
       </button>
       {error && <SheetProblem text={error} />}
     </span>

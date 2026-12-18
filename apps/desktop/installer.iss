@@ -24,7 +24,7 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Tasks]
-Name: "desktopicon"; Description: "Desktop pe BSM AI ka icon banao"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
 
 [Files]
 Source: "build\dist\BSM AI\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -37,7 +37,7 @@ Name: "{userdesktop}\BSM AI"; Filename: "{app}\BSM AI.exe"; Tasks: desktopicon
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "BSM AI"; ValueData: """{app}\BSM AI.exe"" --tray"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\BSM AI.exe"; Description: "BSM AI abhi kholo"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\BSM AI.exe"; Description: "Open BSM AI now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ""BSM AI.exe"""; Flags: runhidden; RunOnceId: "StopBsmAi"

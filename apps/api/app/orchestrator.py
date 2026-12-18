@@ -40,9 +40,9 @@ Dates are DATE: aaj = CURRENT_DATE; din ka farak = CURRENT_DATE - due_date (inte
 Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 
 
-CLAUDE_ONLY_REFUSED = "Office PC ka kaam sirf Claude model pe hota hai. Model chooser me Claude chuno."
+CLAUDE_ONLY_REFUSED = "PC work runs only on Claude models. Choose a Claude model in the model picker."
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."  # exact text the API expects
-NO_SCREEN = "Screen control chalu nahi hai: pehle office PC ka screen_control tool chalao (user approval dega)."
+NO_SCREEN = "Screen control is not running: run the PC's screen_control tool first (the user approves it)."
 CLAUDE_ONLY_NOTE = ("\n\nOffice PC (company ke computer ki files/kaam) is model pe band hai: wo sirf Claude model pe chalta hai. "
                     "User office PC ki file ya kaam maange to bolo: model chooser me Claude chuno.")
 
@@ -148,27 +148,30 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
     if chrome_line:
         return chrome_line
     if name == "sheet_edit_apply" and card:
-        return f"Google Sheet '{card['spreadsheet']}' › {card['tab']} mein {card['count']} badlaav honge"
+        return f"{card['count']} changes to Google Sheet '{card['spreadsheet']}' › {card['tab']}"
     if name == "mydrive_sheet_edit_apply" and card:
-        return f"Aapki Google Sheet '{card['spreadsheet']}' › {card['tab']} mein {card['count']} badlaav honge"
+        return f"{card['count']} changes to your Google Sheet '{card['spreadsheet']}' › {card['tab']}"
     if name == "mydrive_change_apply" and card:
-        return f"Aapki Google Drive mein {card['count']} file badlaav honge"
+        return f"{card['count']} file changes in your Google Drive"
     if name == "wa_send":
         to = args.get("to") or []
-        return f"WhatsApp message {len(to)} logon ko jaayega: {', '.join(map(str, to[:6]))}"
+        return f"WhatsApp message to {len(to)} {'person' if len(to) == 1 else 'people'}: {', '.join(map(str, to[:6]))}"
     if name.startswith("pc_") and name.endswith("__screen_control"):
         device_id = name[3:].split("__")[0]
         pc = office_pc.device_name(device_id)
-        where = "aapke PC" if office_pc.owner_of(device_id) else "office PC"
-        return f"BSM AI {where} '{pc}' ki screen chalayega (mouse aur keyboard). Plan: {args.get('plan', '')}"
+        where = "your PC" if office_pc.owner_of(device_id) else "the office PC"
+        return f"BSM AI will use the screen of {where} '{pc}' (mouse and keyboard). Plan: {args.get('plan', '')}"
+    if name.startswith("pc_") and name.endswith("__open_url"):
+        pc = office_pc.device_name(name[3:].split("__")[0])
+        return f"BSM AI will open this website in the browser on '{pc}': {args.get('url', '')}"
     if name == "gdrive__sheet_update_cells":
-        return f"Google Sheet mein {args.get('range')} badlega: {args.get('values')}"
+        return f"Google Sheet {args.get('range')} will change to: {args.get('values')}"
     if name == "gdrive__sheet_append_row":
-        return f"Google Sheet ke tab '{args.get('tab')}' mein nayi row judegi: {args.get('values')}"
+        return f"A new row will be added to Google Sheet tab '{args.get('tab')}': {args.get('values')}"
     server, _, tool = name.partition("__")
     if tool and server in mcp_hub.SERVERS:
-        return f"{mcp_hub.SERVERS[server].name}: '{tool}' chalega (ye kuch badal sakta hai)"
-    return f"{name} chalega"
+        return f"{mcp_hub.SERVERS[server].name}: '{tool}' will run (it may change something)"
+    return f"{name} will run"
 
 
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
@@ -226,7 +229,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         tried.add(nxt["id"])
         return nxt, {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
                      "model": nxt["id"], "model_label": nxt["label"], "provider": nxt["provider"],
-                     "reason": f"{model['label']} ne jawab nahi diya ({why}), isliye {nxt['label']} ne sambhala",
+                     "reason": f"{model['label']} did not answer ({why}), so {nxt['label']} took over",
                      "bot": bot["id"], "bot_name": bot["name"]}
 
     while True:
@@ -237,13 +240,13 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         time_limit = SCREEN_MAX_SECONDS if long_run else MAX_SECONDS
         cost_limit = SCREEN_MAX_COST_INR if long_run else MAX_COST_INR_PER_RUN
         if steps >= step_limit:
-            final_text = f"Main {step_limit} steps ki limit tak pahunch gaya. Sawaal ko chhota karke dobara puchho."
+            final_text = f"I reached the limit of {step_limit} steps. Please ask a smaller question."
             break
         if time.monotonic() - started > time_limit:
-            final_text = f"Time limit ({time_limit / 60:.0f} minute) cross ho gayi. Sawaal ko chhota karke dobara puchho."
+            final_text = f"The time limit ({time_limit / 60:.0f} minutes) was reached. Please ask a smaller question."
             break
         if total_cost > cost_limit:
-            final_text = f"Is sawaal ka kharcha ₹{cost_limit:.0f} ki limit cross kar gaya, isliye ruk gaya."
+            final_text = f"This question went over the ₹{cost_limit:.0f} cost limit, so it stopped."
             break
 
         steps += 1
@@ -263,20 +266,20 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
             res = await asyncio.wait_for(provider.complete(model["id"], system, history, specs, effort=effort, **extra),
                                          timeout=wait)
         except asyncio.TimeoutError:
-            why = f"{wait:.0f} second mein jawab nahi aaya"
+            why = f"no answer within {wait:.0f} seconds"
         except LLMError as e:
             why = str(e).rstrip(".")
         except Exception as e:  # an error the provider did not expect must not stop the question either
             print(f"MODEL-FAIL {model['id']}: {type(e).__name__}: {e}", flush=True)
             why = f"{type(e).__name__}: {str(e)[:150]}"
         if why and on_screen:  # another model can't carry on a screen session: stop here
-            final_text = f"Claude ne jawab nahi diya ({why}), isliye screen control yahin rok diya. Dobara poochho."
+            final_text = f"Claude did not answer ({why}), so screen control stopped here. Please ask again."
             break
         if why:
             nxt, ev = hand_over(why)
             if nxt is None:
-                yield {"type": "error", "message": "Abhi koi bhi model jawab nahi de paaya. Try kiye: " + "; ".join(failed)
-                       + ". Ek minute baad dobara puchho."}
+                yield {"type": "error", "message": "No model could answer right now. Tried: " + "; ".join(failed)
+                       + ". Please ask again in a minute."}
                 if history and history[-1].get("role") == "user":
                     history.pop()  # drop the unanswered user turn so the chat stays valid
                 return
@@ -303,7 +306,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
         if not on_screen and (res.stop == "refusal" or (not res.tool_calls and not (res.text or "").strip())):
             # A refusal or an empty reply: let the next model try before giving up (not kept in the history).
-            nxt, ev = hand_over("jawab dene se mana kiya" if res.stop == "refusal" else "khaali jawab diya")
+            nxt, ev = hand_over("declined to answer" if res.stop == "refusal" else "gave an empty answer")
             if nxt is not None:
                 yield ev
                 model, provider = nxt, get_provider(nxt["provider"])
@@ -312,12 +315,12 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         history.append({"role": "assistant", "text": res.text, "tool_calls": res.tool_calls, "raw": res.raw})
 
         if res.stop == "refusal":
-            final_text = res.text or "Model ne is sawaal ka jawab dene se mana kiya. Sawaal doosre tareeke se puchho."
+            final_text = res.text or "The model declined to answer this question. Please ask it another way."
             break
         if not res.tool_calls:
-            final_text = res.text or "(khaali jawab)"
+            final_text = res.text or "(empty answer)"
             if res.stop == "max_tokens":
-                final_text += "\n\n_Jawab lamba tha, beech mein kat gaya._"
+                final_text += "\n\n_The answer was long and got cut off._"
             break
 
         results = []

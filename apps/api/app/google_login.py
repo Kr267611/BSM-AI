@@ -244,7 +244,7 @@ def api_off_message(text: str) -> str | None:
     """When a Google API is switched off in the Cloud project: what to tell the person."""
     if not API_OFF.search(text or ""):
         return None
-    return ("Google Cloud mein zaroori API band hai (admin ko 'APIs & Services > Library' mein enable karni hogi): "
+    return ("A required API is turned off in Google Cloud (an admin must enable it under 'APIs & Services > Library'): "
             + google_reason(text))
 
 

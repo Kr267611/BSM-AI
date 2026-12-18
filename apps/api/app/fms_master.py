@@ -8,7 +8,7 @@ above it (the sheet's own counts) are ignored. Every link in a system's row is k
 
 import re
 
-NO_DEPARTMENT = "Department nahi likha"
+NO_DEPARTMENT = "No department"
 SHEET_FORMATS = ("fms", "checklist")  # these live in a Google Sheet BSM AI can score; others stay links
 
 _SHEET_ID = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]{6,})")
@@ -93,7 +93,7 @@ def _header(grid: list[list[dict]]) -> tuple[int, dict[str, int]]:
                 cols[kind] = c
         if "name" in cols and "department" in cols:
             return r, cols
-    raise ValueError("System list mein 'System Name' aur 'Department' wali heading row nahi mili")
+    raise ValueError("The system list has no heading row with 'System Name' and 'Department'")
 
 
 def read(grid: list[list[dict]]) -> dict:
@@ -112,7 +112,7 @@ def read(grid: list[list[dict]]) -> dict:
         dept = get("department") or NO_DEPARTMENT
         key = (dept.lower(), name.lower())
         if key in seen:
-            skipped.append({"row": r + 1, "name": name, "reason": f"Ye system upar row {seen[key]} mein pehle se hai"})
+            skipped.append({"row": r + 1, "name": name, "reason": f"Already listed above in row {seen[key]}"})
             continue
         seen[key] = r + 1
         urls: list[str] = []

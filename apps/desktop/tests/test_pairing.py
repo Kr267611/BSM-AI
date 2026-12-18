@@ -51,7 +51,7 @@ def test_loopback_returns_code():
     later(lambda: replies.append(get(f"http://127.0.0.1:{port}/done?code=abc123")))
     assert lb.wait(5) == "abc123"
     time.sleep(0.3)
-    assert replies and replies[0][0] == 200 and "wapas" in replies[0][1]
+    assert replies and replies[0][0] == 200 and "Go back" in replies[0][1]
 
 
 def test_loopback_ignores_other_paths():
@@ -116,14 +116,14 @@ def test_exchange_ok_and_error(api):
     api.status, api.body = 200, {"device_key": "bsmpc_x", "token": "t", "email": "ramesh@bhaskarsilkmills.in"}
     assert pairing.exchange("code1", "ver1")["device_key"] == "bsmpc_x"
     assert api.seen[-1] == ("/api/pc/link/exchange", {"code": "code1", "verifier": "ver1"})
-    api.status, api.body = 400, {"detail": "Link purana ya galat hai. BSM AI app mein dobara 'Is PC ko jodo' dabao."}
-    with pytest.raises(pairing.PairingError, match="Link purana"):
+    api.status, api.body = 400, {"detail": "This link has expired or is not valid. In the BSM AI app, click 'Connect this PC' again."}
+    with pytest.raises(pairing.PairingError, match="expired"):
         pairing.exchange("code1", "ver1")
 
 
 def test_exchange_server_unreachable(monkeypatch):
     monkeypatch.setattr(pairing, "API_URL", "http://127.0.0.1:9")
-    with pytest.raises(pairing.PairingError, match="BSM AI tak nahi pahunche"):
+    with pytest.raises(pairing.PairingError, match="Could not reach BSM AI"):
         pairing.exchange("c", "v")
 
 

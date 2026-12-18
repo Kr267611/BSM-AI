@@ -107,7 +107,7 @@ def test_connect_fills_departments_and_systems(env):
     assert r.json()["new"] == 5
     assert env.reads[0]["spreadsheet_id"] == "master-sheet-01" and env.reads[0]["tab"] == "System Details"
     data, s = systems(env)
-    assert [d["name"] for d in data["departments"]] == ["Production", "Marketing + Sales", "Department nahi likha"]
+    assert [d["name"] for d in data["departments"]] == ["Production", "Marketing + Sales", "No department"]
     o = s["Order FMS"]
     assert (o["pc"], o["hod"], o["owner"], o["status"], o["format"]) == ("Asha", "Mohan", "Ravi", "Roll out", "FMS")
     assert [x["kind"] for x in o["links"]] == ["Sheet", "Looker"]
@@ -152,7 +152,7 @@ def test_autodetect_proposes_and_accept_sets_up(env):
     p = s["Order FMS"]["proposal"]
     assert p["tab"] == "FMS" and p["source"] == "shared"
     assert [x["name"] for x in p["stages"]] == ["S1 - CRR", "S2 - Dispatch"]
-    assert "Stage blocks nahi mile" in s["Plain Sheet FMS"]["proposal"]["error"]
+    assert "No stage blocks found" in s["Plain Sheet FMS"]["proposal"]["error"]
     assert s["Old FMS"]["proposal"] is None  # on hold: not opened
 
     r = env.post(f"/api/fms/systems/{s['Order FMS']['id']}/accept", headers=H(ADMIN))
@@ -163,7 +163,7 @@ def test_autodetect_proposes_and_accept_sets_up(env):
     assert o["health"]["check_status"] == 0 and o["health"]["rows"] == 3
     assert o["tabs"] == ["How to use", "FMS", "Rules"]
     skill = store.get_skill(o["skill_id"])
-    assert "## Flow (Rules tab)" in skill["content"] and "S1 pe PAYMENT ISSUE → CLOSED" in skill["content"]
+    assert "## Flow (Rules tab)" in skill["content"] and "S1 with PAYMENT ISSUE → CLOSED" in skill["content"]
 
 
 def test_accept_without_proposal_is_400(env):

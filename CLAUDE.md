@@ -15,7 +15,8 @@ every module, the database and where to change what.
   neither; opening a URL can send data, so it needs the card. Keep the agent's SQL read-only.
 - Write a failing test first, then the code. Run the full API suite and the web checks before pushing.
 - Pushing to `main` deploys to production (Render + Vercel). Work on a branch.
-- UI text is simple Hinglish; code, comments and docs are plain English.
+- UI text, code, comments and docs are plain English. The AI answers in the language the person asked in
+  (English, Hindi or Hinglish).
 - `apps/web` uses Next.js 16: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before
   writing web code.
 

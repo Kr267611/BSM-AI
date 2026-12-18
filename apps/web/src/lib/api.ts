@@ -61,7 +61,7 @@ function handleUnauthorized(res: Response) {
   setToken("");
   const app = desktopApi();
   if (app) {
-    app.signed_out(); // Google refuses sign-in inside the app window: the app shows its own "Dobara jodo" page
+    app.signed_out(); // Google refuses sign-in inside the app window: the app shows its own sign-in page
     return;
   }
   if (window.location.pathname !== "/login") {
@@ -287,7 +287,7 @@ export function downloadSavedCsv(id: string, name: string): Promise<void> {
 export type SheetMade = { url: string; title: string; spreadsheet_id?: string; tabs?: { name: string; rows: number; truncated?: boolean }[] };
 
 /** The server's words when Google needs the user to sign in again (new-file permission). */
-export const RELOGIN_HINT = "dobara Google se login";
+export const RELOGIN_HINT = "sign in with Google again";
 
 export function googleReloginUrl(): string {
   const here = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search;

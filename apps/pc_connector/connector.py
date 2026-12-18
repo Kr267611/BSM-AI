@@ -98,62 +98,62 @@ def first_run_config(path: Path, ask=input, pc_name: str | None = None) -> None:
     path = Path(path)
     if path.exists():
         return
-    print("BSM AI Computer control: pehli baar setup.")
-    print("Connectors page pe 'Mera PC jodo' se mili key yahan paste karo (right-click = paste), phir Enter.")
+    print("BSM AI Computer control: first-time setup.")
+    print("Paste the key from 'Connect my PC' on the Connectors page (right-click = paste), then press Enter.")
     while True:
         try:
             key = ask("Key: ").strip().strip("'\"").strip()
         except EOFError:  # no window to type in (e.g. Task Scheduler before the first setup)
-            raise ConnectorError("config.toml nahi hai: start-connector.bat pe double-click karke key daalo")
+            raise ConnectorError("config.toml is missing: double-click start-connector.bat and enter the key")
         if KEY_SHAPE.fullmatch(key):
             break
-        print("Ye key sahi nahi lagti. Key bsmpc_ se shuru hoti hai. Dobara paste karo.")
-    name = (pc_name if pc_name is not None else os.environ.get("COMPUTERNAME", "Mera PC")) or "Mera PC"
+        print("This key does not look right. Keys start with bsmpc_. Please paste it again.")
+    name = (pc_name if pc_name is not None else os.environ.get("COMPUTERNAME", "My PC")) or "My PC"
     path.write_text(
-        "# BSM Connector ki settings (pehli baar chalne pe bani).\n"
+        "# BSM Connector settings (made on the first run).\n"
         f"server = {json.dumps(DEFAULT_SERVER)}\n"
-        "# Ye key password jaisi hai: kisi ko mat bhejo.\n"
+        "# This key is like a password: never share it.\n"
         f"key = {json.dumps(key)}\n"
         f"pc_name = {json.dumps(name[:80], ensure_ascii=False)}\n\n"
-        "# BSM AI sirf in folders ki files padh sakta hai (abhi koi nahi). Example: Reports = 'D:\\Reports'\n"
+        "# BSM AI can read files only in these folders (none yet). Example: Reports = 'D:\\Reports'\n"
         "[folders]\n\n"
-        "# Screen control: BSM AI har sawaal pe approval ke baad is PC ki screen dekh aur chala sakta hai.\n"
-        "# Mouse hilate hi ruk jaata hai. Band karna ho to false karo.\n"
+        "# Screen control: after an approval on each request, BSM AI can see and use this PC's screen.\n"
+        "# It stops as soon as the mouse moves. Set to false to turn it off.\n"
         "[screen]\nenabled = true\n",
         encoding="utf-8")
-    print(f"Config ban gayi: {path}")
+    print(f"Config written: {path}")
 
 
 def load_config(path: Path) -> Config:
     try:
         raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as e:
-        raise ConnectorError(f"config.toml padh nahi paaye: {e}")
+        raise ConnectorError(f"Could not read config.toml: {e}")
     server = str(raw.get("server", ""))
     local = server.startswith(("ws://127.0.0.1", "ws://localhost"))
     if not (server.startswith("wss://") or local):
-        raise ConnectorError("server wss:// se shuru hona chahiye (jaise wss://bsm-ai.onrender.com/api/pc/connect)")
+        raise ConnectorError("server must start with wss:// (for example wss://bsm-ai.onrender.com/api/pc/connect)")
     key = str(raw.get("key", ""))
     if not key.startswith("bsmpc_"):
-        raise ConnectorError("key galat hai: Connectors page pe 'Mera PC jodo' ya 'Add office PC' se mili key daalo (bsmpc_ se shuru)")
+        raise ConnectorError("wrong key: use the key from 'Connect my PC' or 'Add office PC' on the Connectors page (starts with bsmpc_)")
     folders = {str(k): Path(v) for k, v in (raw.get("folders") or {}).items()}
     tasks: dict[str, Task] = {}
     for name, t in (raw.get("tasks") or {}).items():
         if not NAME.fullmatch(name):
-            raise ConnectorError(f"task naam '{name}' chhote angrezi akshar, number aur _ mein ho")
+            raise ConnectorError(f"task name '{name}' may use only lowercase letters, numbers and _")
         command = t.get("command")
         if not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command):
-            raise ConnectorError(f"task '{name}': command ek list honi chahiye, jaise [\"C:\\\\Tools\\\\export.exe\", \"{{date}}\"]")
+            raise ConnectorError(f"task '{name}': command must be a list, like [\"C:\\\\Tools\\\\export.exe\", \"{{date}}\"]")
         timeout = int(t.get("timeout", 60))
         if not 1 <= timeout <= MAX_TASK_SECONDS:
-            raise ConnectorError(f"task '{name}': timeout 1 se {MAX_TASK_SECONDS} second ke beech ho")
+            raise ConnectorError(f"task '{name}': timeout must be between 1 and {MAX_TASK_SECONDS} seconds")
         inputs = []
         for i in t.get("inputs") or []:
             ti = TaskInput(str(i.get("name", "")), str(i.get("kind", "text")), i.get("choices"), i.get("pattern"))
             if not NAME.fullmatch(ti.name) or ti.kind not in ("text", "date", "choice"):
-                raise ConnectorError(f"task '{name}': input '{ti.name}' theek nahi (kind: text, date ya choice)")
+                raise ConnectorError(f"task '{name}': input '{ti.name}' is not valid (kind: text, date or choice)")
             if ti.kind == "choice" and not ti.choices:
-                raise ConnectorError(f"task '{name}': input '{ti.name}' ke choices do")
+                raise ConnectorError(f"task '{name}': input '{ti.name}' needs choices")
             inputs.append(ti)
         out = t.get("output_folder")
         tasks[name] = Task(name, str(t.get("description", name))[:300], command, inputs, timeout, Path(out) if out else None)
@@ -163,7 +163,7 @@ def load_config(path: Path) -> Config:
         try:
             screen = screen_mod.Screen()
         except Exception as e:
-            raise ConnectorError(f"screen control chalu nahi hua ({type(e).__name__}: {e}). requirements.txt dobara install karo.")
+            raise ConnectorError(f"screen control did not start ({type(e).__name__}: {e}). Reinstall requirements.txt.")
     return Config(server, key, str(raw.get("pc_name") or os.environ.get("COMPUTERNAME", "Office PC"))[:80],
                   folders, tasks, log_file, screen)
 
@@ -173,15 +173,15 @@ def load_config(path: Path) -> Config:
 def safe_path(cfg: Config, folder: str, rel: str = "") -> Path:
     """A path inside one allowed folder, or a refusal. Links that lead outside are refused too."""
     if folder not in cfg.folders:
-        raise ConnectorError(f"'{folder}' naam ka folder allowed nahi. Allowed: {', '.join(cfg.folders) or 'koi nahi'}")
+        raise ConnectorError(f"Folder '{folder}' is not allowed. Allowed: {', '.join(cfg.folders) or 'none'}")
     rel = str(rel or "").strip()
     win = PureWindowsPath(rel)
     if rel and (win.is_absolute() or win.drive or win.root or rel.startswith(("/", "\\"))):
-        raise ConnectorError("Poora path nahi chalega: folder ke andar ka path do (jaise 'April/sales.xlsx')")
+        raise ConnectorError("A full path is not allowed: give the path inside the folder (like 'April/sales.xlsx')")
     base = cfg.folders[folder].resolve()
     target = (base / rel).resolve()
     if target != base and not target.is_relative_to(base):
-        raise ConnectorError("Folder ke bahar ka path allowed nahi")
+        raise ConnectorError("Paths outside the folder are not allowed")
     return target
 
 
@@ -194,10 +194,10 @@ def _stat(p: Path) -> dict:
 def list_files(cfg: Config, folder: str, subpath: str = "", pattern: str = "*") -> dict:
     where = safe_path(cfg, folder, subpath)
     if not where.is_dir():
-        raise ConnectorError("Ye folder nahi mila")
+        raise ConnectorError("Folder not found")
     pattern = str(pattern or "*")
     if "/" in pattern or "\\" in pattern or ".." in pattern:
-        raise ConnectorError("pattern sirf naam ka ho, jaise '*.xlsx'")
+        raise ConnectorError("pattern must be a name pattern, like '*.xlsx'")
     entries, truncated = [], False
     for p in sorted(where.glob(pattern), key=lambda x: (not x.is_dir(), x.name.lower())):
         try:
@@ -240,9 +240,9 @@ def _table(rows_iter, max_rows: int) -> dict:
 
 def read_path(p: Path, sheet: str | None = None, max_rows: int = MAX_ROWS, max_chars: int = MAX_CHARS) -> dict:
     if not p.is_file():
-        raise ConnectorError("Ye file nahi mili")
+        raise ConnectorError("File not found")
     if p.stat().st_size > MAX_FILE_BYTES:
-        raise ConnectorError(f"File bahut badi hai ({p.stat().st_size // 1024} KB); {MAX_FILE_BYTES // (1024 * 1024)} MB tak padh sakte hain")
+        raise ConnectorError(f"The file is too big ({p.stat().st_size // 1024} KB); up to {MAX_FILE_BYTES // (1024 * 1024)} MB can be read")
     max_rows = max(1, min(int(max_rows or MAX_ROWS), MAX_ROWS))
     ext = p.suffix.lower()
     if ext == ".csv":
@@ -254,7 +254,7 @@ def read_path(p: Path, sheet: str | None = None, max_rows: int = MAX_ROWS, max_c
         try:
             names = wb.sheetnames
             if sheet and sheet not in names:
-                raise ConnectorError(f"'{sheet}' sheet nahi mili. Sheets: {', '.join(names)}")
+                raise ConnectorError(f"Sheet '{sheet}' not found. Sheets: {', '.join(names)}")
             ws = wb[sheet or names[0]]
             return {"kind": "excel", "name": p.name, "sheet": ws.title, "sheets": names,
                     **_table(ws.iter_rows(values_only=True), max_rows)}
@@ -275,8 +275,8 @@ def read_path(p: Path, sheet: str | None = None, max_rows: int = MAX_ROWS, max_c
         text = p.read_bytes().decode("utf-8", errors="replace")
         return {"kind": "text", "name": p.name, "text": text[:max_chars], "truncated": len(text) > max_chars}
     if ext == ".xls":
-        raise ConnectorError("Purani .xls file type nahi padh sakte: Excel me .xlsx me save karke dobara poochho")
-    raise ConnectorError(f"Ye file type ({ext or 'bina extension'}) nahi padh sakte: csv, xlsx, pdf, txt chalte hain")
+        raise ConnectorError("Old .xls files cannot be read: save it as .xlsx in Excel and ask again")
+    raise ConnectorError(f"This file type ({ext or 'no extension'}) cannot be read: csv, xlsx, pdf and txt work")
 
 
 def read_file(cfg: Config, folder: str, path: str, sheet: str | None = None, max_rows: int = MAX_ROWS) -> dict:
@@ -288,18 +288,18 @@ def read_file(cfg: Config, folder: str, path: str, sheet: str | None = None, max
 def _check_input(task: Task, ti: TaskInput, value) -> str:
     v = str(value if value is not None else "").strip()
     if not v:
-        raise ConnectorError(f"Task '{task.name}' ke liye '{ti.name}' chahiye")
+        raise ConnectorError(f"Task '{task.name}' needs '{ti.name}'")
     if any(ch in FORBIDDEN for ch in v):
-        raise ConnectorError(f"'{ti.name}' mein ye nishaan allowed nahi: & | < > ^ % \" ` !")
+        raise ConnectorError(f"'{ti.name}' may not contain: & | < > ^ % \" ` !")
     if ti.kind == "choice":
         if v not in ti.choices:
-            raise ConnectorError(f"'{ti.name}' = '{v}' allowed nahi. Inme se chuno: {', '.join(ti.choices)}")
+            raise ConnectorError(f"'{ti.name}' = '{v}' is not allowed. Choose one of: {', '.join(ti.choices)}")
     elif ti.kind == "date":
         if not DATE_INPUT.fullmatch(v):
-            raise ConnectorError(f"'{ti.name}' date YYYY-MM-DD mein do")
+            raise ConnectorError(f"Give '{ti.name}' as a date in YYYY-MM-DD")
         datetime.strptime(v, "%Y-%m-%d")
     elif not re.fullmatch(ti.pattern or TEXT_INPUT.pattern, v):
-        raise ConnectorError(f"'{ti.name}' = '{v}' is task ke format mein nahi")
+        raise ConnectorError(f"'{ti.name}' = '{v}' does not match this task's format")
     return v
 
 
@@ -312,11 +312,11 @@ def _snapshot(folder: Path | None) -> dict[Path, float]:
 def run_task(cfg: Config, task: str, inputs: dict | None) -> dict:
     t = cfg.tasks.get(str(task))
     if not t:
-        raise ConnectorError(f"'{task}' naam ka task is PC pe nahi. Tasks: {', '.join(cfg.tasks) or 'koi nahi'}")
+        raise ConnectorError(f"No task named '{task}' on this PC. Tasks: {', '.join(cfg.tasks) or 'none'}")
     inputs = dict(inputs or {})
     extra = set(inputs) - {i.name for i in t.inputs}
     if extra:
-        raise ConnectorError(f"Task '{t.name}' ye input nahi leta: {', '.join(sorted(extra))}")
+        raise ConnectorError(f"Task '{t.name}' does not take these inputs: {', '.join(sorted(extra))}")
     values = {i.name: _check_input(t, i, inputs.get(i.name)) for i in t.inputs}
     argv = []
     for part in t.command:
@@ -329,9 +329,9 @@ def run_task(cfg: Config, task: str, inputs: dict | None) -> dict:
         done = subprocess.run(argv, shell=False, capture_output=True, timeout=t.timeout, stdin=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
-        raise ConnectorError(f"Task '{t.name}' {t.timeout} second mein poora nahi hua, isliye rok diya")
+        raise ConnectorError(f"Task '{t.name}' did not finish within {t.timeout} seconds, so it was stopped")
     except OSError as e:
-        raise ConnectorError(f"Task '{t.name}' chalu nahi hua: {e.strerror or e}")
+        raise ConnectorError(f"Task '{t.name}' did not start: {e.strerror or e}")
     out = (done.stdout or b"").decode("utf-8", errors="replace") + (done.stderr or b"").decode("utf-8", errors="replace")
     files = []
     after = _snapshot(t.output_folder)
@@ -426,7 +426,7 @@ async def handle(cfg: Config, msg: dict) -> dict | None:
     started = time.monotonic()
     try:
         if not isinstance(args, dict):
-            raise ConnectorError("args galat hain")
+            raise ConnectorError("invalid args")
         if tool == "list_files":
             result = await asyncio.to_thread(list_files, cfg, args.get("folder", ""), args.get("subpath", ""), args.get("pattern", "*"))
         elif tool == "read_file":
@@ -447,7 +447,7 @@ async def handle(cfg: Config, msg: dict) -> dict | None:
             except screen_mod.ScreenError as e:
                 raise ConnectorError(str(e))
         else:
-            raise ConnectorError(f"'{tool}' is PC pe allowed nahi")
+            raise ConnectorError(f"'{tool}' is not allowed on this PC")
         log.info("call %s %s ok (%.1fs)", tool, _brief(args), time.monotonic() - started)
         return {"type": "result", "id": call_id, "result": result}
     except ConnectorError as e:
@@ -473,7 +473,7 @@ def _brief(args) -> str:
 
 async def _session(cfg: Config, ws) -> None:
     await ws.send(json.dumps(hello(cfg)))
-    log.info("BSM AI se jud gaye (%s)", cfg.server.split("/api")[0])
+    log.info("Connected to BSM AI (%s)", cfg.server.split("/api")[0])
 
     async def ping():
         while True:
@@ -519,20 +519,20 @@ async def run_forever(cfg: Config) -> str:
                 code = ws.close_code
         except InvalidStatus as e:
             if e.response.status_code in (401, 403):
-                log.error("BSM AI ne ye key nahi maani (galat ya hata di gayi). Connectors page se nayi key lo.")
+                log.error("BSM AI refused this key (wrong or removed). Get a new key from the Connectors page.")
                 return "refused"
-            log.warning("BSM AI ne jawab diya %s; %s second baad dobara", e.response.status_code, delay)
+            log.warning("BSM AI answered %s; retrying in %s seconds", e.response.status_code, delay)
             code = None
         except ConnectionClosed as e:
             code = e.rcvd.code if e.rcvd else None
         except (OSError, asyncio.TimeoutError) as e:
-            log.warning("BSM AI tak nahi pahunche (%s); %s second baad dobara", e, delay)
+            log.warning("Could not reach BSM AI (%s); retrying in %s seconds", e, delay)
             code = None
         if code == 4401:
-            log.error("Ye office PC Connectors page se hata diya gaya. Connector band.")
+            log.error("This PC was removed on the Connectors page. Connector stopped.")
             return "refused"
         if code == 4000:
-            log.error("Isi key se doosra connector jud gaya. Ek key ek hi PC pe chalao. Ye connector band.")
+            log.error("Another connector connected with the same key. Use one key on one PC only. This connector stopped.")
             return "replaced"
         await asyncio.sleep(delay)
         delay = min(delay * 2, BACKOFF_MAX)
@@ -557,13 +557,13 @@ def main() -> int:
         first_run_config(path)
         cfg = load_config(path)
     except ConnectorError as e:
-        print(f"Config mein galti: {e}", file=sys.stderr)
+        print(f"Config error: {e}", file=sys.stderr)
         return 2
     setup_logging(cfg)
     missing = [n for n, p in cfg.folders.items() if not p.is_dir()]
     if missing:
-        log.warning("Ye folders is PC pe nahi mile: %s", ", ".join(missing))
-    log.info("BSM Connector %s chalu: %d folders, %d tasks", VERSION, len(cfg.folders), len(cfg.tasks))
+        log.warning("These folders were not found on this PC: %s", ", ".join(missing))
+    log.info("BSM Connector %s started: %d folders, %d tasks", VERSION, len(cfg.folders), len(cfg.tasks))
     try:
         asyncio.run(run_forever(cfg))
     except KeyboardInterrupt:

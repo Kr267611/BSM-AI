@@ -22,12 +22,12 @@ const MAX_TURN_MS = 30_000; // one question is cut off after 30 s
 const IDLE_RESET_MS = 12_000; // nothing said for this long: start a fresh recording (keeps files small)
 
 const LABEL: Record<Phase, string> = {
-  starting: "Mic shuru ho raha hai…",
-  listening: "Bolo, main sun raha hoon…",
-  transcribing: "Samajh raha hoon…",
-  thinking: "Soch raha hoon…",
-  speaking: "Bol raha hoon… (tokne ke liye gola dabao)",
-  paused: "Ruka hua hai. Gola dabao to phir sununga.",
+  starting: "Starting the microphone…",
+  listening: "Listening… go ahead",
+  transcribing: "Transcribing…",
+  thinking: "Thinking…",
+  speaking: "Speaking… (tap the circle to interrupt)",
+  paused: "Paused. Tap the circle to listen again.",
 };
 
 /**
@@ -158,7 +158,7 @@ export function VoiceMode({
       try {
         text = (await transcribeAudio(audio)).trim();
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Awaaz samajh nahi aayi.");
+        setError(e instanceof Error ? e.message : "Could not understand the audio.");
       }
       if (!alive.current) return;
       if (!text) return listenRef.current();
@@ -170,12 +170,12 @@ export function VoiceMode({
       if (!alive.current) return;
       const answer =
         turn?.status === "error"
-          ? "Jawab nahi aa paya. Dobara poochho."
-          : turn?.text?.trim() || "Mere paas iska jawab nahi aaya.";
+          ? "No answer came back. Please ask again."
+          : turn?.text?.trim() || "I don't have an answer for that.";
       setReply(answer);
       const needsApproval = turn ? !!pendingApproval(turn) : false;
       const spoken = needsApproval
-        ? `${answer} Approval card screen pe hai, wahan button dabao.`
+        ? `${answer} There is an approval card on the screen; please use its buttons.`
         : answer;
       await speak(spoken, () =>
         needsApproval ? go("paused") : listenRef.current(),
@@ -248,7 +248,7 @@ export function VoiceMode({
         listenRef.current();
       } catch {
         setError(
-          "Mic ki permission nahi mili. Browser ke address bar me 🔒 dabake Microphone ko Allow karo.",
+          "Microphone access was blocked. Click 🔒 in the browser's address bar and allow the microphone.",
         );
         go("paused");
       }
@@ -329,7 +329,7 @@ export function VoiceMode({
       <div className="w-full max-w-[720px] space-y-2 text-[15px]">
         {heard && (
           <p className="text-white/60">
-            <span className="font-semibold text-white/80">Aap: </span>
+            <span className="font-semibold text-white/80">You: </span>
             {heard}
           </p>
         )}

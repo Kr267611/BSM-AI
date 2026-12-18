@@ -67,7 +67,7 @@ export function MicButton({
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
       onError(
-        "Mic ki permission nahi mili. Browser ke address bar me 🔒 dabake Microphone ko Allow karo.",
+        "Microphone access was blocked. Click 🔒 in the browser's address bar and allow the microphone.",
       );
       return;
     }
@@ -86,16 +86,16 @@ export function MicButton({
       });
       if (!audio.size) {
         setState("idle");
-        onError("Koi awaaz record nahi hui. Dobara try karo.");
+        onError("Nothing was recorded. Please try again.");
         return;
       }
       setState("working");
       try {
         const text = await transcribeAudio(audio);
         if (text) onText(text);
-        else onError("Kuch sunai nahi diya. Thoda paas aake dobara bolo.");
+        else onError("I couldn't hear anything. Move a little closer and speak again.");
       } catch (e) {
-        onError(e instanceof Error ? e.message : "Awaaz samajh nahi aayi.");
+        onError(e instanceof Error ? e.message : "Could not understand the audio.");
       } finally {
         setState("idle");
       }
@@ -184,7 +184,7 @@ export function pickVoice(text: string) {
   return undefined;
 }
 
-/** 🔊 Suno: reads an answer aloud with the browser's own voice (free). Tap again to stop. */
+/** 🔊 Listen: reads an answer aloud with the browser's own voice (free). Tap again to stop. */
 export function SpeakButton({
   text,
   className,
@@ -243,7 +243,7 @@ export function SpeakButton({
       ) : (
         <Volume2 size={14} />
       )}{" "}
-      {speaking ? "Stop" : "Suno"}
+      {speaking ? "Stop" : "Listen"}
     </button>
   );
 }

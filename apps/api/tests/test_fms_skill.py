@@ -17,7 +17,7 @@ def test_draft_layout_a():
     assert "2. S2 - Dispatch — doer: Store Team" in text
     assert "What: Orders" in text and "How: ERP" in text
     assert "-(Pending + Late / 2) / Planned x 100" in text
-    assert "daily rows mat jodo" in text
+    assert "do not add up daily rows" in text
 
 
 def test_draft_layout_b():
@@ -47,7 +47,7 @@ def test_draft_with_rules_and_final_status():
     text = fms_skill.draft("Order FMS", "Production", "FMS", fms_layout.detect(LAYOUT_A), LAYOUT_A,
                            rules=fms_skill.read_rules(RULES))
     assert "## Flow (Rules tab)" in text
-    assert "- S1 pe PAYMENT ISSUE → CLOSED" in text
+    assert "- S1 with PAYMENT ISSUE → CLOSED" in text
     assert "Final Status" in text and "CLOSED at" in text
 
 
@@ -86,7 +86,7 @@ def test_setup_saves_skill(sheets):
     s = setup()
     sk = store.get_skill(f"sys-{s['id']}")
     assert sk and sk["name"] == "Order FMS"
-    assert sk["description"] == "Order FMS (Production): stages, doers aur score kaise nikle"
+    assert sk["description"] == "Order FMS (Production): stages, doers and how the score is worked out"
     assert "CRM team" in sk["content"]
 
 

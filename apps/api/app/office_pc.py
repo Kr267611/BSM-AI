@@ -48,7 +48,7 @@ MAX_TOOLS = 20
 TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 REVOKED = 4401  # close code: key unknown or removed
 REPLACED = 4000  # close code: the same PC connected again
-OFFLINE = "Office PC offline hai (connector band hai ya internet nahi). PC pe BSM Connector chalu karke dobara poochho."
+OFFLINE = "The PC is offline (BSM AI is not running there, or it has no internet). Start BSM AI on that PC and ask again."
 
 DESCRIPTION = "Files in the folders you allowed on this office computer, and the tasks set up there. Claude models only."
 PERSONAL = "computer"  # plugin id of the admin's "Computer control" switch (personal PCs)
@@ -90,7 +90,7 @@ class Link:
             await self.ws.send_text(json.dumps({"type": "call", "id": call_id, "tool": tool, "args": args}))
             return await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
-            raise ToolInputError(f"Office PC ne {int(timeout)} second mein jawab nahi diya.")
+            raise ToolInputError(f"The PC did not answer within {int(timeout)} seconds.")
         except (WebSocketDisconnect, RuntimeError):
             raise ToolInputError(OFFLINE)
         finally:
@@ -360,14 +360,14 @@ def _screen_tool(device_id: str, link: Link, plugin: str, label: str):
     async def start(args: dict) -> dict:
         state = SCREEN.get()
         if state is None:
-            raise ToolInputError("Screen control sirf chat ke sawaal mein chalta hai.")
+            raise ToolInputError("Screen control works only inside a chat question.")
         current = LINKS.get(device_id)
         if not current or current.closed or not current.screen:
             raise ToolInputError(OFFLINE)
         if not screen_switch(device_id):
-            raise ToolInputError("Admin ne is PC ka Screen control band kar diya hai.")
+            raise ToolInputError("An admin has turned off screen control for this PC.")
         if state.get("device") and state["device"] != device_id:
-            raise ToolInputError("Is sawaal mein ek PC ki screen pehle se chal rahi hai; ek sawaal mein ek hi PC.")
+            raise ToolInputError("This question is already using one PC's screen; one PC per question.")
         state.update(device=device_id, pc=current.device.get("name") or "Office PC", off=current.screen["off"])
         return {"status": "started", "pc": state["pc"], "screen": f"{current.screen['width']}x{current.screen['height']}",
                 "note": SCREEN_RULES}

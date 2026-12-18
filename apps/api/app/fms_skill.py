@@ -45,8 +45,8 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
     label_rows = [(r, lab) for r, lab in label_rows if lab in LABELS]
 
     lines = [f"# {system_name}", "",
-             f"{department} department ka system. Sheet ka tab: {tab or 'pehla tab'}. "
-             f"Har row ek kaam hai; har stage ka apna Plan aur Actual date hai.", ""]
+             f"A system of the {department} department. Sheet tab: {tab or 'the first tab'}. "
+             f"Each row is one job; each stage has its own Plan and Actual date.", ""]
     general = [(lab, v) for r, lab in label_rows if (v := _first(values, r, range(1, first_plan)))]
     if general:
         lines += [f"- {lab.capitalize()}: {v}" for lab, v in general] + [""]
@@ -54,7 +54,7 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
     lines += ["## Stages", ""]
     for i, s in enumerate(stages):
         end = stages[i + 1]["plan_col"] if i + 1 < len(stages) else len(header)
-        lines.append(f"{i + 1}. {s['name']} — doer: {s['doer'] or 'sheet ke doer column se'}")
+        lines.append(f"{i + 1}. {s['name']} — doer: {s['doer'] or 'from the sheet\'s doer column'}")
         for r, lab in label_rows:
             if lab != "who" and (v := _first(values, r, range(s["plan_col"], end))):
                 lines.append(f"   - {lab.capitalize()}: {v}")
@@ -64,15 +64,15 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
             lines.append("   - " + ", ".join(named))
     if rules:
         lines += ["", "## Flow (Rules tab)", "",
-                  "Doer stage ka Status chunta hai; Rules tab batata hai agla stage kaunsa hai. CLOSED = kaam band."]
-        lines += [f"- {r['stage']} pe {r['status']} → {r['next'] or '(khaali)'}" for r in rules[:80]]
+                  "The doer picks a Status for the stage; the Rules tab says which stage comes next. CLOSED = job closed."]
+        lines += [f"- {r['stage']} with {r['status']} → {r['next'] or '(empty)'}" for r in rules[:80]]
     lines += ["", "## Final Status", "",
-              "- \"Sx pending - doer\": kaam us stage pe ruka hai. \"CLOSED at Sx - status\": kaam band ho gaya.",
-              "- \"CHECK STATUS\" dikhe to us Stage + Status ki row Rules tab mein nahi hai (sheet owner jodega)."]
-    lines += ["", "## Score kaise nikle", "",
-              "- Planned = jin kaamon ka Plan us taareekh-range mein hai; Actual bhara = Done; Actual <= Plan = time pe.",
-              "- Late = Done - time pe; Pending = Planned - Done.",
-              "- Score = -(Pending + Late / 2) / Planned x 100 (0 sabse achha, -100 kuch nahi hua).",
-              "- Kai din ka score: daily rows mat jodo; har kaam ek baar.",
-              "- Department ka score is system ke saath baaki systems ke kaam jod ke banta hai (average nahi)."]
+              "- \"Sx pending - doer\": the job is waiting at that stage. \"CLOSED at Sx - status\": the job is closed.",
+              "- \"CHECK STATUS\" means the Rules tab has no row for that Stage + Status (the sheet owner adds it)."]
+    lines += ["", "## How the score is worked out", "",
+              "- Planned = jobs whose Plan date is in the date range; Actual filled = Done; Actual <= Plan = on time.",
+              "- Late = Done - on time; Pending = Planned - Done.",
+              "- Score = -(Pending + Late / 2) / Planned x 100 (0 is best, -100 means nothing was done).",
+              "- Score over several days: do not add up daily rows; count each job once.",
+              "- The department score adds up the jobs of this and the other systems (not an average)."]
     return "\n".join(lines)

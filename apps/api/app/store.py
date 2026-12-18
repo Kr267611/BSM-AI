@@ -80,17 +80,17 @@ PLUGINS = [
      "connected", 1, ["docs_search"], []),
     ("whatsapp", "WhatsApp Business", "Reminders and alerts on the phone. Asks you before sending.", "Messaging",
      "demo", 1, ["wa_send"], ["wa_send"]),
-    ("drive_edit", "Drive edit", "AI aapki Google Drive ki files ka naam, folder, Trash aur apni Sheets/Docs ka "
-     "content badal sake. Har badlaav se pehle poochhta hai; pakka delete kabhi nahi.", "Data", "connected", 1,
+    ("drive_edit", "Drive edit", "Lets the AI rename and move your Google Drive files, move them to Trash, and edit your own "
+     "Sheets/Docs. It asks before every change and never deletes for good.", "Data", "connected", 1,
      ["mydrive_change_preview", "mydrive_change_apply", "mydrive_sheet_edit_preview", "mydrive_sheet_edit_apply"],
      ["mydrive_change_apply", "mydrive_sheet_edit_apply"]),
-    ("chrome", "Chrome control", "AI aapke apne Chrome mein sites khol ke padh, click aur type kar sake (BSM AI "
-     "extension se). Har sawaal pe aur har Send/Submit/Pay se pehle poochhta hai. Admin hi on kar sakta hai.", "Browser",
+    ("chrome", "Chrome control", "Lets the AI open sites in your own Chrome, read them, click and type (through the BSM AI "
+     "extension). It asks on every request and before every Send/Submit/Pay. Only an admin can turn it on.", "Browser",
      "connected", 0, ["chrome_start", "chrome_open", "chrome_read", "chrome_click", "chrome_type", "chrome_select",
                       "chrome_scroll", "chrome_key", "chrome_screenshot", "chrome_final_click"],
      ["chrome_start", "chrome_final_click"]),
-    ("computer", "Computer control", "Staff apna PC jod ke BSM AI se uski screen chalwa sakein (mouse aur keyboard), "
-     "sirf apne PC pe. Har sawaal pe approval card aata hai. Admin hi on kar sakta hai.", "Computer", "connected", 0,
+    ("computer", "Computer control", "Staff connect their own PC and let BSM AI use its screen (mouse and keyboard), "
+     "on their own PC only. Every request needs an approval card. Only an admin can turn it on.", "Computer", "connected", 0,
      [], []),
     ("database", "Company software", "FMS-BSM, visitor management and the inventory app.", "Data",
      "not_connected", 0, [], []),
@@ -126,14 +126,25 @@ kaunsa doer late hai, kisko follow-up chahiye.
 - Reminder bhejna ho to WhatsApp tool (approval ke saath). Sheet mein actual date ya remark bharna ho to
   gdrive__sheet_update_cells; pehle sql se sheet_row confirm karo, phir range '<tab>!<col><sheet_row>'."""
 
+# Built-in bots' description and starter questions. OLD_BOT_TEXT is what earlier versions seeded: a bot still
+# showing it is updated at start; one an admin edited keeps its text.
+BOT_TEXT = {
+    DEFAULT_BOT: ("Everything: ERP data, documents, Google Drive, WhatsApp.",
+                  ["Split PO lines into quotation, rate-list and direct PO routes",
+                   "Parties outstanding for more than 90 days", "What is the approval limit in the purchase policy?"]),
+    "fms": ("FMS sheet: pending steps, late doers, follow-ups and reminders.",
+            ["Which FMS tasks are pending?", "Which doer is the most late?",
+             "Which step is each order stuck at?", "Which FMS tasks are pending? Send late doers a WhatsApp reminder"]),
+}
+OLD_BOT_TEXT = {
+    DEFAULT_BOT: "Sab kuch: ERP data, documents, Google Drive, WhatsApp.",
+    "fms": "FMS sheet: pending steps, late doers, follow-up aur reminder.",
+}
+
 BOTS = [
-    (DEFAULT_BOT, "BSM Agent", "Sab kuch: ERP data, documents, Google Drive, WhatsApp.", "#d9a441", "", None, "auto",
-     ["PO lines ko quotation, rate-list aur direct PO routes mein baant ke dikhao",
-      "90 din se zyada outstanding wali parties", "Purchase policy mein approval limit kya hai?"]),
-    ("fms", "FMS Bot", "FMS sheet: pending steps, late doers, follow-up aur reminder.", "#4fb3a9", FMS_INSTRUCTIONS,
-     ["warehouse", "docs", "whatsapp", "mcp_gdrive"], "auto",
-     ["FMS mein kaunse tasks pending hain?", "Kaunsa doer sabse zyada late hai?",
-      "Har order kis step pe atka hai?", "FMS mein kaunse tasks pending hain? Late doers ko WhatsApp reminder bhejo"]),
+    (DEFAULT_BOT, "BSM Agent", BOT_TEXT[DEFAULT_BOT][0], "#d9a441", "", None, "auto", BOT_TEXT[DEFAULT_BOT][1]),
+    ("fms", "FMS Bot", BOT_TEXT["fms"][0], "#4fb3a9", FMS_INSTRUCTIONS,
+     ["warehouse", "docs", "whatsapp", "mcp_gdrive"], "auto", BOT_TEXT["fms"][1]),
 ]
 
 
@@ -151,6 +162,9 @@ def init() -> None:
             con.execute("INSERT INTO bots VALUES (%s,%s,%s,%s,%s,%s,%s,%s,1,%s) ON CONFLICT (id) DO NOTHING",
                         (b[0], b[1], b[2], b[3], b[4], None if b[5] is None else json.dumps(b[5]), b[6],
                          json.dumps(b[7]), time.time()))
+        for bot_id, (desc, starters) in BOT_TEXT.items():
+            con.execute("UPDATE bots SET description=%s, starters=%s WHERE id=%s AND description=%s",
+                        (desc, json.dumps(starters), bot_id, OLD_BOT_TEXT[bot_id]))
         con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions=%s",
                     (FMS_INSTRUCTIONS, OLD_FMS_INSTRUCTIONS))
         _seed_skills(con)
@@ -158,21 +172,21 @@ def init() -> None:
             return
         now = time.time()
         con.execute("INSERT INTO reports VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (_id(), "Roz subah pending FMS tasks", "FMS mein kaunse tasks pending hain?", "Daily 09:00",
+                    (_id(), "Pending FMS tasks every morning", "Which FMS tasks are pending?", "Daily 09:00",
                      "WhatsApp (owner)", 1, None, None))
         con.execute("INSERT INTO reports VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (_id(), "Hafte ki overdue parties", "90 din se zyada outstanding wali parties", "Mon 10:00",
+                    (_id(), "Weekly overdue parties", "Parties outstanding for more than 90 days", "Mon 10:00",
                      "Email (accounts)", 1, None, None))
         con.execute("INSERT INTO watches VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (_id(), "Pending FMS tasks 25 se zyada",
+                    (_id(), "More than 25 pending FMS tasks",
                      "SELECT COUNT(*) FROM fms_tasks WHERE actual_date IS NULL AND planned_date < CURRENT_DATE",
                      ">", 25, "WhatsApp (owner)", 1, None, None))
         con.execute("INSERT INTO watches VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (_id(), "Direct PO lines 100 se zyada",
+                    (_id(), "More than 100 direct PO lines",
                      "SELECT COUNT(*) FROM po_lines WHERE quotation_no IS NULL AND indent_no IS NULL AND rate_list_id IS NULL",
                      ">", 100, "WhatsApp (purchase head)", 1, None, None))
-        con.execute("INSERT INTO memory VALUES (%s,%s,%s)", (_id(), "Numbers lakh/crore mein dikhao.", now))
-        con.execute("INSERT INTO memory VALUES (%s,%s,%s)", (_id(), "Meri company BHASKAR SILK MILLS hai.", now))
+        con.execute("INSERT INTO memory VALUES (%s,%s,%s)", (_id(), "Show numbers in lakh/crore.", now))
+        con.execute("INSERT INTO memory VALUES (%s,%s,%s)", (_id(), "My company is BHASKAR SILK MILLS.", now))
 
 
 def _id() -> str:

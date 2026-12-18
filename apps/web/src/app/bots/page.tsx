@@ -40,7 +40,7 @@ export default function BotsPage() {
   }
 
   async function remove(b: Bot) {
-    if (!confirm(`'${b.name}' bot hata dein? Uski purani chats bani rahengi.`)) return;
+    if (!confirm(`Remove the '${b.name}' bot? Its past chats are kept.`)) return;
     try {
       await del(`/api/bots/${b.id}`);
       setEditing(null);
@@ -130,7 +130,7 @@ function BotForm(props: {
           <input className={inputCls} value={d.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Purchase Bot" required maxLength={40} />
         </label>
         <fieldset className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-          <legend className="mb-1.5">Rang</legend>
+          <legend className="mb-1.5">Colour</legend>
           <div className="flex gap-1.5">
             {COLORS.map((c) => (
               <button

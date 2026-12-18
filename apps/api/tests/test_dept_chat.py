@@ -32,13 +32,13 @@ def as_user(monkeypatch):
 def test_non_admin_sql_on_dept_refused(as_user, sql):
     as_user(USER)
     assert not tools.dept_allowed()
-    with pytest.raises(ToolInputError, match="sirf admin"):
+    with pytest.raises(ToolInputError, match="Only admins"):
         tools.sql_query({"sql": sql})
 
 
 def test_non_admin_describe_refused(as_user):
     as_user(USER)
-    with pytest.raises(ToolInputError, match="sirf admin"):
+    with pytest.raises(ToolInputError, match="Only admins"):
         tools.sql_describe({"table": "dept_stage_jobs"})
 
 
@@ -69,7 +69,7 @@ def test_prompt_mentions_dept_tables():
 def test_sheet_tool_refuses_dept_sql(as_user):
     from app import gsheets
     as_user(USER)
-    with pytest.raises(gsheets.SheetError, match="sirf admin"):
+    with pytest.raises(gsheets.SheetError, match="Only admins"):
         gsheets.sql_rows("SELECT * FROM dept_weekly_scores")
 
 
@@ -79,7 +79,7 @@ def test_watch_refuses_dept_sql_for_non_admin(client, as_user):
     body = {"name": "x", "sql": "SELECT COUNT(*) FROM dept_stage_jobs", "op": ">", "threshold": 1, "channel": "x"}
     h = {"authorization": "Bearer " + auth.make_token(USER)[0]}
     r = client.post("/api/watches", json=body, headers=h)
-    assert r.status_code == 403 and "sirf admin" in r.json()["detail"]
+    assert r.status_code == 403 and "Only admins" in r.json()["detail"]
 
 
 def test_prompt_and_skill_teach_company_formula():

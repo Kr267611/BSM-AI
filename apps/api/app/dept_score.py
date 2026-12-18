@@ -75,10 +75,10 @@ def grade(s: dict, yellow: float = -10, red: float = -25) -> tuple[str, str]:
     if w is None:
         return "none", "—"
     if w >= yellow:
-        return "green", "Theek"
+        return "green", "Good"
     if w >= red:
-        return "yellow", "Dhyan do"
-    return "red", "Kharab"
+        return "yellow", "Watch"
+    return "red", "Poor"
 
 
 def trend(this: dict, prev: dict, step: float = 2) -> str:

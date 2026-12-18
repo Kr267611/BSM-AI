@@ -72,7 +72,7 @@ app = FastAPI(title="BSM AI Business Agent", lifespan=lifespan)
 async def require_login(request: Request, call_next):
     user = auth.request_user(request.url.path, request.method, request.headers.get("authorization"))
     if user is None:
-        return JSONResponse({"detail": "Login chahiye"}, status_code=401)
+        return JSONResponse({"detail": "Please sign in"}, status_code=401)
     request.state.user = user  # "" = shared password login (or no login set up)
     response = await call_next(request)
     fresh = auth.renewed_token(auth.bearer(request.headers.get("authorization")))
@@ -259,7 +259,7 @@ async def chat(body: ChatIn, request: Request):
                 yield _sse(ev)
         except Exception as e:  # never just drop the connection: say what happened and keep a record
             trace.crash(e)
-            answer = f"Server mein ek galti hui, isliye jawab poora nahi bana. Dobara try karo. (ref: {trace.id})"
+            answer = f"Something went wrong on the server, so the answer is incomplete. Please try again. (ref: {trace.id})"
             yield _sse({"type": "error", "message": answer})
         finally:
             if answer and not done:
@@ -349,10 +349,10 @@ async def undo_sheet_change(plan_id: str, request: Request):
         raise HTTPException(403, refused)
     plan = store.rows("SELECT user_email, source FROM sheet_plans WHERE plan_id=%s", (plan_id,))
     if not plan or (plan[0]["user_email"] != user and not auth.is_admin(user)):
-        raise HTTPException(404, "Ye badlaav nahi mila")
+        raise HTTPException(404, "Change not found")
     if plan[0]["source"] == "mine":  # the person's own Drive: only they can undo it, with their own access
         if plan[0]["user_email"] != user:
-            raise HTTPException(404, "Ye badlaav nahi mila")
+            raise HTTPException(404, "Change not found")
         return await sheet_edit.undo(plan_id, drive_edit.UserSheetIO(user), user)
     return await sheet_edit.undo(plan_id, sheet_edit.IO, user)
 
@@ -377,7 +377,7 @@ def undo_drive_change(plan_id: str, request: Request):
     user = _user(request)
     out = drive_edit.undo(plan_id, user)
     if out["status"] == "missing":
-        raise HTTPException(404, "Ye badlaav nahi mila")
+        raise HTTPException(404, "Change not found")
     return out
 
 
@@ -416,7 +416,7 @@ async def file_to_sheet(file_id: str, request: Request):
     _own(request, row[0]["conversation_id"])
     name = row[0]["name"] or file_id
     if not name.lower().endswith(SHEET_FILES):
-        raise HTTPException(400, "Sirf Excel ya CSV file Google Sheet mein khulti hai.")
+        raise HTTPException(400, "Only Excel or CSV files can be opened as a Google Sheet.")
     if not has_key("anthropic"):
         raise HTTPException(503, "Files are kept by Claude: set ANTHROPIC_API_KEY to use them.")
     try:
@@ -491,7 +491,7 @@ def feedback(message_id: str, body: FeedbackIn):
 def _admin(request: Request) -> str:
     user = _user(request)
     if not auth.is_admin(user):
-        raise HTTPException(403, "Ye page sirf admin ke liye hai (Render mein ADMIN_EMAILS).")
+        raise HTTPException(403, "This page is for admins only (ADMIN_EMAILS on Render).")
     return user
 
 
@@ -701,7 +701,7 @@ class ArtifactPatch(BaseModel):
 def patch_artifact(aid: str, body: ArtifactPatch):
     """Remember the Google Sheet made from a saved report."""
     if not body.sheet_url.startswith("https://docs.google.com/spreadsheets/"):
-        raise HTTPException(400, "Sirf Google Sheet ka link save hota hai.")
+        raise HTTPException(400, "Only Google Sheet links can be saved.")
     store.execute("UPDATE artifacts SET sheet_url=%s WHERE id=%s", (body.sheet_url, aid))
     return {"ok": True}
 
@@ -709,7 +709,7 @@ def patch_artifact(aid: str, body: ArtifactPatch):
 def _artifact(aid: str) -> dict:
     found = store.rows("SELECT * FROM artifacts WHERE id=%s", (aid,))
     if not found:
-        raise HTTPException(404, "Saved report nahi mili")
+        raise HTTPException(404, "Saved report not found")
     a = found[0]
     a["columns"], a["rows"] = json.loads(a["columns"]), json.loads(a["rows"])
     return a
@@ -742,13 +742,13 @@ def _report_sql(request: Request, message_id: str, step_id: str) -> tuple[str, s
     msg = store.rows("SELECT conversation_id, meta, created_at FROM messages WHERE id=%s AND role='assistant'",
                      (message_id,))
     if not msg or not store.owns_conversation(msg[0]["conversation_id"], _user(request)):
-        raise HTTPException(404, "Report nahi mili")
+        raise HTTPException(404, "Report not found")
     google_login.CURRENT_USER.set(_user(request))  # sql_rows checks who is asking (department scores: admins)
     steps = json.loads(msg[0]["meta"] or "{}").get("steps") or []
     call = next((s for s in steps if s.get("type") == "tool_call" and s.get("id") == step_id
                  and s.get("name") == "sql_query"), None)
     if not call or not (call.get("input") or {}).get("sql"):
-        raise HTTPException(404, "Report nahi mili")
+        raise HTTPException(404, "Report not found")
     asked = store.rows("SELECT content FROM messages WHERE conversation_id=%s AND role='user' AND created_at<=%s "
                        "ORDER BY created_at DESC LIMIT 1", (msg[0]["conversation_id"], msg[0]["created_at"]))
     title = re.sub(r"\s+", " ", asked[0]["content"] if asked else "").strip()[:90] or "BSM AI report"
@@ -880,7 +880,7 @@ async def departments_refresh(request: Request):
 async def department_system_preview(body: SystemPreviewIn, request: Request):
     email = _admin(request)
     if not body.spreadsheet_id.strip():
-        raise HTTPException(400, "Sheet chuno ya uska link do")
+        raise HTTPException(400, "Pick a sheet or paste its link")
     try:
         return await departments.preview(body.spreadsheet_id.strip(), body.tab, body.source, email)
     except (ValueError, ToolInputError) as e:
@@ -1038,7 +1038,7 @@ class FmsCheckIn(BaseModel):
 async def fms_check_run(body: FmsCheckIn, request: Request):
     email = _admin(request)
     if not body.sheet_id.strip():
-        raise HTTPException(400, "Scoring sheet chuno")
+        raise HTTPException(400, "Pick a scoring sheet")
     try:
         return await departments.run_check(sheet_id=body.sheet_id.strip(), source=body.source, tab=body.tab,
                                            doer=body.doer, email=email)
@@ -1052,7 +1052,7 @@ def fms_check_jobs(sid: str, request: Request, doer: str = "", date_from: str = 
     try:
         start, end = date.fromisoformat(date_from), date.fromisoformat(date_to)
     except ValueError as e:
-        raise HTTPException(400, "date_from aur date_to YYYY-MM-DD mein do") from e
+        raise HTTPException(400, "Give date_from and date_to as YYYY-MM-DD") from e
     return _dept_call(departments.check_jobs, sid, doer, start, end)
 
 
@@ -1222,7 +1222,7 @@ def start_pc_link(body: PcLinkIn, request: Request):
     """The /link page: the signed-in person approves pairing the desktop app on this computer."""
     user = _user(request)
     if not user:
-        raise HTTPException(400, "PC jodne ke liye Google se login karo.")
+        raise HTTPException(400, "Sign in with Google to connect a PC.")
     try:
         return {"code": pc_link.start(user, body.challenge, body.pc)}
     except pc_link.LinkError as e:
@@ -1248,7 +1248,7 @@ def add_my_pc(body: PcDeviceIn, request: Request):
     """Pair this person's own PC ("Computer control"). The key is shown only in this reply."""
     user = _user(request)
     if not user:
-        raise HTTPException(400, "Apna PC jodne ke liye Google se login karo.")
+        raise HTTPException(400, "Sign in with Google to connect your PC.")
     return office_pc.create_device(body.name, owner=user)
 
 
@@ -1308,7 +1308,7 @@ def add_chrome(body: ChromeDeviceIn, request: Request):
     """Pair this person's Chrome. The key is shown only in this reply."""
     user = _user(request)
     if not user:
-        raise HTTPException(400, "Chrome jodne ke liye Google se login karo.")
+        raise HTTPException(400, "Sign in with Google to connect Chrome.")
     return chrome_link.create_device(user, body.name)
 
 

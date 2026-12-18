@@ -79,7 +79,7 @@ def test_transcribe_endpoint(client, groq_key, monkeypatch):
     r = client.post("/api/voice/transcribe", content=b"abc", headers={**H, "content-type": "audio/webm"})
     assert r.status_code == 200 and r.json() == {"text": "pending dispatch dikhao"}
     r = client.post("/api/voice/transcribe", content=b"", headers={**H, "content-type": "audio/webm"})
-    assert r.status_code == 400 and "awaaz" in r.json()["detail"]
+    assert r.status_code == 400 and "No audio" in r.json()["detail"]
 
 
 @pytest.mark.db

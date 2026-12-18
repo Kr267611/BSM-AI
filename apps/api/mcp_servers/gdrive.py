@@ -88,7 +88,7 @@ class GoogleBackend:
                 msg = r.text[:200]
             hint = ""
             if r.status_code in (403, 404):
-                hint = f" Check karo: folder/file '{self.account}' ke saath share hai, aur Drive + Sheets API on hain."
+                hint = f" Check that the folder/file is shared with '{self.account}', and that the Drive + Sheets APIs are on."
             raise ToolError(f"Google ne mana kiya ({r.status_code}): {msg}.{hint}")
         return r
 
@@ -415,7 +415,7 @@ class SampleBackend:
         tab, cells = _split_range(rng)
         grid = self.sheets[sid]["tabs"].get(tab)
         if grid is None:
-            raise ToolError(f"Tab '{tab}' nahi mila")
+            raise ToolError(f"Tab '{tab}' not found")
         r0, c0, r1, c1 = cells or (1, 1, len(grid), max(len(r) for r in grid))
         out = []
         for row in grid[r0 - 1:r1]:
@@ -430,7 +430,7 @@ class SampleBackend:
     def grid_data(self, sid: str, tab: str) -> list[dict]:
         grid = self.sheets[sid]["tabs"].get(tab)
         if grid is None:
-            raise ToolError(f"Tab '{tab}' nahi mila")
+            raise ToolError(f"Tab '{tab}' not found")
         links = SAMPLE_LINKS.get((sid, tab), {})
         return [{"values": [{"formattedValue": _fmt(v), **({"hyperlink": links[(r, c)]} if (r, c) in links else {})}
                             for c, v in enumerate(row)]} for r, row in enumerate(grid)]
@@ -470,7 +470,7 @@ class SampleBackend:
     def append(self, sid: str, tab: str, values: list) -> dict:
         grid = self.sheets[sid]["tabs"].get(tab)
         if grid is None:
-            raise ToolError(f"Tab '{tab}' nahi mila")
+            raise ToolError(f"Tab '{tab}' not found")
         grid.append([_parse_user(v) for v in values])
         self._touch(sid)
         return {"updated_range": f"{tab}!A{len(grid)}", "updated_cells": len(values)}
@@ -524,7 +524,7 @@ def _split_range(rng: str) -> tuple[str, tuple | None]:
         return tab, None
     m = re.fullmatch(r"([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?", cells.strip())
     if not m:
-        raise ToolError(f"Range '{rng}' samajh nahi aaya. 'Tab!H5' ya 'Tab!A2:C9' jaisa likho.")
+        raise ToolError(f"Could not read range '{rng}'. Write it like 'Tab!H5' or 'Tab!A2:C9'.")
     r0, c0 = int(m[2]), _col_index(m[1])
     r1, c1 = (int(m[4]), _col_index(m[3])) if m[3] else (r0, c0)
     return tab, (r0, c0, r1, c1)
@@ -543,7 +543,7 @@ def _backend():
         return GoogleBackend(info, folder)
     if os.getenv("GDRIVE_SAMPLE", "").strip() in {"1", "true", "yes"}:
         return SampleBackend()
-    raise SystemExit("GOOGLE_SERVICE_ACCOUNT_JSON + GDRIVE_FOLDER_ID (ya GDRIVE_SAMPLE=1) set nahi hai")
+    raise SystemExit("GOOGLE_SERVICE_ACCOUNT_JSON + GDRIVE_FOLDER_ID (or GDRIVE_SAMPLE=1) are not set")
 
 
 B = None
@@ -558,9 +558,9 @@ def _file(file_id: str, want: str | None = None) -> dict:
         f = next((f for f in B.tree(fresh) if f["id"] == file_id), None)
         if f:
             if want and f["mime_type"] != want:
-                raise ToolError(f"'{f['name']}' {_label(want)} nahi hai ({_label(f['mime_type'])} hai).")
+                raise ToolError(f"'{f['name']}' is not a {_label(want)} (it is a {_label(f['mime_type'])}).")
             return f
-    raise ToolError("Ye file shared BSM AI folder mein nahi hai (ya id galat hai). drive_list se id dekho.")
+    raise ToolError("This file is not in the shared BSM AI folder (or the id is wrong). Look up the id with drive_list.")
 
 
 def _public(f: dict) -> dict:
@@ -584,7 +584,7 @@ def drive_search(query: str) -> dict:
     """File ke naam aur andar ke text mein dhoondho (sirf shared folder ke andar)."""
     q = query.strip()
     if not q:
-        raise ToolError("query khaali hai")
+        raise ToolError("query is empty")
     tree = B.tree()
     by_id = {f["id"]: f for f in tree}
     hits = [f for f in tree if q.lower() in f["name"].lower()]
@@ -599,8 +599,8 @@ def drive_read_file(file_id: str, max_chars: int = 20000) -> dict:
     """Google Doc, PDF ya text file ka text padho. Google Sheet ke liye sheet_read behtar hai."""
     f = _file(file_id)
     if f["mime_type"] not in {GDOC, GSHEET, PDF, *TEXT}:
-        raise ToolError(f"'{f['name']}' ({_label(f['mime_type'])}) abhi nahi padh sakta. Word/Excel file ho to Drive mein "
-                        "'Open with Google Docs/Sheets' karke Google format mein save karo.")
+        raise ToolError(f"Cannot read '{f['name']}' ({_label(f['mime_type'])}) yet. For a Word/Excel file, use "
+                        "'Open with Google Docs/Sheets' in Drive to save it in Google format.")
     text = B.read_text(f)
     cap = max(500, min(int(max_chars), 200_000))
     return {**_public(f), "text": text[:cap], "chars": len(text), "truncated": len(text) > cap}
@@ -626,7 +626,7 @@ def sheet_links(spreadsheet_id: str, tab: str = "") -> dict:
     tab = tab or tabs[0]
     chosen = next((t for t in tabs if t.lower() == tab.lower()), None)
     if chosen is None:
-        raise ToolError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+        raise ToolError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     rows = []
     for row in B.grid_data(spreadsheet_id, chosen):
         cells = []
@@ -650,7 +650,7 @@ def sheet_read(spreadsheet_id: str, tab: str = "", header_row: int = 1, start_ro
     tabs = [t["tab"] for t in meta["tabs"]]
     tab = tab or tabs[0]
     if tab not in tabs:
-        raise ToolError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+        raise ToolError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     header_row = max(1, int(header_row))
     grid = B.values(spreadsheet_id, _quote_tab(tab), raw)
     header_fmt = B.values(spreadsheet_id, f"{_quote_tab(tab)}!A{header_row}:ZZ{header_row}", False) if raw else None
@@ -673,12 +673,12 @@ def sheet_update_cells(spreadsheet_id: str, range: str, values: list[list[str]])
     f = _file(spreadsheet_id, GSHEET)
     tab, cells = _split_range(range)
     if not cells:
-        raise ToolError("range mein tab aur cell dono do, jaise 'FMS!H5'")
+        raise ToolError("range needs both a tab and a cell, like 'FMS!H5'")
     tabs = [t["tab"] for t in B.sheet_meta(spreadsheet_id)["tabs"]]
     if tab not in tabs:
-        raise ToolError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+        raise ToolError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     if not values or not all(isinstance(r, list) for r in values):
-        raise ToolError("values 2D list honi chahiye, jaise [[\"11/12/2026\"]]")
+        raise ToolError("values must be a 2D list, like [[\"11/12/2026\"]]")
     out = B.update(spreadsheet_id, f"{_quote_tab(tab)}!{range.rsplit('!', 1)[1]}", values)
     return {"status": "updated", "spreadsheet": f["name"], **out}
 
@@ -689,9 +689,9 @@ def sheet_append_row(spreadsheet_id: str, tab: str, values: list[str]) -> dict:
     f = _file(spreadsheet_id, GSHEET)
     tabs = [t["tab"] for t in B.sheet_meta(spreadsheet_id)["tabs"]]
     if tab not in tabs:
-        raise ToolError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+        raise ToolError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     if not values:
-        raise ToolError("values khaali hai")
+        raise ToolError("values is empty")
     return {"status": "appended", "spreadsheet": f["name"], **B.append(spreadsheet_id, tab, [str(v) for v in values])}
 
 
@@ -700,7 +700,7 @@ def sheet_cells_get(spreadsheet_id: str, ranges: list[str]) -> dict:
     """Exact cells padho: har range ki values, formulas aur raw numbers. Ranges jaise "Sheet1!A1:D20"."""
     _file(spreadsheet_id, GSHEET)
     if not ranges:
-        raise ToolError("ranges khaali hai")
+        raise ToolError("ranges is empty")
     vals, forms, raws = (B.batch_get(spreadsheet_id, ranges, r)
                          for r in ("FORMATTED_VALUE", "FORMULA", "UNFORMATTED_VALUE"))
     return {"ranges": [{"range": r, "values": [[_fmt(c) for c in row] for row in v],

@@ -90,7 +90,7 @@
 
   function element(ref) {
     const el = state.refs.get(ref);
-    if (!el || !el.isConnected) throw new Error(`${ref} purana ho gaya (page badal gaya). chrome_read dobara chalao.`);
+    if (!el || !el.isConnected) throw new Error(`${ref} is out of date (the page changed). Run chrome_read again.`);
     el.scrollIntoView({ block: "center", inline: "center" });
     return el;
   }
@@ -98,7 +98,7 @@
   function click(args) {
     const el = element(args.ref);
     if (L.isFinal(finalInfo(el)))
-      throw new Error(`'${nameOf(el)}' pakka kaam wala button hai: chrome_final_click se dabao (user approval lagega).`);
+      throw new Error(`'${nameOf(el)}' is a final-action button: press it with chrome_final_click (needs the user's approval).`);
     el.click();
     return { ok: true };
   }
@@ -106,7 +106,7 @@
   function finalClick(args) {
     const el = element(args.ref);
     if (!L.textMatches(nameOf(el), args.button_text))
-      throw new Error(`Button par ab '${nameOf(el)}' likha hai, '${args.button_text}' nahi. Kuch nahi dabaya; chrome_read dobara chalao.`);
+      throw new Error(`The button now says '${nameOf(el)}', not '${args.button_text}'. Nothing was clicked; run chrome_read again.`);
     el.click();
     return { ok: true, clicked: nameOf(el) };
   }
@@ -121,7 +121,7 @@
   function type(args) {
     const el = element(args.ref);
     if (L.isSecretField(field(el)))
-      throw new Error("Ye password/OTP/PIN/card wala field hai: BSM AI isme kabhi type nahi karta. User khud bhare.");
+      throw new Error("This is a password/OTP/PIN/card field: BSM AI never types in it. The user must fill it in.");
     el.focus();
     if (el.isContentEditable) {
       if (args.clear) document.execCommand("selectAll", false);
@@ -129,18 +129,18 @@
     } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       setValue(el, (args.clear ? "" : el.value) + String(args.text));
     } else {
-      throw new Error("Is element mein type nahi ho sakta.");
+      throw new Error("Cannot type in this element.");
     }
     return { ok: true };
   }
 
   function select(args) {
     const el = element(args.ref);
-    if (el.tagName !== "SELECT") throw new Error("Ye dropdown nahi hai; chrome_click se kholo.");
+    if (el.tagName !== "SELECT") throw new Error("This is not a dropdown; open it with chrome_click.");
     const want = String(args.value).trim().toLowerCase();
     const opt = [...el.options].find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want)
       || [...el.options].find((o) => o.text.toLowerCase().includes(want));
-    if (!opt) throw new Error(`'${args.value}' option nahi mila.`);
+    if (!opt) throw new Error(`Option '${args.value}' not found.`);
     el.value = opt.value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -159,7 +159,7 @@
     const el = document.activeElement || document.body;
     if (args.key === "Enter") {
       if (!L.isSearchField(field(el)))
-        throw new Error("Enter sirf search box mein. Form bhejna ho to chrome_final_click se button dabao.");
+        throw new Error("Enter only in search boxes. To submit a form, press its button with chrome_final_click.");
       for (const t of ["keydown", "keypress", "keyup"])
         el.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
       const form = el.form || el.closest?.("form");
@@ -181,7 +181,7 @@
       "font:600 13px system-ui,sans-serif;padding:6px 12px;display:flex;gap:12px;align-items:center;justify-content:center;" +
       "box-shadow:0 2px 6px rgba(0,0,0,.25)");
     const t = document.createElement("span");
-    t.textContent = "BSM AI ye tab chala raha hai";
+    t.textContent = "BSM AI is using this tab";
     const s = document.createElement("button");
     s.textContent = "Stop";
     s.setAttribute("style", "background:#fff;color:#1d3a8a;border:0;border-radius:4px;padding:3px 12px;font:700 13px system-ui;cursor:pointer");
@@ -196,9 +196,9 @@
     if (!msg || msg.from !== "bsm-background") return;
     try {
       if (msg.cmd === "bar") return reply({ ok: true, result: bar(!!msg.args.on) });
-      if (L.isBlocked(location.href)) throw new Error("Is page pe BSM AI kaam nahi karta.");
+      if (L.isBlocked(location.href)) throw new Error("BSM AI does not work on this page.");
       const fn = ACTIONS[msg.cmd];
-      if (!fn) throw new Error("Anjaan kaam: " + msg.cmd);
+      if (!fn) throw new Error("Unknown action: " + msg.cmd);
       bar(true);
       reply({ ok: true, result: fn(msg.args || {}) });
     } catch (e) {

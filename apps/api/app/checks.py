@@ -4,7 +4,7 @@ never change their mind.
 
 - numbers_not_in_data: amounts in the answer that no tool returned (a made-up or mis-added number)
 - gave_up: "data mein nahi hai" style answers
-- english_reply: a long answer with no Hindi/Hinglish in it (the rule is to answer in Hinglish)
+- english_reply: a long English answer to a question asked in Hindi or Hinglish (answers follow the asker's language)
 """
 
 import json
@@ -114,6 +114,13 @@ def english_reply(answer: str) -> bool:
     return not any(w.lower() in _HINGLISH for w in words)
 
 
+def hindi_question(question: str) -> bool:
+    """Asked in Hindi (Devanagari) or Hinglish (Roman Hindi)."""
+    if re.search(r"[ऀ-ॿ]", question or ""):
+        return True
+    return any(w.lower() in _HINGLISH for w in re.findall(r"[a-zA-Z]+", question or ""))
+
+
 def flags(answer: str, tool_outputs: list, question: str = "", tool_errors: int = 0) -> list[str]:
     out = []
     bad = numbers_not_in_data(answer, tool_outputs, question)
@@ -121,7 +128,7 @@ def flags(answer: str, tool_outputs: list, question: str = "", tool_errors: int 
         out.append("numbers_not_in_data: " + ", ".join(bad[:5]))
     if gave_up(answer):
         out.append("gave_up")
-    if english_reply(answer):
+    if english_reply(answer) and hindi_question(question):
         out.append("english_reply")
     if tool_errors:
         out.append(f"tool_errors: {tool_errors}")

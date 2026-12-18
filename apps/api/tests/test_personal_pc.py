@@ -149,4 +149,4 @@ def test_company_pc_screen_only_for_admin(client, monkeypatch):
 def test_card_names_the_personal_pc(client):
     a = pair(client, A, "Ramesh ka PC")
     text = orchestrator._approval_summary(f"pc_{a['id']}__screen_control", {"plan": "Notepad kholo"})
-    assert "aapke PC 'Ramesh ka PC'" in text and "Notepad kholo" in text
+    assert "your PC 'Ramesh ka PC'" in text and "Notepad kholo" in text

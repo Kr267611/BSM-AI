@@ -114,8 +114,8 @@ export default function ReportsPage() {
                 <th className="px-4 py-2.5 font-semibold">Watch</th>
                 <th className="px-4 py-2.5 font-semibold">Limit</th>
                 <th className="px-4 py-2.5 text-right font-semibold">Now</th>
-                <th className="px-4 py-2.5 font-semibold">Halat</th>
-                <th className="px-4 py-2.5 font-semibold">Alert kahan</th>
+                <th className="px-4 py-2.5 font-semibold">Status</th>
+                <th className="px-4 py-2.5 font-semibold">Alert to</th>
               </tr>
             </thead>
             <tbody>

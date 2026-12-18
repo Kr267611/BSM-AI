@@ -40,8 +40,8 @@ def test_preview_saves_plan_and_steps():
     assert out["status"] == "ready" and out["count"] == 1
     assert out["rows"][0]["after"] == "82" and out["rows"][0]["before_value"] == "75"
     assert store.rows("SELECT status FROM sheet_plans WHERE plan_id=%s", (out["plan_id"],))[0]["status"] == "pending"
-    assert "Sheet padh raha hun: Sample Scoring › Sheet1" in out["steps"]
-    assert "Rows mili: Asha (row 2)" in out["steps"]
+    assert "Reading sheet: Sample Scoring › Sheet1" in out["steps"]
+    assert "Rows found: Asha (row 2)" in out["steps"]
 
 
 def test_preview_two_sheets_same_name_needs_input():
@@ -78,20 +78,20 @@ def test_apply_writes_logs_and_reads_back():
     log = store.rows("SELECT * FROM sheet_changes WHERE plan_id=%s", (plan["plan_id"],))
     assert [(r["cell"], r["before_value"], r["after"], r["user_email"]) for r in log] == [("'Sheet1'!B2", "75", "82", WHO)]
     assert store.rows("SELECT status FROM sheet_plans WHERE plan_id=%s", (plan["plan_id"],))[0]["status"] == "applied"
-    assert "Likh diya: 1 cells" in out["steps"]
+    assert "Wrote 1 cell" in out["steps"]
 
 
 def test_apply_password_user_not_allowed():
     io = FakeSheetIO()
     out = apply(io, preview(io)["plan_id"], who="")
-    assert out["status"] == "not_allowed" and out["message"] == "Sheet badalne ke liye Google se login karo"
+    assert out["status"] == "not_allowed" and out["message"] == "Sign in with Google to change sheets"
     assert io.cell("Sheet1!B2") == "75"
 
 
 def test_apply_without_drive_not_allowed():
     io = FakeSheetIO()
     out = apply(io, preview(io)["plan_id"], who="other@example.com")
-    assert out["status"] == "not_allowed" and out["message"] == "Pehle Connectors page pe apni Google Drive jodo"
+    assert out["status"] == "not_allowed" and out["message"] == "Connect your Google Drive on the Connectors page first"
     assert io.cell("Sheet1!B2") == "75"
 
 
@@ -101,7 +101,7 @@ def test_apply_stale_when_sheet_changed():
     io.put("Sheet1!B2", "77")
     out = apply(io, plan["plan_id"])
     assert out["status"] == "stale" and io.set_calls == 0 and io.cell("Sheet1!B2") == "77"
-    assert "Sheet badal gayi thi, naya card banao" in out["steps"]
+    assert "The sheet had changed; make a new card" in out["steps"]
 
 
 def test_apply_expired():

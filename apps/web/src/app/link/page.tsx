@@ -33,29 +33,29 @@ function LinkForm() {
     setError("");
     try {
       const { code } = await linkPc(challenge, pc);
-      setDone("Ho gaya. BSM AI app pe wapas jao.");
+      setDone("Done. Go back to the BSM AI app.");
       window.location.href = back(port, `code=${encodeURIComponent(code)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Kuch galat hua. Dobara koshish karo.");
+      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
       setBusy(false);
     }
   }
 
   function cancel() {
-    setDone("Cancel ho gaya. Ye tab band kar sakte ho.");
+    setDone("Cancelled. You can close this tab.");
     window.location.href = back(port, "cancel=1");
   }
 
   let body;
   if (!valid) {
-    body = <p className="mt-6 text-[15px] text-ink-2">Ye link adhoora hai. BSM AI app se dobara &apos;Is PC ko jodo&apos; dabao.</p>;
+    body = <p className="mt-6 text-[15px] text-ink-2">This link is incomplete. In the BSM AI app, click &apos;Connect this PC&apos; again.</p>;
   } else if (!email) {
     const next = `/link?${params.toString()}`;
     body = (
       <>
-        <p className="mt-6 text-[15px] text-ink-2">PC jodne ke liye Google se login karo.</p>
+        <p className="mt-6 text-[15px] text-ink-2">Sign in with Google to connect this PC.</p>
         <a href={`/login?next=${encodeURIComponent(next)}`} className={`${btnPrimary} mt-5 inline-flex`}>
-          Google se login karo
+          Sign in with Google
         </a>
       </>
     );
@@ -65,9 +65,9 @@ function LinkForm() {
     body = (
       <>
         <p className="mt-6 text-[16px] leading-relaxed">
-          BSM AI app ko is computer (<b>{pc}</b>) pe apne account (<b>{email}</b>) se jodo?
+          Connect the BSM AI app on this computer (<b>{pc}</b>) to your account (<b>{email}</b>)?
         </p>
-        <p className="mt-2 text-[13.5px] text-ink-3">Galat account hai to Cancel dabao aur sahi account se login karo.</p>
+        <p className="mt-2 text-[13.5px] text-ink-3">Wrong account? Click Cancel and sign in with the right one.</p>
         {error && (
           <div className="mt-4">
             <ErrorNote text={error} />
@@ -75,7 +75,7 @@ function LinkForm() {
         )}
         <div className="mt-6 flex gap-3">
           <button type="button" onClick={approve} disabled={busy} className={btnPrimary}>
-            {busy ? "Jod rahe hain…" : "Haan, jodo"}
+            {busy ? "Connecting…" : "Yes, connect"}
           </button>
           <button type="button" onClick={cancel} disabled={busy} className={btnGhost}>
             Cancel
@@ -91,7 +91,7 @@ function LinkForm() {
         <Logo />
         <span className="text-[19px] font-semibold tracking-tight">BSM AI</span>
       </div>
-      <h1 className="mt-8 text-[24px] leading-tight font-semibold tracking-[-0.015em]">BSM AI app jodo</h1>
+      <h1 className="mt-8 text-[24px] leading-tight font-semibold tracking-[-0.015em]">Connect the BSM AI app</h1>
       {body}
     </div>
   );

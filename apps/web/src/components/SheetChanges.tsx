@@ -17,14 +17,14 @@ export function UndoPlanButton({ planId, done = false, drive = false }: { planId
       const r = await (drive ? undoDrivePlan : undoSheetPlan)(planId);
       if (r.status === "applied") {
         setState("done");
-        setNote(drive ? `Undo hua: ${r.undone ?? 0} files wapas` : `Undo hua: ${r.undone ?? 0} cells wapas`);
+        setNote(drive ? `Undone: ${r.undone ?? 0} files restored` : `Undone: ${r.undone ?? 0} cells restored`);
       } else {
         setState("idle");
-        setNote(r.message || "Undo nahi hua");
+        setNote(r.message || "Could not undo");
       }
     } catch (e) {
       setState("idle");
-      setNote(e instanceof Error ? e.message : "Undo nahi hua");
+      setNote(e instanceof Error ? e.message : "Could not undo");
     }
   }
 
@@ -35,7 +35,7 @@ export function UndoPlanButton({ planId, done = false, drive = false }: { planId
         disabled={state !== "idle"}
         className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-[13px] text-ink-2 hover:bg-paper disabled:opacity-60"
       >
-        <Undo2 size={13} /> {state === "busy" ? "Undo ho raha hai…" : state === "done" ? "Undo ho gaya" : "Undo"}
+        <Undo2 size={13} /> {state === "busy" ? "Undoing…" : state === "done" ? "Undone" : "Undo"}
       </button>
       {note && <span className="text-[12.5px] text-ink-2">{note}</span>}
     </span>
@@ -67,7 +67,7 @@ export function SheetUndo({ turn }: { turn: Turn }) {
         return (
           <div key={String(r.plan_id)} className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
             <span>
-              Sheet &ldquo;{String(r.spreadsheet ?? "")}&rdquo; mein {String(r.written ?? 0)} cells likhe.
+              Wrote {String(r.written ?? 0)} cells in sheet &ldquo;{String(r.spreadsheet ?? "")}&rdquo;.
               {errors.length > 0 && <span className="text-bad"> {errors.map((e) => `${e.cell}: ${e.value}`).join(", ")}</span>}
             </span>
             <UndoPlanButton planId={String(r.plan_id)} />
@@ -78,7 +78,7 @@ export function SheetUndo({ turn }: { turn: Turn }) {
         const r = (s.kind === "tool" ? s.result : undefined) ?? {};
         return (
           <div key={String(r.plan_id)} className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
-            <span>Google Drive mein {String(r.done ?? 0)} kaam hue.</span>
+            <span>{String(r.done ?? 0)} actions done in Google Drive.</span>
             <UndoPlanButton planId={String(r.plan_id)} drive />
           </div>
         );

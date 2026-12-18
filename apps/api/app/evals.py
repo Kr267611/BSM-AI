@@ -89,7 +89,7 @@ class FakeDrive:
         if m and url.startswith(mydrive.DRIVE):
             f = self.files.get(m.group(1))
             if not f:
-                raise ToolInputError("Ye file nahi mili, ya is user ke paas iska access nahi hai.")
+                raise ToolInputError("File not found, or this user has no access to it.")
             if raw:
                 text = self._text(f)
                 return types.SimpleNamespace(text=text, content=text.encode())
@@ -98,7 +98,7 @@ class FakeDrive:
         if m and url.startswith(mydrive.SHEETS):
             f = self.files.get(m.group(1))
             if not f or f["type"] != "sheet":
-                raise ToolInputError("Ye file nahi mili, ya is user ke paas iska access nahi hai.")
+                raise ToolInputError("File not found, or this user has no access to it.")
             if m.group(2) is None:
                 return {"sheets": [{"properties": {"title": t}} for t in f["tabs"]]}
             tab = m.group(2).replace("''", "'")
@@ -241,7 +241,7 @@ async def run_suite(model: str = "auto", ids: list[str] | None = None, started_b
 def start_suite(model: str, ids: list[str] | None, started_by: str) -> str:
     """Start a suite in the background (one at a time) and return its id."""
     if any(not t.done() for t in _running.values()):
-        raise RuntimeError("Ek eval pehle se chal raha hai. Uske khatam hone ka intezaar karo.")
+        raise RuntimeError("An eval is already running. Wait for it to finish.")
     suite_id = uuid.uuid4().hex[:10]
     _running[suite_id] = asyncio.create_task(run_suite(model, ids, started_by, suite_id))
     return suite_id

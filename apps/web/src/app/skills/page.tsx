@@ -98,7 +98,7 @@ export default function SkillsPage() {
                     </button>
                   )}
                   {!s.builtin && (
-                    <button className={btnGhost} onClick={() => confirm(`'${s.name}' skill hata dein?`) && run(() => del(`/api/skills/${s.id}`))}>
+                    <button className={btnGhost} onClick={() => confirm(`Remove the '${s.name}' skill?`) && run(() => del(`/api/skills/${s.id}`))}>
                       Remove
                     </button>
                   )}
@@ -157,7 +157,7 @@ function SkillForm({ draft, onSave, onCancel }: { draft: Draft; onSave: (d: Draf
         <textarea className={`${inputCls} min-h-[320px] font-normal`} value={d.content} onChange={(e) => set("content", e.target.value)} required />
       </label>
       <fieldset className="text-[13px] font-medium text-ink-2">
-        <legend className="mb-2">Kaunse bots use karein</legend>
+        <legend className="mb-2">Which bots use it</legend>
         <label className="mb-2 flex items-center gap-2 font-normal text-ink">
           <input type="checkbox" checked={all} onChange={(e) => set("bots", e.target.checked ? null : [])} />
           All bots

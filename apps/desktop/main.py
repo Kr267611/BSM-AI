@@ -32,14 +32,14 @@ import pairing  # noqa: E402
 import secrets_store  # noqa: E402
 from wake import WakeListener  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PC_SERVER = os.environ.get("BSM_PC_SERVER") or connector.DEFAULT_SERVER
 START_PAGE = HERE / "start.html"
 ICON = HERE / "bsm.ico"
 WEBVIEW2_URL = "https://developer.microsoft.com/microsoft-edge/webview2/"
-CANCELLED = "Jodna cancel hua."
-NOT_HERE = "Ye kaam sirf BSM AI ke apne page se ho sakta hai."
+CANCELLED = "Connecting was cancelled."
+NOT_HERE = "This can only be done from BSM AI's own page."
 log = logging.getLogger("bsm.app")
 
 
@@ -114,7 +114,7 @@ class Bridge:
         if not self._allowed():
             return {"error": NOT_HERE}
         if not self._pairing.acquire(blocking=False):
-            return {"error": "Jodna pehle se chal raha hai. Browser mein 'Haan, jodo' dabao."}
+            return {"error": "Already connecting. Click 'Yes, connect' in your browser."}
         try:
             try:
                 result = pairing.pair(socket.gethostname())
@@ -294,9 +294,9 @@ class App:
 
     def stop_screen(self) -> None:
         if self.watch and self.watch.stop():
-            self.note("BSM AI ko rok diya. Ab ye screen nahi chhuega jab tak aap dobara na kaho.")
+            self.note("BSM AI stopped. It will not touch the screen again until you ask.")
         else:
-            self.note("Abhi BSM AI kuch nahi chala raha.")
+            self.note("BSM AI is not running anything right now.")
 
     # connector
     def make_cfg(self, key: str):
@@ -306,9 +306,9 @@ class App:
     def connector_ended(self, why: str) -> None:
         if why == "refused":
             self.store.delete("device_key")
-            self.note("Ye PC hata diya gaya. App mein dobara jodo.")
+            self.note("This PC was removed. Connect it again in the app.")
         elif why == "replaced":
-            self.note("Isi PC ki key kahin aur chal rahi hai, isliye yahan band hua. App mein dobara jodo.")
+            self.note("This PC's key is in use somewhere else, so it stopped here. Connect it again in the app.")
 
     def paired(self, result: dict, old: str | None) -> None:
         self.conn.start(result["device_key"])
@@ -329,16 +329,16 @@ class App:
         token = self.store.load("token")
         device_id = self.settings.get("device_id")
         if not token or not device_id:
-            self.note("Pehle login karo, phir PC hatao.")
+            self.note("Sign in first, then remove the PC.")
             return
         if not self._remove_device(device_id, token):
-            self.note("BSM AI tak nahi pahunche. Internet check karke dobara koshish karo.")
+            self.note("Could not reach BSM AI. Check the internet connection and try again.")
             return
         self.conn.stop()
         self.store.delete("device_key")
         self.store.delete("token")
         self.save(device_id=None)
-        self.note("Ye PC BSM AI se hata diya.")
+        self.note("This PC was removed from BSM AI.")
         self.show_start_page()
 
     def logout(self) -> None:
@@ -375,17 +375,17 @@ class App:
         item, menu = pystray.MenuItem, pystray.Menu
         frozen = getattr(sys, "frozen", False)
         self.tray = pystray.Icon("BSM AI", Image.open(ICON), "BSM AI", menu(
-            item("BSM AI kholo", lambda: self.show(), default=True),
-            item("Abhi roko (Esc Esc)", lambda: self.stop_screen()),
-            item("Hey BSM sunna", lambda: self.toggle_wake(), checked=lambda i: self.wake_on),
-            item("Windows ke saath chalu ho", lambda: self.toggle_autostart(), enabled=frozen,
+            item("Open BSM AI", lambda: self.show(), default=True),
+            item("Stop now (Esc Esc)", lambda: self.stop_screen()),
+            item("Listen for \"Hey BSM\"", lambda: self.toggle_wake(), checked=lambda i: self.wake_on),
+            item("Start with Windows", lambda: self.toggle_autostart(), enabled=frozen,
                  checked=lambda i: self.settings.get("autostart", False)),
-            item("Naya version download karo", lambda: webbrowser.open(self.update_url or ""),
+            item("Download the new version", lambda: webbrowser.open(self.update_url or ""),
                  visible=lambda i: bool(self.update_url)),
             menu.SEPARATOR,
-            item("Is PC ko hatao", lambda: self.unlink()),
-            item("Logout", lambda: self.logout()),
-            item("Band karo", lambda: self.quit()),
+            item("Remove this PC", lambda: self.unlink()),
+            item("Sign out", lambda: self.logout()),
+            item("Quit", lambda: self.quit()),
         ))
         self.tray.run_detached()
 
@@ -406,7 +406,7 @@ class App:
             self.update_url = info.get("url")
             if self.tray:
                 self.tray.update_menu()
-            self.note(f"BSM AI ka naya version {info.get('version')} aaya hai. Tray menu se download karo.")
+            self.note(f"BSM AI {info.get('version')} is available. Download it from the tray menu.")
 
     def allow_microphone(self) -> None:
         """WebView2 asks every time in a private window; allow the mic for BSM AI's own site only."""
@@ -518,11 +518,11 @@ def main() -> int:
     except Exception as e:
         log.exception("window failed")
         if "webview2" in str(e).lower() or "edge" in str(e).lower() or "chromium" in str(e).lower():
-            message_box("Microsoft Edge WebView2 chahiye. OK dabao, Microsoft ka download page khulega. "
-                        "Install karke BSM AI dobara kholo.")
+            message_box("BSM AI needs Microsoft Edge WebView2. Click OK to open Microsoft's download page, "
+                        "install it, then open BSM AI again.")
             webbrowser.open(WEBVIEW2_URL)
         else:
-            message_box(f"BSM AI shuru nahi hua ({type(e).__name__}). %APPDATA%\\BSM AI\\app.log dekho.")
+            message_box(f"BSM AI could not start ({type(e).__name__}). See %APPDATA%\\BSM AI\\app.log.")
         return 1
     finally:
         app.quitting = True

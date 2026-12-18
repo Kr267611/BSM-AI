@@ -2,7 +2,7 @@
 rem BSM Connector chalu karo. Task Scheduler isi file ko PC start hone pe chalata hai.
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
-  echo Pehli baar setup ho raha hai...
+  echo First-time setup...
   py -3 -m venv .venv || goto :nopython
   ".venv\Scripts\python.exe" -m pip install --quiet -r requirements.txt || goto :fail
 )
@@ -12,11 +12,11 @@ rem 0 = jaan-boojh ke band (key hata di gayi): dobara mat chalao. 1 = crash: Tas
 exit /b %errorlevel%
 
 :nopython
-echo Python 3.11 ya naya install karo: https://www.python.org/downloads/ (install me "Add to PATH" tick karo)
+echo Install Python 3.11 or newer: https://www.python.org/downloads/ (tick "Add to PATH" during install)
 pause
 exit /b 1
 
 :fail
-echo Kuch galat hua. connector.log ya upar ka message dekho.
+echo Something went wrong. See connector.log or the message above.
 pause
 exit /b 1

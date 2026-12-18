@@ -49,16 +49,16 @@ async def _whisper(audio: bytes, filename: str, mime: str) -> str:
 
 async def transcribe(audio: bytes, content_type: str) -> str:
     if not audio:
-        raise VoiceError(400, "Koi awaaz nahi mili. Mic dabake dobara bolo.")
+        raise VoiceError(400, "No audio received. Tap the mic and speak again.")
     if len(audio) > MAX_BYTES:
-        raise VoiceError(413, "Recording bahut lambi hai. Chhota sawaal bolke dobara try karo.")
+        raise VoiceError(413, "The recording is too long. Please ask a shorter question.")
     if not has_key("groq"):
-        raise VoiceError(503, "Voice ke liye server pe GROQ_API_KEY chahiye.")
+        raise VoiceError(503, "Voice needs GROQ_API_KEY on the server.")
     try:
         text = await _whisper(audio, file_name(content_type), _mime(content_type))
     except Exception as e:
         log.warning("Voice transcription failed: %s", e)
-        raise VoiceError(502, "Awaaz samajh nahi aayi (Groq se jawab nahi mila). Dobara try karo.") from e
+        raise VoiceError(502, "Could not transcribe the audio (no reply from Groq). Please try again.") from e
     return text.strip()
 
 
@@ -95,12 +95,12 @@ async def _elevenlabs(text: str) -> bytes:
 
 async def speak(text: str) -> bytes:
     if not os.getenv("ELEVENLABS_API_KEY"):
-        raise VoiceError(503, "ElevenLabs ki key (ELEVENLABS_API_KEY) server pe nahi hai.")
+        raise VoiceError(503, "The ElevenLabs key (ELEVENLABS_API_KEY) is not set on the server.")
     text = (text or "").strip()[:MAX_SPEAK_CHARS]
     if not text:
-        raise VoiceError(400, "Bolne ke liye koi text nahi hai.")
+        raise VoiceError(400, "There is no text to speak.")
     try:
         return await _elevenlabs(text)
     except Exception as e:
         log.warning("ElevenLabs speech failed: %s", e)
-        raise VoiceError(502, "ElevenLabs se awaaz nahi aayi (key, plan ya credits check karo).") from e
+        raise VoiceError(502, "ElevenLabs returned no audio (check the key, plan or credits).") from e

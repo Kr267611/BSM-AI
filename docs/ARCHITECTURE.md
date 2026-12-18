@@ -432,7 +432,8 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 
 ## 17. Conventions for contributors
 
-- Talk to users and write UI text in simple Hinglish; code, comments and docs in plain English.
+- UI text, code, comments and docs are plain English. The AI answers in the asker's language (the system
+  prompt's language rule); `checks.english_reply` flags an English answer to a Hindi/Hinglish question.
 - New behaviour gets a test first; run the whole API suite and the web checks before pushing.
 - Every new action that changes something outside the app goes through an approval card, with Undo when possible.
 - Keep pure logic (no database, no Google) in its own module so it is easy to test (`dept_score`, `fms_layout`,

@@ -1,6 +1,6 @@
 """Quick PC commands (BSM AI desktop app): open an app, find and open a document, open a website.
 
-No screenshots and no mouse: one call each, so "Notepad kholo" is fast and costs almost nothing.
+No screenshots and no mouse: one call each, so "open Notepad" is fast and costs almost nothing.
 Limits:
   - apps: only by name (built-ins and Start-menu shortcuts), never with arguments
   - files: only documents inside the person's Desktop, Documents and Downloads
@@ -23,8 +23,8 @@ MAX_FOUND = 20
 MAX_DEPTH = 4
 MAX_SCAN = 20_000
 MAX_URL = 2000
-FILE_REFUSED = "Ye file nahi khol sakte: sirf Desktop, Documents, Downloads ki documents."
-URL_REFUSED = "Sirf http/https website khul sakti hai."
+FILE_REFUSED = "Cannot open this file: only documents in Desktop, Documents and Downloads."
+URL_REFUSED = "Only http/https websites can be opened."
 
 
 class OpenError(Exception):
@@ -65,7 +65,7 @@ class Opener:
     def open_app(self, name: str) -> dict:
         want = " ".join(str(name or "").lower().split())
         if not want:
-            raise OpenError("App ka naam batao.")
+            raise OpenError("Give the app's name.")
         apps = self.apps()
         if want in apps:
             hit = want
@@ -73,9 +73,9 @@ class Opener:
             hits = [n for n in apps if want in n]
             if not hits:
                 close = [n for n in apps if any(w in n for w in want.split())][:8]
-                raise OpenError(f"'{name}' naam ka app nahi mila." + (f" Milte-julte: {', '.join(close)}" if close else ""))
+                raise OpenError(f"No app named '{name}'." + (f" Similar: {', '.join(close)}" if close else ""))
             if len(hits) > 1:
-                raise OpenError(f"Kaunsa? {', '.join(sorted(hits)[:8])}")
+                raise OpenError(f"Which one? {', '.join(sorted(hits)[:8])}")
             hit = hits[0]
         self.launch(apps[hit])
         return {"opened": hit}
@@ -84,7 +84,7 @@ class Opener:
     def find_files(self, query: str) -> dict:
         q = str(query or "").strip().lower()
         if not q or len(q) > 100:
-            raise OpenError("File ke naam ka hissa batao (100 akshar tak).")
+            raise OpenError("Give part of the file name (up to 100 characters).")
         found: list[tuple[float, Path]] = []
         scanned = 0
         more = False

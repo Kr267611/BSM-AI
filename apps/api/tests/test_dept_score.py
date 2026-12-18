@@ -62,11 +62,11 @@ def test_pooled_department_score():
 
 
 def test_grade_uses_score():
-    assert ds.grade({"score_pct": -5.0}) == ("green", "Theek")
-    assert ds.grade({"score_pct": -20.0}) == ("yellow", "Dhyan do")
-    assert ds.grade({"score_pct": -40.0}) == ("red", "Kharab")
+    assert ds.grade({"score_pct": -5.0}) == ("green", "Good")
+    assert ds.grade({"score_pct": -20.0}) == ("yellow", "Watch")
+    assert ds.grade({"score_pct": -40.0}) == ("red", "Poor")
     assert ds.grade({"score_pct": None}) == ("none", "—")
-    assert ds.grade({"score_pct": -12.0}, yellow=-15, red=-30) == ("green", "Theek")
+    assert ds.grade({"score_pct": -12.0}, yellow=-15, red=-30) == ("green", "Good")
 
 
 def test_trend_threshold():

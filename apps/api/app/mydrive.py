@@ -36,7 +36,7 @@ FAKE: ContextVar = ContextVar("bsm_fake_drive", default=None)
 def _user() -> str:
     email = google_login.CURRENT_USER.get()
     if not email:
-        raise ToolInputError("Is user ne Google se login nahi kiya, isliye unki Drive nahi dikhti.")
+        raise ToolInputError("This user did not sign in with Google, so their Drive is not available.")
     return email
 
 
@@ -50,9 +50,9 @@ def _get(url: str, params: dict | None = None, raw: bool = False):
         raise ToolInputError(str(e))
     r = requests.get(url, params=params, headers={"authorization": f"Bearer {token}"}, timeout=TIMEOUT)
     if r.status_code in (403, 404):
-        raise ToolInputError("Ye file nahi mili, ya is user ke paas iska access nahi hai.")
+        raise ToolInputError("File not found, or this user has no access to it.")
     if r.status_code != 200:
-        raise ToolInputError(f"Google Drive ne error diya ({r.status_code}). Thodi der baad dobara try karo.")
+        raise ToolInputError(f"Google Drive returned an error ({r.status_code}). Please try again shortly.")
     return r if raw else r.json()
 
 
@@ -67,7 +67,7 @@ def _file_id(value: str) -> str:
     if m:
         value = next(g for g in m.groups() if g)
     if not FILE_ID.match(value):
-        raise ToolInputError("file_id sahi nahi hai. mydrive_search se file dhoondh ke uski id do.")
+        raise ToolInputError("file_id is not valid. Find the file with mydrive_search and pass its id.")
     return value
 
 
@@ -138,7 +138,7 @@ def _list(q: str, size: int, order: bool) -> list[dict]:
 def mydrive_search(args: dict) -> dict:
     query = " ".join(str(args.get("query", "")).split())[:120]
     if not query:
-        raise ToolInputError("query khaali hai")
+        raise ToolInputError("query is empty")
     kind = str(args.get("type", "any")).lower()
     words = _query_words(query)
     base = "trashed = false" + (f" and mimeType = '{KINDS[kind]}'" if kind in KINDS else "")
@@ -222,10 +222,10 @@ def _sheet_values(file_id: str, tab: str) -> tuple[str, list[str], list[list[str
     info = _get(f"{SHEETS}/{file_id}", {"fields": "sheets.properties.title"})
     tabs = [s["properties"]["title"] for s in info.get("sheets", [])]
     if not tabs:
-        raise ToolInputError("Is sheet mein koi tab nahi hai.")
+        raise ToolInputError("This sheet has no tabs.")
     chosen = next((t for t in tabs if t.lower() == tab.lower()), None) if tab else tabs[0]
     if not chosen:
-        raise ToolInputError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+        raise ToolInputError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     name = chosen.replace("'", "''")
     data = _get(f"{SHEETS}/{file_id}/values/'{name}'", {"valueRenderOption": "FORMATTED_VALUE"})
     values = [[str(c).strip() for c in row] for row in data.get("values", [])]
@@ -240,7 +240,7 @@ def _sheet_cells(file_id: str, tab: str) -> list[list[dict]]:
     tabs = [s["properties"]["title"] for s in info.get("sheets", [])]
     chosen = next((t for t in tabs if t.lower() == tab.lower()), None) if tab else (tabs[0] if tabs else None)
     if not chosen:
-        raise ToolInputError(f"Tab '{tab}' nahi mila. Tabs: {', '.join(tabs)}")
+        raise ToolInputError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     data = _get(f"{SHEETS}/{file_id}", {
         "ranges": "'" + chosen.replace("'", "''") + "'", "includeGridData": "true",
         "fields": "sheets(data(rowData(values(formattedValue,hyperlink,textFormatRuns(startIndex,format(link(uri))),"
@@ -288,7 +288,7 @@ def mydrive_read(args: dict) -> dict:
     elif str(mime).startswith("text/"):
         text = _get(f"{DRIVE}/files/{file_id}", {"alt": "media", "supportsAllDrives": "true"}, raw=True).text
     else:
-        raise ToolInputError("Sirf Google Sheets, Google Docs, PDF aur text files padh sakta hoon.")
+        raise ToolInputError("Only Google Sheets, Google Docs, PDF and text files can be read.")
     out.update(text=text[:MAX_TEXT], truncated=len(text) > MAX_TEXT)
     return out
 
@@ -313,7 +313,7 @@ def _col(cols: list[str], name: str) -> int:
     for i, c in enumerate(cols):
         if " ".join(c.split()).lower() == want:
             return i
-    raise ToolInputError(f"Column '{name}' nahi mila. Columns: {', '.join(cols)}")
+    raise ToolInputError(f"Column '{name}' not found. Columns: {', '.join(cols)}")
 
 
 def mydrive_sheet_total(args: dict) -> dict:

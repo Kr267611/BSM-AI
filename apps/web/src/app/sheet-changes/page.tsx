@@ -86,14 +86,14 @@ export default function DriveChangesPage() {
   return (
     <Page
       title="Drive changes"
-      intro="AI ne aapke approval se Google Drive mein jo badlaav kiye. Galat laga to Undo karo, agar beech mein kisi ne wahi cheez na badli ho. File kabhi pakki delete nahi hoti: Trash se 30 din tak wapas aati hai."
+      intro="Changes BSM AI made in Google Drive with your approval. If one looks wrong, Undo it, as long as nobody has changed the same thing since. Files are never deleted for good: they can be restored from Trash for 30 days."
     >
       {error && <ErrorNote text={error} />}
       {loaded && !items.length && !files.length && !error && (
         <p className="text-[14px] text-ink-3">
-          Abhi koi badlaav nahi. Chat mein bolo, jaise &ldquo;Master Scoring
-          mein Asha ka score 82 kar do&rdquo; ya &ldquo;Dec Report ko Archive
-          folder mein daal do&rdquo;.
+          No changes yet. Ask in chat, for example &ldquo;Set Asha&apos;s score to 82
+          in Master Scoring&rdquo; or &ldquo;Move Dec Report to the Archive
+          folder&rdquo;.
         </p>
       )}
       {files.length > 0 && (
@@ -106,7 +106,7 @@ export default function DriveChangesPage() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[14.5px] font-medium text-ink">
-                    {g.rows.length} file kaam
+                    {g.rows.length} file {g.rows.length === 1 ? "action" : "actions"}
                   </p>
                   {g.undoable && (
                     <UndoPlanButton planId={g.plan_id} done={g.undone} drive />
@@ -141,7 +141,7 @@ export default function DriveChangesPage() {
                           {c.after}
                           {!c.undoable && (
                             <span className="ml-2 text-[12px] text-ink-3">
-                              Wapas: Doc mein File › Version history
+                              To restore: File › Version history in the Doc
                             </span>
                           )}
                         </td>
@@ -182,7 +182,7 @@ export default function DriveChangesPage() {
                           {c.before_formula || c.before_value || "—"}
                         </td>
                         <td className="py-1 font-mono text-[12px] text-ink">
-                          {c.after || "(khaali)"}
+                          {c.after || "(empty)"}
                         </td>
                       </tr>
                     ))}

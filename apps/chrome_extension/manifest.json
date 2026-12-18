@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "BSM AI",
-  "version": "1.1.0",
-  "description": "BSM AI ka chat Chrome ke side panel mein. Aapke khule tab pe kaam karta hai; har pakke kaam se pehle poochhta hai.",
+  "version": "1.2.0",
+  "description": "BSM AI chat in Chrome's side panel. Works on your open tab and asks before every final action.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "tabGroups", "scripting", "storage", "alarms", "sidePanel"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
-  "action": { "default_title": "BSM AI chat kholo" },
+  "action": { "default_title": "Open BSM AI chat" },
   "side_panel": { "default_path": "panel.html" }
 }

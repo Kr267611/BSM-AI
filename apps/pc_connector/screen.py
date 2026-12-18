@@ -19,8 +19,8 @@ MAX_WAIT = 10
 MAX_REPEAT = 20
 MAX_TYPE = 2000
 MOVED_PX = 8  # the mouse this far from where we left it = a person took over
-TAKEN_OVER = ("Kisi ne PC pe mouse hilaya, yaani wahan koi kaam kar raha hai. BSM AI ne is sawaal ka "
-              "screen control rok diya; ab sirf screenshot le sakte ho.")
+TAKEN_OVER = ("Someone moved the mouse on the PC, so a person is working there. BSM AI stopped screen control "
+              "for this question; only screenshots are allowed now.")
 
 LOOK = {"screenshot", "zoom", "cursor_position", "wait"}
 ACT = {"left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
@@ -54,10 +54,10 @@ def keys_for(combo: str) -> list[str]:
         k = part.strip()
         name = KEYS.get(k.lower()) or (k.lower() if len(k) == 1 and k.isprintable() else None)
         if not name:
-            raise ScreenError(f"'{k}' key samajh nahi aayi")
+            raise ScreenError(f"Unknown key: '{k}'")
         out.append(name)
     if not out:
-        raise ScreenError("Koi key nahi di")
+        raise ScreenError("No key given")
     return out
 
 
@@ -94,7 +94,7 @@ class Screen:
 
     def _real(self, xy) -> tuple[int, int]:
         if not (isinstance(xy, (list, tuple)) and len(xy) == 2 and all(isinstance(v, (int, float)) for v in xy)):
-            raise ScreenError("coordinate [x, y] chahiye")
+            raise ScreenError("coordinate [x, y] is needed")
         w, h = self.b.size()
         s = self._scale()
         return (min(w - 1, max(0, round(xy[0] / s))), min(h - 1, max(0, round(xy[1] / s))))
@@ -113,7 +113,7 @@ class Screen:
     # -- one call ---------------------------------------------------------------------
     def call(self, member: str, args: dict, session: str) -> dict:
         if member not in MEMBERS:
-            raise ScreenError(f"'{member}' is PC pe band hai")
+            raise ScreenError(f"'{member}' is turned off on this PC")
         args = args if isinstance(args, dict) else {}
         if member in ACT:
             self._check_hands_off(session)
@@ -136,11 +136,11 @@ class Screen:
     def _zoom(self, args):
         region = args.get("region")
         if not (isinstance(region, (list, tuple)) and len(region) == 4):
-            raise ScreenError("region [x0, y0, x1, y1] chahiye")
+            raise ScreenError("region [x0, y0, x1, y1] is needed")
         x0, y0 = self._real(region[:2])
         x1, y1 = self._real(region[2:])
         if x1 <= x0 or y1 <= y0:
-            raise ScreenError("region ulta hai: pehle upar-baayan kona, phir neeche-daayan")
+            raise ScreenError("region is reversed: give the top-left corner first, then the bottom-right")
         return self._image(self.b.grab().crop((x0, y0, x1, y1)), enlarge=True)  # zoom = see small text bigger
 
     def _cursor_position(self, args):
@@ -195,7 +195,7 @@ class Screen:
     def _scroll(self, args):
         direction = args.get("scroll_direction")
         if direction not in ("up", "down", "left", "right"):
-            raise ScreenError("scroll_direction up/down/left/right ho")
+            raise ScreenError("scroll_direction must be up, down, left or right")
         amount = max(1, min(MAX_REPEAT, int(args.get("scroll_amount") or 3)))
         x, y = self._real(args["coordinate"]) if args.get("coordinate") is not None else self.b.position()
         self.b.scroll(x, y, direction, amount, self._mods(args))
@@ -204,7 +204,7 @@ class Screen:
     def _type(self, args):
         text = str(args.get("text", ""))
         if not text or len(text) > MAX_TYPE:
-            raise ScreenError(f"type ke liye 1 se {MAX_TYPE} akshar do")
+            raise ScreenError(f"type needs 1 to {MAX_TYPE} characters")
         self.b.write(text)
         return {"text": "OK"}
 

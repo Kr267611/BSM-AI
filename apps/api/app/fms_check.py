@@ -53,9 +53,9 @@ def _dates(values: list[list]):
                 if (d := _date_near(values, r, c)) is not None:
                     found[t.split()[0]] = d
     if "from" not in found or "to" not in found:
-        raise ValueError("Scoring tab ke upar From aur To ki date nahi mili")
+        raise ValueError("No From and To dates found at the top of the scoring tab")
     if found["from"] > found["to"]:
-        raise ValueError("From ki date To ke baad hai")
+        raise ValueError("The From date is after the To date")
     return found["from"], found["to"]
 
 
@@ -89,7 +89,7 @@ def read_scoring(values: list[list]) -> dict:
             break
     if header_row is None or any(k not in cols for k in COUNTS):
         missing = [NAMES_HI[k] for k in COUNTS if k not in cols] if header_row is not None else list(NAMES_HI.values())
-        raise ValueError(f"Scoring tab mein {', '.join(missing)} column nahi mila")
+        raise ValueError(f"Column not found in the scoring tab: {', '.join(missing)}")
     first = min(cols.values())
     rows = []
     for r in range(header_row + 1, len(values)):

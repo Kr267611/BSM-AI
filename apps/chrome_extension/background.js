@@ -14,7 +14,7 @@ let ws = null;
 let welcomed = false;
 let pinger = null;
 let retryMs = 2000;
-let status = "Juda nahi";
+let status = "Not connected";
 let session = null; // {id, sites, tabId, groupId, ownTab, stopped}
 
 // ---- settings and state ---------------------------------------------------------
@@ -46,9 +46,9 @@ function setStatus(text) {
 async function connect() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const { server, key } = await settings();
-  if (!key) return setStatus("Key nahi daali (BSM AI ke Connectors page se lo)");
+  if (!key) return setStatus("No key entered (get one from BSM AI's Connectors page)");
   const url = server.replace(/^http/, "ws") + "/api/chrome/connect";
-  setStatus("Jud raha hai…");
+  setStatus("Connecting…");
   const sock = new WebSocket(url);
   ws = sock;
   welcomed = false;
@@ -58,7 +58,7 @@ async function connect() {
     const brand = (navigator.userAgentData?.brands || []).find((b) => /Chrome|Edge/.test(b.brand));
     sock.send(JSON.stringify({ type: "hello", key, version: VERSION,
                                browser: brand ? `${brand.brand} ${brand.version}` : "Chrome" }));
-    setStatus("Key jaanch raha hai…");
+    setStatus("Checking the key…");
     waitTimer = setTimeout(() => {
       if (ws === sock && !welcomed) sock.close();
     }, WELCOME_WAIT_MS);
@@ -88,7 +88,7 @@ async function connect() {
     if (ev.code === REVOKED) bye = bye || L.serverSays({ type: "bye", reason: "bad_key" });
     if (ev.code === 4000) bye = bye || L.serverSays({ type: "bye", reason: "replaced" });
     if (bye && !bye.retry) return setStatus(bye.status);
-    setStatus(bye ? bye.status : "Juda nahi (dobara koshish ho rahi hai)");
+    setStatus(bye ? bye.status : "Not connected (retrying)");
     setTimeout(connect, retryMs);
     retryMs = Math.min(retryMs * 2, 60000);
   };
@@ -118,22 +118,22 @@ function waitForLoad(tabId) {
 
 async function sessionTab() {
   const s = await loadSession();
-  if (!s || !s.tabId) throw new Error("BSM AI ka tab khula nahi hai: pehle chrome_open se site kholo.");
+  if (!s || !s.tabId) throw new Error("BSM AI's tab is not open: open a site with chrome_open first.");
   try {
     return await chrome.tabs.get(s.tabId);
   } catch (e) {
     s.tabId = null;
     await saveSession();
-    throw new Error("BSM AI ka tab band ho gaya. chrome_open se dobara kholo.");
+    throw new Error("BSM AI's tab was closed. Open it again with chrome_open.");
   }
 }
 
 // The tab may have moved on (a clicked link, a redirect): act only on a page of an approved, unblocked site.
 async function checkPage(tab) {
   const s = await loadSession();
-  if (L.isBlocked(tab.url || "")) throw new Error("Is page pe BSM AI kaam nahi karta (bank, payment, account ya BSM AI).");
+  if (L.isBlocked(tab.url || "")) throw new Error("BSM AI does not work on this page (banking, payment, account or BSM AI).");
   if (!L.siteAllowed(tab.url || "", s.sites))
-    throw new Error(`Tab ab ${L.hostOf(tab.url) || "anjaan page"} pe hai, jo approval card mein nahi tha. chrome_open se approved site pe wapas jao ya nayi approval lo.`);
+    throw new Error(`The tab is now on ${L.hostOf(tab.url) || "an unknown page"}, which was not on the approval card. Go back to an approved site with chrome_open, or get a new approval.`);
 }
 
 async function inPage(cmd, args) {
@@ -141,7 +141,7 @@ async function inPage(cmd, args) {
   await checkPage(tab);
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["lib.js", "content.js"] });
   const out = await chrome.tabs.sendMessage(tab.id, { from: "bsm-background", cmd, args });
-  if (!out || !out.ok) throw new Error((out && out.error) || "Page ne jawab nahi diya.");
+  if (!out || !out.ok) throw new Error((out && out.error) || "The page did not respond.");
   return out.result;
 }
 
@@ -155,8 +155,8 @@ async function afterAction(result) {
 
 async function open(url) {
   const s = await loadSession();
-  if (L.isBlocked(url)) throw new Error("Ye site BSM AI nahi kholta (bank, payment, account ya BSM AI).");
-  if (!L.siteAllowed(url, s.sites)) throw new Error("Ye site approval card mein nahi thi.");
+  if (L.isBlocked(url)) throw new Error("BSM AI does not open this site (banking, payment, account or BSM AI).");
+  if (!L.siteAllowed(url, s.sites)) throw new Error("This site was not on the approval card.");
   let tabId = s.tabId;
   if (tabId && s.ownTab) {
     // The person's own tab: opening the page it is already on would reload it and wipe what they typed.
@@ -222,8 +222,8 @@ async function run(tool, args) {
     return { ok: true, sites, tab: own ? own.id : null };
   }
   const s = await loadSession();
-  if (!s || s.id !== args.session) throw new Error("Ye Chrome session ab chalu nahi hai.");
-  if (s.stopped) throw new Error("User ne Stop dabaya. Chrome ka kaam band hai.");
+  if (!s || s.id !== args.session) throw new Error("This Chrome session is no longer running.");
+  if (s.stopped) throw new Error("The user clicked Stop. Chrome work has stopped.");
   switch (tool) {
     case "open": return open(String(args.url || ""));
     case "read": return inPage("read", { query: args.query || "" });
@@ -235,7 +235,7 @@ async function run(tool, args) {
     case "key": return afterAction(await inPage("key", { key: args.key }));
     case "screenshot": return screenshot();
     case "stop": await stop(false); return { ok: true };
-    default: throw new Error("Anjaan kaam: " + tool);
+    default: throw new Error("Unknown action: " + tool);
   }
 }
 

@@ -55,7 +55,7 @@ def test_apply_tools_wait_for_approval_with_a_card(drive, monkeypatch):
     token = google_login.CURRENT_USER.set(USER)
     try:
         assert t.card({"plan_id": pid})["kind"] == "drive"
-        assert "dobara Google se login" in t.precheck({"plan_id": pid})
+        assert "sign in with Google again" in t.precheck({"plan_id": pid})
     finally:
         google_login.CURRENT_USER.reset(token)
 

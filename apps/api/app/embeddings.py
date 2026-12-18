@@ -51,7 +51,7 @@ def embed(texts: list[str], kind: str = "document") -> list[list[float]]:
     """kind: 'document' when indexing, 'query' for a search question."""
     p = provider()
     if not p or not texts:
-        raise EmbeddingError("Embedding ke liye OPENAI_API_KEY ya GEMINI_API_KEY chahiye")
+        raise EmbeddingError("Embeddings need OPENAI_API_KEY or GEMINI_API_KEY")
     model, price = MODELS[p]
     out: list[list[float]] = []
     tokens = 0

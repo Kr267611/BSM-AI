@@ -152,11 +152,11 @@ def build(tab: str, header: list[str], values: list[list[str]], raw: list[list],
             for i in targets:
                 text = str(after if after is not None else "")
                 if "{row}" in text and not text.startswith("="):
-                    return NeedsInput("bad_formula", ["formula '=' se shuru karo, jaise =B{row}*0.4"])
+                    return NeedsInput("bad_formula", ["start the formula with '=', for example =B{row}*0.4"])
                 text = text.replace("{row}", str(sheet_row(i)))
                 address = f"{tab}!{col_letters(c)}{sheet_row(i)}"
                 if address in seen:
-                    return NeedsInput("bad_change", [f"{address} do baar badal raha hai"])
+                    return NeedsInput("bad_change", [f"{address} is changed twice"])
                 seen.add(address)
                 before_formula = str(_at(formulas, i, c))
                 before_formula = before_formula if before_formula.startswith("=") else ""
@@ -167,18 +167,18 @@ def build(tab: str, header: list[str], values: list[list[str]], raw: list[list],
                         over_formula += 1
                 if rows.get("new_row"):
                     first = sets.get(header[0]) if header else None
-                    key = str(first or next((v for k, v in sets.items() if norm(k) == norm(header[0])), "(nayi row)"))
+                    key = str(first or next((v for k, v in sets.items() if norm(k) == norm(header[0])), "(new row)"))
                 else:
                     key = str(_at(values, i, key_col))
                 cells.append(Cell(address, sheet_row(i), key, header[c], str(_at(values, i, c)), before_formula, text))
                 rows_touched.add(i)
 
     if len(rows_touched) > MAX_ROWS:
-        return NeedsInput("too_many", [f"{len(rows_touched)} rows; {MAX_ROWS} tak hi ek baar mein"])
+        return NeedsInput("too_many", [f"{len(rows_touched)} rows; at most {MAX_ROWS} at a time"])
     if skipped:
-        warnings.append(f"{skipped} row chhodi (wahan number nahi tha)")
+        warnings.append(f"{skipped} {'row' if skipped == 1 else 'rows'} skipped (no number there)")
     if over_formula:
-        warnings.append(f"{over_formula} cells mein formula hat ke value aayegi")
+        warnings.append(f"{over_formula} cells will have their formula replaced by a value")
     if formula_change:
         warnings.append(f"{formula_change} cells ka formula column badlega")
     return cells, warnings

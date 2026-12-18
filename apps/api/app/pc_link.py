@@ -17,11 +17,11 @@ from . import auth, db, office_pc, store
 
 LIFE = 300
 MAX_OPEN = 5
-DESKTOP_VERSION = "0.1.0"
+DESKTOP_VERSION = "0.1.1"
 DESKTOP_URL = "https://github.com/Kr267611/BSM-AI/releases/latest/download/BSM-AI-Setup.exe"
 
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
-BAD_LINK = "Link purana ya galat hai. BSM AI app mein dobara 'Is PC ko jodo' dabao."
+BAD_LINK = "This link has expired or is not valid. In the BSM AI app, click 'Connect this PC' again."
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pc_links (code_hash TEXT PRIMARY KEY, challenge TEXT, user_email TEXT, pc TEXT,
@@ -55,14 +55,14 @@ def start(email: str, challenge: str, pc: str) -> str:
     email = (email or "").strip().lower()
     pc = (pc or "").strip()
     if not CHALLENGE.fullmatch(challenge or ""):
-        raise LinkError(400, "Link adhoora hai. BSM AI app se dobara 'Is PC ko jodo' dabao.")
+        raise LinkError(400, "This link is incomplete. In the BSM AI app, click 'Connect this PC' again.")
     if not pc or len(pc) > 60 or any(ch in pc for ch in "\r\n\t"):
-        raise LinkError(400, "Computer ka naam galat hai.")
+        raise LinkError(400, "The computer name is not valid.")
     now = time.time()
     store.execute("DELETE FROM pc_links WHERE created_at < %s", (now - LIFE,))
     open_now = store.rows("SELECT COUNT(*) AS n FROM pc_links WHERE user_email=%s", (email,))[0]["n"]
     if open_now >= MAX_OPEN:
-        raise LinkError(429, "Bahut saare link khule hain. 5 minute baad dobara koshish karo.")
+        raise LinkError(429, "Too many open links. Please try again in 5 minutes.")
     code = secrets.token_urlsafe(32)
     store.execute("INSERT INTO pc_links (code_hash, challenge, user_email, pc, created_at) VALUES (%s,%s,%s,%s,%s)",
                   (_hash(code), challenge, email, pc, now))
@@ -90,6 +90,6 @@ def exchange(code: str, verifier: str) -> dict:
                                                                              link["challenge"]):
         raise LinkError(400, BAD_LINK)
     email = link["user_email"]
-    device = office_pc.create_device(f"{_first_name(email)} ka PC ({link['pc']})", owner=email)
+    device = office_pc.create_device(f"{_first_name(email)}'s PC ({link['pc']})", owner=email)
     return {"device_id": device["id"], "device_key": device["key"], "token": auth.make_token(email)[0],
             "email": email, "name": device["name"], "user_name": _full_name(email)}

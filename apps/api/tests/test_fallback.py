@@ -94,7 +94,7 @@ def test_empty_reply_hands_over(agent):
     agent["pa"].behave = lambda: _ret(reply(""))
     ev = run()
     assert answer(ev) == "B ka jawab"
-    assert "khaali" in handovers(ev)[0]
+    assert "empty" in handovers(ev)[0]
     # the empty turn is not kept in the chat history
     assert [m.get("text") for m in orchestrator.HISTORY["fallback-test"] if m["role"] == "assistant"] == ["B ka jawab"]
 
@@ -103,7 +103,7 @@ def test_refusal_hands_over(agent):
     agent["pa"].behave = lambda: _ret(reply("", stop="refusal"))
     ev = run()
     assert answer(ev) == "B ka jawab"
-    assert "mana" in handovers(ev)[0]
+    assert "declined" in handovers(ev)[0]
 
 
 def test_all_models_fail_says_which_were_tried(agent):
@@ -121,7 +121,7 @@ def test_all_models_fail_says_which_were_tried(agent):
 def test_empty_reply_kept_when_no_other_model(agent):
     agent["pa"].behave = lambda: _ret(reply(""))
     agent["pb"].behave = lambda: _ret(reply(""))
-    assert answer(run()) == "(khaali jawab)"
+    assert answer(run()) == "(empty answer)"
 
 
 def test_claude_gets_longer_wait_than_free_models(agent, monkeypatch):

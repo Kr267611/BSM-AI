@@ -41,8 +41,8 @@ PERCENT = "0.0%"
 DATE = "dd-mm-yyyy"
 KINDS = ("rupee", "number", "percent", "date", "text")
 HEADER_FILL = {"red": 0.91, "green": 0.93, "blue": 0.97}
-RELOGIN = ("Google Sheet banane ke liye ek baar dobara Google se login karo (nayi file banane ki permission "
-           "chahiye). Login ke baad wahi sawaal phir poochho.")
+RELOGIN = ("To create a Google Sheet, please sign in with Google again once (permission to create new files "
+           "is needed). Then ask the same question again.")
 MONEY_WORDS = re.compile(r"amount|amt|balance|bal\b|rate|price|value|total|outstanding|due|paid|payment|sales|"
                          r"purchase|cost|rs\b|inr|₹|rupee", re.I)
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T[\d:.]+)?$")
@@ -76,7 +76,7 @@ def _http(email: str, method: str, url: str, *, json: dict | None = None, data: 
     if r.status_code in (401, 403):
         raise SheetError(RELOGIN)
     if r.status_code == 429:
-        raise SheetError("Google abhi busy hai (bahut saari requests). Ek minute baad dobara try karo.")
+        raise SheetError("Google is busy right now (too many requests). Please try again in a minute.")
     if r.status_code >= 300:
         reason = google_login.google_reason(r.text)
         log.warning("Google %s %s -> %s: %s", method, url.split("?")[0], r.status_code, reason)
@@ -86,7 +86,7 @@ def _http(email: str, method: str, url: str, *, json: dict | None = None, data: 
 
 def _ready(email: str) -> None:
     if not email:
-        raise SheetError("Google Sheet sirf Google se login kiye user ke liye banti hai. CSV download kar sakte ho.")
+        raise SheetError("Google Sheets can only be made for users signed in with Google. You can download a CSV instead.")
     if not google_login.can_create_files(email):
         raise SheetError(RELOGIN)
 
@@ -174,7 +174,7 @@ def sql_rows(sql: str) -> tuple[list[str], list[list], bool]:
     """A read-only query on company data, up to ROW_LIMIT rows: (columns, rows, truncated)."""
     sql = str(sql or "").strip().rstrip(";").strip()
     if not re.match(r"(?is)^(select|with)\b", sql) or ";" in sql:
-        raise SheetError("Sheet ke liye sirf ek SELECT ya WITH query chal sakti hai.")
+        raise SheetError("A sheet can only run a single SELECT or WITH query.")
     if auth.dept_sql_blocked(sql, google_login.CURRENT_USER.get() or ""):
         raise SheetError(auth.DEPT_REFUSED)
     try:
@@ -207,16 +207,16 @@ def _formulas(items, nrows: int, ncols: int) -> list[tuple[int, int, str]]:
     if not items:
         return []
     if not isinstance(items, list) or len(items) > MAX_FORMULAS:
-        raise SheetError(f"Ek tab mein max {MAX_FORMULAS} formulas de sakte ho.")
+        raise SheetError(f"At most {MAX_FORMULAS} formulas per tab.")
     out = []
     for f in items:
         m = A1.match(str((f or {}).get("cell", "")).strip().upper())
         formula = str((f or {}).get("formula", "")).strip()
         if not m or not formula.startswith("="):
-            raise SheetError("Formula ke liye 'cell' (jaise C2) aur '=' se shuru hone wala 'formula' do.")
+            raise SheetError("A formula needs a 'cell' (like C2) and a 'formula' starting with '='.")
         col, row = _col_index(m.group(1)), int(m.group(2)) - 1
         if col >= MAX_COLUMNS or row > nrows + 50:
-            raise SheetError(f"Formula ki cell {m.group(0)} data se bahut door hai.")
+            raise SheetError(f"Formula cell {m.group(0)} is too far from the data.")
         out.append((row, col, formula))
         if f.get("fill_down"):
             base = row + 1
@@ -232,30 +232,30 @@ def build_tabs(tabs) -> list[dict]:
     if not isinstance(tabs, list) or not tabs:
         raise SheetError("Kam se kam ek tab do.")
     if len(tabs) > MAX_TABS:
-        raise SheetError(f"Ek sheet mein max {MAX_TABS} tabs ho sakte hain.")
+        raise SheetError(f"At most {MAX_TABS} tabs per sheet.")
     used: set[str] = set()
     out, cells = [], 0
     for i, t in enumerate(tabs):
         t = t if isinstance(t, dict) else {}
         has_sql, has_rows = bool(t.get("sql")), t.get("rows") is not None or t.get("columns") is not None
         if has_sql == has_rows:
-            raise SheetError("Har tab mein ya to 'sql' do ya 'columns' + 'rows', dono nahi.")
+            raise SheetError("Each tab needs either 'sql' or 'columns' + 'rows', not both.")
         truncated = False
         if has_sql:
             columns, rows, truncated = sql_rows(t["sql"])
         else:
             columns, rows = t.get("columns") or [], t.get("rows") or []
             if not isinstance(columns, list) or not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
-                raise SheetError("'columns' ek list aur 'rows' list-of-lists honi chahiye.")
+                raise SheetError("'columns' must be a list and 'rows' a list of lists.")
             if len(rows) > ROW_LIMIT:
                 rows, truncated = rows[:ROW_LIMIT], True
         columns = [str(c) for c in columns][:MAX_COLUMNS]
         if not columns:
-            raise SheetError("Tab mein kam se kam ek column chahiye.")
+            raise SheetError("A tab needs at least one column.")
         rows = _normalize(rows, len(columns))
         cells += (len(rows) + 1) * len(columns)
         if cells > MAX_CELLS:
-            raise SheetError(f"Sheet bahut badi hai (max {MAX_CELLS:,} cells). Report ko chhota karo ya filter lagao.")
+            raise SheetError(f"The sheet is too big (max {MAX_CELLS:,} cells). Make the report smaller or add a filter.")
         given = t.get("formats") if isinstance(t.get("formats"), dict) else {}
         formats = []
         for c, name in enumerate(columns):

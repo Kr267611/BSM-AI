@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Callable
 
 GRAMMAR = ["hey b s m", "hi b s m", "ok b s m", "okay b s m", "[unk]"]
-MIC_ERROR = "Mic nahi mila ya koi aur use kar raha hai. Ctrl+Shift+Space se bolo."
-MODEL_ERROR = "Hey BSM ka model nahi mila. Ctrl+Shift+Space se bolo."
+MIC_ERROR = "No microphone found, or another app is using it. Press Ctrl+Shift+Space to talk."
+MODEL_ERROR = "The \"Hey BSM\" model is missing. Press Ctrl+Shift+Space to talk."
 log = logging.getLogger("bsm.wake")
 WAKE = re.compile(r"\b(hey|hi|ok|okay) bsm\b")
 

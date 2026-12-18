@@ -94,11 +94,11 @@
   // Render's proxy may drop the close frame, so the server says why in a plain message first.
   function serverSays(msg) {
     msg = msg || {};
-    if (msg.type === "welcome") return { ok: true, retry: true, status: "Juda hua" + (msg.name ? ` (${clip(msg.name, 60)})` : "") };
+    if (msg.type === "welcome") return { ok: true, retry: true, status: "Connected" + (msg.name ? ` (${clip(msg.name, 60)})` : "") };
     if (msg.type !== "bye") return null;
-    if (msg.reason === "bad_key") return { ok: false, retry: false, status: "Key galat hai ya hata di gayi. Connectors page se nayi key lo." };
-    if (msg.reason === "replaced") return { ok: false, retry: false, status: "Ye key kisi aur Chrome mein chalu ho gayi." };
-    return { ok: false, retry: true, status: "Server ne connection band kiya (dobara koshish ho rahi hai)" };
+    if (msg.reason === "bad_key") return { ok: false, retry: false, status: "The key is wrong or was removed. Get a new key from the Connectors page." };
+    if (msg.reason === "replaced") return { ok: false, retry: false, status: "This key is now in use in another Chrome." };
+    return { ok: false, retry: true, status: "The server closed the connection (retrying)" };
   }
 
   // What the side panel may tell BSM AI about a tab: nothing at all for blocked and browser pages.

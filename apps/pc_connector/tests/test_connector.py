@@ -69,7 +69,7 @@ def test_safe_path_refuses_dotdot_absolute_and_unknown_folder(tmp_path):
     for bad in ["../secret.txt", "sub/../../secret.txt", str(tmp_path / "secret.txt"), "C:\\Windows", "\\\\server\\share"]:
         with pytest.raises(c.ConnectorError):
             c.safe_path(cfg, "Docs", bad)
-    with pytest.raises(c.ConnectorError, match="folder"):
+    with pytest.raises(c.ConnectorError, match="[Ff]older"):
         c.safe_path(cfg, "Windows", "")
 
 
@@ -130,7 +130,7 @@ def test_read_csv_excel_text_limits(tmp_path):
     assert x["kind"] == "excel" and x["sheet"] == "Stock" and x["sheets"] == ["Stock", "Other"]
     assert x["columns"] == ["item", "qty"] and x["rows"] == [["Silk", 12]]
     assert c.read_file(cfg, "Docs", "stock.xlsx", sheet="Other")["columns"] == ["x"]
-    with pytest.raises(c.ConnectorError, match="sheet"):
+    with pytest.raises(c.ConnectorError, match="[Ss]heet"):
         c.read_file(cfg, "Docs", "stock.xlsx", sheet="Nahi")
 
     (tmp_path / "docs" / "long.txt").write_text("a" * 30000, encoding="utf-8")
@@ -146,9 +146,9 @@ def test_read_file_too_big(tmp_path, monkeypatch):
     cfg = make_cfg(tmp_path)
     (tmp_path / "docs" / "big.txt").write_text("a" * 100, encoding="utf-8")
     monkeypatch.setattr(c, "MAX_FILE_BYTES", 50)
-    with pytest.raises(c.ConnectorError, match="badi"):
+    with pytest.raises(c.ConnectorError, match="too big"):
         c.read_file(cfg, "Docs", "big.txt")
-    with pytest.raises(c.ConnectorError, match="nahi mili"):
+    with pytest.raises(c.ConnectorError, match="not found"):
         c.read_file(cfg, "Docs", "missing.txt")
 
 
@@ -250,7 +250,7 @@ def test_open_tools_refused_without_opener(tmp_path):
     cfg = make_cfg(tmp_path)
     assert not {"open_app", "open_url"} & {t["name"] for t in c.tool_list(cfg)}
     r = asyncio.run(c.handle(cfg, {"type": "call", "id": "1", "tool": "open_app", "args": {"name": "notepad"}}))
-    assert r["type"] == "error" and "allowed nahi" in r["error"]
+    assert r["type"] == "error" and "not allowed" in r["error"]
 
 
 # ---- the link -------------------------------------------------------------------------

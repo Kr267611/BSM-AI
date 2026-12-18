@@ -190,11 +190,11 @@ export default function PluginsPage() {
         <DrivePanel plugin={drive} onToggle={(v) => drive && toggle(drive, v)} onNotice={setNotice} onChange={load} />
       </Section>
 
-      <Section title="Chrome" note="BSM AI aapke apne Chrome mein site khol ke padh, click aur type kar sakta hai.">
+      <Section title="Chrome" note="BSM AI can open sites in your own Chrome, read them, click and type.">
         <ChromePanel plugin={chrome} admin={admin} onToggle={(v) => chrome && toggle(chrome, v)} />
       </Section>
 
-      <Section title="Computer" note="Har staff apna PC jodta hai. BSM AI sirf usi ke chat se, usi ke PC ki screen chala sakta hai.">
+      <Section title="Computer" note="Each person connects their own PC. BSM AI can use a PC's screen only from its owner's chats.">
         <ComputerPanel plugin={computer} admin={admin} onToggle={(v) => computer && toggle(computer, v)} />
       </Section>
 
@@ -657,10 +657,10 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
           <div className="min-w-0">
             <h3 className="text-[15px] font-semibold">Chrome control</h3>
             <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
-              Har sawaal pe pehle approval card (plan aur sites), aur har Send, Submit, Pay, Delete ya Save se pehle alag card.
-              Password, OTP aur card number kabhi nahi bharta. Bank aur payment sites band. Sirf Claude models.
+              An approval card (plan and sites) before every request, and a separate card before every Send, Submit, Pay, Delete or Save.
+              Never fills in passwords, OTPs or card numbers. Banking and payment sites are blocked. Claude models only.
             </p>
-            <p className="mt-1 text-[13px] text-ink-3">{on ? "Chalu hai." : admin ? "Band hai: switch on karo." : "Band hai: admin on karega."}</p>
+            <p className="mt-1 text-[13px] text-ink-3">{on ? "On." : admin ? "Off: turn the switch on." : "Off: an admin needs to turn it on."}</p>
           </div>
         </div>
         {admin && <Toggle on={on} onChange={onToggle} label="Chrome control for everyone" />}
@@ -669,14 +669,14 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
       <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
         <li>
           <a className="inline-flex items-center gap-1 font-medium text-indigo hover:underline" href="/bsm-ai-chrome.zip" download>
-            <Download size={14} /> Extension download karo
+            <Download size={14} /> Download the extension
           </a>{" "}
-          aur zip ko ek folder mein kholo.
+          and unzip it into a folder.
         </li>
         <li>
-          Chrome mein <code>chrome://extensions</code> kholo, <b>Developer mode</b> on karo, <b>Load unpacked</b> se wo folder chuno.
+          In Chrome open <code>chrome://extensions</code>, turn on <b>Developer mode</b>, and choose that folder with <b>Load unpacked</b>.
         </li>
-        <li><b>Chrome jodo</b> dabao, key copy karke extension ke popup mein paste karo.</li>
+        <li>Click <b>Connect Chrome</b>, copy the key and paste it into the extension&apos;s popup.</li>
       </ol>
 
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
@@ -688,7 +688,7 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
               <div className="min-w-0">
                 <p className="truncate font-medium">{d.name}</p>
                 <p className="text-[12.5px] text-ink-3">
-                  {d.online ? `Juda hua${d.browser ? ` (${d.browser})` : ""}` : d.last_seen ? `Offline, aakhri baar ${timeAgo(d.last_seen)}` : "Abhi tak juda nahi"}
+                  {d.online ? `Connected${d.browser ? ` (${d.browser})` : ""}` : d.last_seen ? `Offline, last seen ${timeAgo(d.last_seen)}` : "Not connected yet"}
                   {admin && d.user_email ? `, ${d.user_email}` : ""}
                 </p>
               </div>
@@ -703,10 +703,10 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
       <div className="mt-4">
         {google ? (
           <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
-            <Plus size={16} /> Chrome jodo
+            <Plus size={16} /> Connect Chrome
           </button>
         ) : (
-          <p className="text-[13px] text-ink-3">Chrome jodne ke liye Google se login karo (password login se nahi judta).</p>
+          <p className="text-[13px] text-ink-3">Sign in with Google to connect Chrome (a password sign-in cannot connect it).</p>
         )}
       </div>
       {adding && <AddChromeDialog onClose={() => { setAdding(false); load(); }} />}
@@ -737,8 +737,8 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
 
   if (key) {
     return (
-      <Dialog title="Chrome ki key" onClose={onClose}>
-        <p className="text-[13.5px] text-ink-2">Ye key sirf abhi dikhegi. Copy karke extension ke popup mein paste karo, phir Save dabao.</p>
+      <Dialog title="Chrome key" onClose={onClose}>
+        <p className="text-[13.5px] text-ink-2">This key is shown only now. Copy it, paste it into the extension&apos;s popup and click Save.</p>
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
           <code className="min-w-0 flex-1 break-all text-[12.5px]">{key}</code>
           <button
@@ -748,7 +748,7 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
             {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
           </button>
         </div>
-        <p className="mt-3 text-[13px] text-ink-3">Key ko password ki tarah rakho. Popup mein &ldquo;Juda hua&rdquo; dikhe to tayyar.</p>
+        <p className="mt-3 text-[13px] text-ink-3">Treat the key like a password. When the popup says &ldquo;Connected&rdquo;, you are ready.</p>
         <div className="mt-6 flex justify-end">
           <button className={btnPrimary} onClick={onClose}>
             Done
@@ -759,10 +759,10 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title="Chrome jodo" onClose={onClose}>
+    <Dialog title="Connect Chrome" onClose={onClose}>
       <form onSubmit={submit}>
         <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-          Naam (kaunsa computer)
+          Name (which computer)
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} />
         </label>
         {error && <div className="mt-3"><ErrorNote text={error} /></div>}
@@ -771,7 +771,7 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
             Cancel
           </button>
           <button type="submit" className={btnPrimary} disabled={busy}>
-            {busy ? "Ban rahi hai..." : "Key banao"}
+            {busy ? "Creating..." : "Create key"}
           </button>
         </div>
       </form>
@@ -817,7 +817,7 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
   }, [load]);
 
   async function remove(d: PcDevice) {
-    if (!confirm(`${d.name} hatana hai? Uski key turant band ho jaayegi aur BSM AI us PC tak nahi pahunchega.`)) return;
+    if (!confirm(`Remove ${d.name}? Its key stops working at once, and BSM AI can no longer reach that PC.`)) return;
     try {
       await del(`/api/pc/devices/${d.id}`);
       load();
@@ -846,10 +846,10 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
           <div className="min-w-0">
             <h3 className="text-[15px] font-semibold">Computer control</h3>
             <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
-              BSM AI aapke PC ki screen dekh ke mouse aur keyboard chala sakta hai. Har sawaal pe pehle approval card aata hai,
-              mouse hilate hi ruk jaata hai, aur password ya OTP kabhi type nahi karta. Sirf Claude models.
+              BSM AI can see your PC&apos;s screen and use its mouse and keyboard. Every request needs an approval card first,
+              it stops the moment you move the mouse, and it never types passwords or OTPs. Claude models only.
             </p>
-            <p className="mt-1 text-[13px] text-ink-3">{on ? "Chalu hai." : admin ? "Band hai: switch on karo." : "Band hai: admin on karega."}</p>
+            <p className="mt-1 text-[13px] text-ink-3">{on ? "On." : admin ? "Off: turn the switch on." : "Off: an admin needs to turn it on."}</p>
           </div>
         </div>
         {admin && <Toggle on={on} onChange={onToggle} label="Computer control for everyone" />}
@@ -862,39 +862,39 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
           aria-disabled={!app}
           onClick={(e) => !app && e.preventDefault()}
         >
-          <Download size={16} /> BSM AI app download karo
+          <Download size={16} /> Download the BSM AI app
         </a>
         <span className="text-[12.5px] text-ink-3">
-          Windows{app ? `, version ${app.version}` : ""}. Install karke &ldquo;Is PC ko jodo&rdquo; dabao: key copy nahi karni padti.
+          Windows{app ? `, version ${app.version}` : ""}. Install it and click &ldquo;Connect this PC&rdquo;: no key to copy.
         </span>
       </div>
 
       <details className="mt-4 text-[13.5px] text-ink-2">
-        <summary className="cursor-pointer select-none hover:text-ink">Bina app ke (advanced)</summary>
+        <summary className="cursor-pointer select-none hover:text-ink">Without the app (advanced)</summary>
       <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
         <li>
-          Apne PC pe{" "}
+          On your PC, install{" "}
           <a className="font-medium text-indigo hover:underline" href="https://www.python.org/downloads/" target="_blank" rel="noopener">
-            Python 3.11 ya naya
+            Python 3.11 or newer
           </a>{" "}
-          install karo (&ldquo;Add python.exe to PATH&rdquo; tick karo).
+          (tick &ldquo;Add python.exe to PATH&rdquo;).
         </li>
         <li>
           <a className="inline-flex items-center gap-1 font-medium text-indigo hover:underline" href="/bsm-pc-connector.zip" download>
-            <Download size={14} /> Connector download karo
+            <Download size={14} /> Download the connector
           </a>{" "}
-          aur zip ko ek folder mein kholo.
+          and unzip it into a folder.
         </li>
-        <li><b>Mera PC jodo</b> dabao aur key copy karo.</li>
-        <li><code>start-connector.bat</code> pe double-click karo, key paste karo (right-click) aur Enter dabao.</li>
+        <li>Click <b>Connect my PC</b> and copy the key.</li>
+        <li>Double-click <code>start-connector.bat</code>, paste the key (right-click) and press Enter.</li>
       </ol>
       <div className="mt-3">
         {google ? (
           <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
-            <Plus size={16} /> Mera PC jodo
+            <Plus size={16} /> Connect my PC
           </button>
         ) : (
-          <p className="text-[13px] text-ink-3">Apna PC jodne ke liye Google se login karo (password login se nahi judta).</p>
+          <p className="text-[13px] text-ink-3">Sign in with Google to connect your PC (a password sign-in cannot connect it).</p>
         )}
       </div>
       </details>
@@ -908,8 +908,8 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
               <div className="min-w-0">
                 <p className="truncate font-medium">{d.name}</p>
                 <p className="text-[12.5px] text-ink-3">
-                  {d.online ? `Juda hua${d.pc_name ? ` (${d.pc_name})` : ""}` : d.last_seen ? `Offline, aakhri baar ${timeAgo(d.last_seen)}` : "Abhi tak juda nahi"}
-                  {d.online && !d.screen_ready ? ", screen control PC ki config mein band" : ""}
+                  {d.online ? `Connected${d.pc_name ? ` (${d.pc_name})` : ""}` : d.last_seen ? `Offline, last seen ${timeAgo(d.last_seen)}` : "Not connected yet"}
+                  {d.online && !d.screen_ready ? ", screen control is off in the PC's config" : ""}
                   {admin && d.user_email ? `, ${d.user_email}` : ""}
                 </p>
               </div>
@@ -936,7 +936,7 @@ function firstName(email: string | null): string {
 }
 
 function AddMyPcDialog({ on, onClose }: { on: boolean; onClose: () => void }) {
-  const [name, setName] = useState(() => (firstName(getUserEmail()) ? `${firstName(getUserEmail())} ka PC` : "Mera PC"));
+  const [name, setName] = useState(() => (firstName(getUserEmail()) ? `${firstName(getUserEmail())}'s PC` : "My PC"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
@@ -958,8 +958,8 @@ function AddMyPcDialog({ on, onClose }: { on: boolean; onClose: () => void }) {
 
   if (key) {
     return (
-      <Dialog title="Aapke PC ki key" onClose={onClose}>
-        <p className="text-[13.5px] text-ink-2">Ye key sirf abhi dikhegi. Copy kar lo, phir PC pe <code>start-connector.bat</code> chala ke paste karo.</p>
+      <Dialog title="Your PC key" onClose={onClose}>
+        <p className="text-[13.5px] text-ink-2">This key is shown only now. Copy it, then run <code>start-connector.bat</code> on the PC and paste it.</p>
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
           <code className="min-w-0 flex-1 break-all text-[12.5px]">{key}</code>
           <button
@@ -970,8 +970,8 @@ function AddMyPcDialog({ on, onClose }: { on: boolean; onClose: () => void }) {
           </button>
         </div>
         <p className="mt-3 text-[13px] text-ink-3">
-          Key ko password ki tarah rakho. PC juda to yahan &ldquo;Juda hua&rdquo; dikhega.
-          {on ? "" : " Computer control abhi band hai: admin ke on karne ke baad hi chat mein kaam karega."}
+          Treat the key like a password. When the PC connects, it shows &ldquo;Connected&rdquo; here.
+          {on ? "" : " Computer control is off: it works in chat only after an admin turns it on."}
         </p>
         <div className="mt-6 flex justify-end">
           <button className={btnPrimary} onClick={onClose}>
@@ -983,10 +983,10 @@ function AddMyPcDialog({ on, onClose }: { on: boolean; onClose: () => void }) {
   }
 
   return (
-    <Dialog title="Mera PC jodo" onClose={onClose}>
+    <Dialog title="Connect my PC" onClose={onClose}>
       <form onSubmit={submit}>
         <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
-          PC ka naam
+          PC name
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} />
         </label>
         {error && <div className="mt-3"><ErrorNote text={error} /></div>}
@@ -995,7 +995,7 @@ function AddMyPcDialog({ on, onClose }: { on: boolean; onClose: () => void }) {
             Cancel
           </button>
           <button type="submit" className={btnPrimary} disabled={busy}>
-            {busy ? "Ban rahi hai..." : "Key banao"}
+            {busy ? "Creating..." : "Create key"}
           </button>
         </div>
       </form>

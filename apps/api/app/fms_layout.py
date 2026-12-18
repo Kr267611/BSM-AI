@@ -75,7 +75,7 @@ def _header_row(values: list[list], scan_rows: int) -> int:
         if n > best_n:
             best, best_n = r, n
     if best < 0:
-        raise ValueError("Stage blocks nahi mile: upar ki rows mein 'Plan' / 'Planned' header nahi hai.")
+        raise ValueError("No stage blocks found: the top rows have no 'Plan' / 'Planned' header.")
     return best
 
 
@@ -118,7 +118,7 @@ def detect(values: list[list], scan_rows: int = 12) -> dict:
         end = plans[i + 1] if i + 1 < len(plans) else len(header)
         actual = next((k for k in range(c + 1, end) if ACTUAL.match(header[k])), None)
         if actual is None:
-            raise ValueError(f"Stage blocks nahi mile: column {c + 1} ('{header[c]}') ke block mein Actual column nahi hai.")
+            raise ValueError(f"No stage blocks found: the block at column {c + 1} ('{header[c]}') has no Actual column.")
         status = next((k for k in range(c + 1, end) if STATUS.match(header[k])), None)
         name, doer = _labels(values, h, c, end, plans[0])
         doer_col = next((k for k in range(c + 1, end) if DOER.match(header[k])), shared_doer)

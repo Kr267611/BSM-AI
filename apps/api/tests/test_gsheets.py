@@ -107,7 +107,7 @@ def test_formulas_and_limits(google):
 
 def test_missing_scope_asks_to_login_again(google, monkeypatch):
     monkeypatch.setattr(google_login, "can_create_files", lambda email: False)
-    with pytest.raises(gsheets.SheetError, match="dobara Google se login"):
+    with pytest.raises(gsheets.SheetError, match="sign in with Google again"):
         gsheets.create(USER, "X", [{"name": "T", "columns": ["a"], "rows": [[1]]}])
 
 
@@ -118,7 +118,7 @@ def test_google_403_asks_to_login_again(monkeypatch):
 
     monkeypatch.setattr(google_login, "access_token", lambda email: "tok")
     monkeypatch.setattr(gsheets.requests, "request", lambda *a, **k: R())
-    with pytest.raises(gsheets.SheetError, match="dobara Google se login"):
+    with pytest.raises(gsheets.SheetError, match="sign in with Google again"):
         gsheets._http(USER, "POST", gsheets.SHEETS, json={})
 
 

@@ -1,40 +1,40 @@
-# BSM Connector ki settings. Is file ko copy karke "config.toml" naam do, phir neeche bharo.
-# Jo folder ya task yahan nahi likha, BSM AI use dekh ya chala nahi sakta.
+# BSM Connector settings. Copy this file, name it "config.toml", then fill it in below.
+# BSM AI cannot see or run any folder or task that is not listed here.
 
-# BSM AI ka address (badalna nahi hai)
+# BSM AI's address (do not change)
 server = "wss://bsm-ai.onrender.com/api/pc/connect"
 
-# Connectors page pe "Add office PC" dabane pe jo key mili, wo yahan daalo.
-# Ye key password jaisi hai: kisi ko mat bhejo, git me mat daalo.
+# Paste the key you got from "Add office PC" on the Connectors page.
+# This key is like a password: never share it and never put it in git.
 key = "bsmpc_PASTE_KEY_HERE"
 
-# Chat me is PC ka naam (khaali chhodo to Windows wala naam)
+# This PC's name in chat (leave empty to use the Windows name)
 pc_name = "Accounts PC"
 
-# BSM AI sirf in folders ki files dekh aur padh sakta hai (badal nahi sakta).
-# Bayein taraf naam (chat me yahi dikhega), daayein taraf folder ka poora path.
+# BSM AI can see and read files only in these folders (it cannot change them).
+# Left: the name shown in chat. Right: the folder's full path.
 [folders]
 Accounts = 'D:\Accounts\Reports'
 Dispatch = 'D:\Dispatch'
 
-# ---- Kaam (tasks): abhi koi nahi ----
-# Har task chalane se pehle chat me approval card aata hai, aur card ka input badla nahi ja sakta.
-# Command ek list hai (shell nahi chalta). {naam} ki jagah user ka diya hua input aata hai.
-# Example (zarurat ho tab "#" hata ke chalu karo):
+# ---- Tasks: none yet ----
+# Every task shows an approval card in chat before it runs, and the card's input cannot be changed.
+# The command is a list (no shell runs). {name} is replaced by the input the user gave.
+# Example (remove the "#" to turn it on when needed):
 #
 # [tasks.daybook_export]
-# description = "Kisi din ki daybook Excel me nikaalo"
+# description = "Export a day's daybook to Excel"
 # command = ['C:\BSM\export_daybook.exe', '--date', '{date}']
-# timeout = 120                                # second, 300 tak
-# output_folder = 'D:\Accounts\Exports'        # task jo nayi file yahan banaye, uski jhalak chat me aati hai
+# timeout = 120                                # seconds, up to 300
+# output_folder = 'D:\Accounts\Exports'      # a preview of any new file the task makes here shows in chat
 # [[tasks.daybook_export.inputs]]
 # name = "date"
 # kind = "date"                                # text | date (YYYY-MM-DD) | choice
 
-# ---- Screen control: abhi band ----
-# Chalu karne pe BSM AI is PC ki screen dekh sakta hai aur mouse/keyboard chala sakta hai
-# (sirf Claude model pe, har sawaal pe ek approval ke baad). Connectors page pe admin ka
-# "Screen control" switch bhi chalu hona chahiye. PC pe baitha insaan mouse hilaye to AI ruk jaata hai.
-# Is PC pe alag Windows user rakho, aur koi password save mat rakho.
+# ---- Screen control: off for now ----
+# When on, BSM AI can see this PC's screen and use the mouse and keyboard
+# (Claude models only, after one approval per question). The admin's "Screen control" switch
+# on the Connectors page must also be on. If a person at the PC moves the mouse, the AI stops.
+# Use a separate Windows user on this PC, and keep no saved passwords.
 # [screen]
 # enabled = true

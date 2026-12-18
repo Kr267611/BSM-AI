@@ -44,7 +44,7 @@ export default function SavedReportsPage() {
 
   const btn = `${btnGhost} flex items-center gap-1.5`;
   return (
-    <Page title="Saved reports" intro="Chat se save ki hui reports aur BSM AI ki banayi Google Sheets. CSV Excel mein seedha khulti hai.">
+    <Page title="Saved reports" intro="Reports saved from chat and Google Sheets that BSM AI made. CSV files open directly in Excel.">
       {error && <ErrorNote text={error} />}
 
       {sheets.length > 0 && (
@@ -72,7 +72,7 @@ export default function SavedReportsPage() {
       <Section title="Saved from chat">
         {!saved.length && !error && (
           <p className="rounded-xl border border-dashed border-line-strong px-5 py-8 text-[14.5px] text-ink-2">
-            Abhi koi report save nahi hui. Chat mein data ka sawaal poochho, phir jawab ke neeche “Save” dabao.
+            No saved reports yet. Ask a data question in chat, then click “Save” under the answer.
           </p>
         )}
         <ul className="space-y-6">
@@ -102,7 +102,7 @@ export default function SavedReportsPage() {
                         setSaved((list) => list.map((x) => (x.id === a.id ? { ...x, sheet_url: made.url } : x)));
                       })}
                     >
-                      <FileSpreadsheet size={14} /> {busy === a.id ? "Ban rahi hai…" : "Google Sheet"}
+                      <FileSpreadsheet size={14} /> {busy === a.id ? "Creating…" : "Google Sheet"}
                     </button>
                   )}
                   <button aria-label={`Delete ${a.title}`} className="rounded p-1.5 text-ink-3 hover:bg-paper hover:text-bad" onClick={async () => { await del(`/api/artifacts/${a.id}`); load(); }}>

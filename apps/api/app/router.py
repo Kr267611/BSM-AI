@@ -102,8 +102,8 @@ def pick_model(choice: str, route: dict) -> tuple[dict, str]:
     if choice and choice != "auto":
         m = catalog.find(choice)
         if available(m):
-            return m, "aapne chuna"
-        reason_prefix = f"{choice} available nahi (key ya on/off check karo), isliye auto: "
+            return m, "your choice"
+        reason_prefix = f"{choice} not available (check its key or switch), so auto: "
     else:
         reason_prefix = ""
 
@@ -113,6 +113,6 @@ def pick_model(choice: str, route: dict) -> tuple[dict, str]:
         for mid in catalog.tier_candidates(t):
             m = catalog.find(mid)
             if available(m):
-                kind = "mushkil sawaal" if route.get("complex") else route["intent"]
+                kind = "hard question" if route.get("complex") else route["intent"]
                 return m, f"{reason_prefix}{kind} → {t} tier"
-    return catalog.find("demo"), f"{reason_prefix}koi API key set nahi, Demo mode"
+    return catalog.find("demo"), f"{reason_prefix}no API key set, Demo mode"

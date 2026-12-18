@@ -59,7 +59,7 @@ def is_admin(user: str) -> bool:
 # that run a query or read a whole schema from a string (query_to_xml, schema_to_xml, ts_stat, ...),
 # and set_config, which can switch the reader role off.
 DEPT_SQL = re.compile(r"(?i)dept_\w+|u&\s*[\"']|\w*_to_xml\w*|ts_stat|dblink\w*|set_config")
-DEPT_REFUSED = "Department score sirf admin dekh sakte hain."
+DEPT_REFUSED = "Only admins can see department scores."
 
 
 def dept_sql_blocked(sql: str, user: str) -> bool:

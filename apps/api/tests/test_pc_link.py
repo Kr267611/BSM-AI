@@ -62,7 +62,7 @@ def test_exchange_pairs_personal_pc_and_logs_in(client):
     assert out["device_key"].startswith("bsmpc_")
     assert office_pc.device_for_key(out["device_key"])["id"] == out["device_id"]
     assert office_pc.owner_of(out["device_id"]) == A
-    assert out["name"] == "Ramesh ka PC (OFFICE-PC1)"
+    assert out["name"] == "Ramesh's PC (OFFICE-PC1)"
 
 
 def test_name_uses_first_word_of_google_name(client):
@@ -71,7 +71,7 @@ def test_name_uses_first_word_of_google_name(client):
     try:
         code = start(client, email="suresh@bhaskarsilkmills.in", pc="ACCOUNTS").json()["code"]
         out = exchange(client, code).json()
-        assert out["name"] == "Suresh ka PC (ACCOUNTS)"
+        assert out["name"] == "Suresh's PC (ACCOUNTS)"
         assert out["user_name"] == "Suresh Kumar"  # the app signs the website in with the person's own name
     finally:
         store.execute("DELETE FROM users WHERE email=%s", ("suresh@bhaskarsilkmills.in",))
@@ -80,7 +80,7 @@ def test_name_uses_first_word_of_google_name(client):
 def test_wrong_verifier_refused_and_code_spent(client):
     code = start(client).json()["code"]
     r = exchange(client, code, verifier="w" * 64)
-    assert r.status_code == 400 and "Link purana ya galat" in r.json()["detail"]
+    assert r.status_code == 400 and "expired or is not valid" in r.json()["detail"]
     assert exchange(client, code).status_code == 400
 
 
@@ -120,5 +120,5 @@ def test_code_is_not_stored(client):
 def test_exchange_and_version_work_without_login(client):
     r = client.get("/api/desktop/version")
     assert r.status_code == 200
-    assert r.json()["version"] == "0.1.0" and r.json()["url"].endswith("/BSM-AI-Setup.exe")
+    assert r.json()["version"] == pc_link.DESKTOP_VERSION and r.json()["url"].endswith("/BSM-AI-Setup.exe")
     assert exchange(client, "nahi-hai").status_code == 400  # refused by the link check, not by the login check

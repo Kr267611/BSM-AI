@@ -65,7 +65,7 @@ def test_detect_key_value_labels():
 
 
 def test_no_blocks_raises():
-    with pytest.raises(ValueError, match="Stage blocks nahi mile"):
+    with pytest.raises(ValueError, match="No stage blocks found"):
         fl.detect([["Lot", "Party", "Meter"], ["L1", "Party A", "100"]])
 
 

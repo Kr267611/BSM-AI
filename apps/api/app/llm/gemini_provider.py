@@ -54,9 +54,9 @@ class GeminiProvider:
                 model=model, contents=_to_gemini(messages), config=types.GenerateContentConfig(**config_kwargs)
             )
         except genai_errors.ClientError as e:
-            raise LLMError(f"Gemini ne request reject ki ({e.code}): key aur model ID '{model}' check karo.") from e
+            raise LLMError(f"Gemini rejected the request ({e.code}): check the key and model ID '{model}'.") from e
         except genai_errors.ServerError as e:
-            raise LLMError("Gemini server error. Thodi der baad try karo.") from e
+            raise LLMError("Gemini server error. Please try again shortly.") from e
 
         cand = resp.candidates[0] if resp.candidates else None
         parts = (cand.content.parts if cand and cand.content else None) or []

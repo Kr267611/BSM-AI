@@ -12,22 +12,22 @@ const TOOL_LABEL: Record<string, { label: (i: Record<string, unknown>) => string
   sql_query: { label: () => "Ran an SQL query", icon: Database },
   docs_search: { label: (i) => `Searched documents: “${String(i.query ?? "").slice(0, 60)}”`, icon: FileSearch },
   wa_send: { label: () => "WhatsApp message", icon: MessageCircle },
-  sheet_edit_preview: { label: (i) => `Sheet badlaav ka plan: ${String(i.spreadsheet ?? "")}`, icon: Sheet },
-  sheet_edit_apply: { label: () => "Sheet mein likhna", icon: Sheet },
-  mydrive_sheet_edit_preview: { label: (i) => `Apni sheet badlaav ka plan: ${String(i.spreadsheet ?? "")}`, icon: Sheet },
-  mydrive_sheet_edit_apply: { label: () => "Apni sheet mein likhna", icon: Sheet },
-  mydrive_change_preview: { label: () => "Drive files badlaav ka plan", icon: FolderOpen },
-  mydrive_change_apply: { label: () => "Drive files badalna", icon: FolderOpen },
-  chrome_start: { label: () => "Chrome shuru", icon: Globe },
-  chrome_open: { label: () => "Chrome: site kholna", icon: Globe },
-  chrome_read: { label: () => "Chrome: page padhna", icon: Globe },
+  sheet_edit_preview: { label: (i) => `Planned sheet changes: ${String(i.spreadsheet ?? "")}`, icon: Sheet },
+  sheet_edit_apply: { label: () => "Wrote to the sheet", icon: Sheet },
+  mydrive_sheet_edit_preview: { label: (i) => `Planned changes to your sheet: ${String(i.spreadsheet ?? "")}`, icon: Sheet },
+  mydrive_sheet_edit_apply: { label: () => "Wrote to your sheet", icon: Sheet },
+  mydrive_change_preview: { label: () => "Planned Drive file changes", icon: FolderOpen },
+  mydrive_change_apply: { label: () => "Changed Drive files", icon: FolderOpen },
+  chrome_start: { label: () => "Started Chrome", icon: Globe },
+  chrome_open: { label: () => "Chrome: opened a site", icon: Globe },
+  chrome_read: { label: () => "Chrome: read the page", icon: Globe },
   chrome_click: { label: () => "Chrome: click", icon: Globe },
-  chrome_type: { label: () => "Chrome: likhna", icon: Globe },
-  chrome_select: { label: () => "Chrome: option chunna", icon: Globe },
+  chrome_type: { label: () => "Chrome: typed", icon: Globe },
+  chrome_select: { label: () => "Chrome: chose an option", icon: Globe },
   chrome_scroll: { label: () => "Chrome: scroll", icon: Globe },
   chrome_key: { label: () => "Chrome: key", icon: Globe },
-  chrome_screenshot: { label: () => "Chrome: photo", icon: Globe },
-  chrome_final_click: { label: () => "Chrome: pakka button", icon: Globe },
+  chrome_screenshot: { label: () => "Chrome: screenshot", icon: Globe },
+  chrome_final_click: { label: () => "Chrome: final button", icon: Globe },
   skill_read: { label: (i) => `Read skill: ${String(i.skill ?? "")}`, icon: BookOpen },
   gdrive__drive_list: { label: () => "Listed files in the Google Drive folder", icon: FolderOpen },
   gdrive__drive_search: { label: (i) => `Searched Drive: “${String(i.query ?? "").slice(0, 60)}”`, icon: FolderOpen },
@@ -98,7 +98,7 @@ export function StepList({ turn }: { turn: Turn }) {
           <span className="knot" style={{ ["--knot" as string]: color }} />
           <div className="-mt-0.5 text-[13px] text-ink-2">
             <span className="font-medium text-ink">Router:</span> question type “{turn.route.intent}”
-            {turn.route.complex ? " (mushkil)" : ""}, isliye <span className="font-medium text-ink">{turn.route.model_label}</span>.
+            {turn.route.complex ? " (hard)" : ""}, so <span className="font-medium text-ink">{turn.route.model_label}</span>.
             <span className="text-ink-3"> ({turn.route.reason}{turn.route.router !== "rules" ? `, router: ${turn.route.router}${turn.route.router_seconds != null ? ` ${turn.route.router_seconds}s` : ""}` : ""})</span>
           </div>
         </li>

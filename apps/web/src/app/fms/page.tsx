@@ -36,8 +36,8 @@ const TABS = [
 ] as const;
 
 const STATE_TEXT: Record<State, string> = {
-  juda: "Juda", setup_baaki: "Setup baaki", sheet_nahi_khuli: "Sheet nahi khuli", layout_badla: "Layout badla",
-  sirf_link: "Sirf link", band: "Roll out nahi",
+  juda: "Connected", setup_baaki: "Setup pending", sheet_nahi_khuli: "Sheet won't open", layout_badla: "Layout changed",
+  sirf_link: "Link only", band: "Not rolled out",
 };
 const STATE_CLS: Record<State, string> = {
   juda: "bg-ok-soft text-ok", setup_baaki: "bg-attn-soft text-attn", sheet_nahi_khuli: "bg-bad-soft text-bad",
@@ -45,7 +45,7 @@ const STATE_CLS: Record<State, string> = {
 };
 const COUNT_COLS: { key: keyof Counts; label: string }[] = [
   { key: "planned", label: "Planned" }, { key: "actual", label: "Actual" }, { key: "late", label: "Late" },
-  { key: "on_time", label: "Time pe" }, { key: "pending", label: "Baaki" },
+  { key: "on_time", label: "On time" }, { key: "pending", label: "Pending" },
 ];
 
 function day(iso: string) {
@@ -73,8 +73,8 @@ function FmsPanel() {
 
   return (
     <Page title="FMS"
-      intro="Har department ke systems ek jagah: sheet jodo, har system ka kaam ka tareeka (skill) likho, aur BSM AI ke number company ki scoring sheet se milao.">
-      {admin === false && <ErrorNote text="Ye page sirf admin ke liye hai." />}
+      intro="Every department's systems in one place: connect each sheet, write how each system works (its skill), and match BSM AI's numbers against the company scoring sheet.">
+      {admin === false && <ErrorNote text="This page is for admins only." />}
       {admin && (
         <>
           <div role="tablist" className="mb-6 flex gap-1 border-b border-line">
@@ -108,7 +108,7 @@ type Panel = { departments: Dept[]; summary: SummaryRow[]; master: Master | null
 
 const GROUPS: { id: Group; label: string }[] = [
   { id: "roll_out", label: "Roll out" }, { id: "alignment", label: "Alignment / Creation / Planned" },
-  { id: "hold", label: "Hold" }, { id: "closed", label: "Closed" }, { id: "none", label: "Status nahi" },
+  { id: "hold", label: "Hold" }, { id: "closed", label: "Closed" }, { id: "none", label: "No status" },
 ];
 
 function groupOf(status: string): Group {
@@ -190,21 +190,21 @@ function SystemsTab() {
           {running ? (
             <p className="text-ink-2">
               <RefreshCw size={13} className="mr-1.5 inline animate-spin" />
-              Sheets khol ke stages dhoondh raha hoon: {data.autodetect.done}/{data.autodetect.total}
-              {" "}({data.autodetect.found} mile, {data.autodetect.failed} nahi mile)
+              Opening sheets to find their stages: {data.autodetect.done}/{data.autodetect.total}
+              {" "}({data.autodetect.found} found, {data.autodetect.failed} not found)
             </p>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-ink-2">
-                {needSetup} system ka setup baaki{ready > 0 && <>, jinme se <b className="text-ok">{ready} ke stages mil gaye</b>: bas &quot;Theek hai&quot; dabao</>}.
+                {needSetup} {needSetup === 1 ? "system needs" : "systems need"} setup{ready > 0 && <>; stages found for <b className="text-ok">{ready}</b>: just click &quot;Looks right&quot;</>}.
               </span>
               {needSetup > 0 && (
                 <button className={btnGhost} disabled={!!busy} onClick={() => act("auto", () => post("/api/fms/autodetect"))}>
-                  Sab FMS ke stages dhoondo
+                  Find stages for all FMS
                 </button>
               )}
               <button className={btnGhost} disabled={!!busy} onClick={() => act("refresh", () => post("/api/departments/refresh"))}>
-                <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "refresh" ? "animate-spin" : ""} /> Score abhi update karo</span>
+                <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "refresh" ? "animate-spin" : ""} /> Update scores now</span>
               </button>
             </div>
           )}
@@ -213,32 +213,32 @@ function SystemsTab() {
 
       {data && all.length > 0 && (
         <div className="mb-5 flex flex-wrap items-center gap-2">
-          <input className={`${filterCls} min-w-[200px]`} placeholder="System, PC, HOD dhoondo" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className={`${filterCls} min-w-[200px]`} placeholder="Search system, PC, HOD" value={q} onChange={(e) => setQ(e.target.value)} />
           <select className={filterCls} value={group} onChange={(e) => setGroup(e.target.value as Group | "")} aria-label="Status">
-            <option value="">Har status</option>
+            <option value="">All statuses</option>
             {GROUPS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
           </select>
           <select className={filterCls} value={fmt} onChange={(e) => setFmt(e.target.value)} aria-label="Format">
-            <option value="">Har format</option>
+            <option value="">All formats</option>
             {formats.map((f) => <option key={f}>{f}</option>)}
           </select>
           <select className={filterCls} value={pc} onChange={(e) => setPc(e.target.value)} aria-label="PC">
-            <option value="">Har PC</option>
+            <option value="">All PCs</option>
             {pcs.map((p) => <option key={p}>{p}</option>)}
           </select>
-          <select className={filterCls} value={state} onChange={(e) => setState(e.target.value as State | "")} aria-label="BSM AI halat">
-            <option value="">BSM AI: sab</option>
+          <select className={filterCls} value={state} onChange={(e) => setState(e.target.value as State | "")} aria-label="BSM AI state">
+            <option value="">BSM AI: all</option>
             {(Object.keys(STATE_TEXT) as State[]).map((k) => <option key={k} value={k}>{STATE_TEXT[k]}</option>)}
           </select>
           {onlyDept && <button className={btnGhost} onClick={() => setOnlyDept("")}>{onlyDept} <X size={12} className="inline" /></button>}
           <button className="ml-auto text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setImporting((v) => !v)}>
-            <span className="inline-flex items-center gap-1"><Upload size={12} /> CSV se daalo</span>
+            <span className="inline-flex items-center gap-1"><Upload size={12} /> Import CSV</span>
           </button>
         </div>
       )}
       {importing && <ImportBox onDone={load} onClose={() => setImporting(false)} />}
 
-      {data && all.length > 0 && depts.length === 0 && <p className="text-[14px] text-ink-2">Is filter mein koi system nahi.</p>}
+      {data && all.length > 0 && depts.length === 0 && <p className="text-[14px] text-ink-2">No systems match this filter.</p>}
       <div className="space-y-7">
         {depts.map((d) => (
           <section key={d.id}>
@@ -247,7 +247,7 @@ function SystemsTab() {
               <p className="text-[12.5px] text-ink-2">
                 {(Object.keys(STATE_TEXT) as State[]).filter((k) => d.counts[k]).map((k) => `${d.counts[k]} ${STATE_TEXT[k].toLowerCase()}`).join(" · ")}
                 {(d.match > 0 || d.mismatch > 0) && (
-                  <span> · <span className="text-ok">✓ {d.match} match</span>{d.mismatch > 0 && <span className="text-bad"> · ✗ {d.mismatch} farak</span>}</span>
+                  <span> · <span className="text-ok">✓ {d.match} match</span>{d.mismatch > 0 && <span className="text-bad"> · ✗ {d.mismatch} differ</span>}</span>
                 )}
               </p>
             </div>
@@ -270,7 +270,7 @@ function SystemsTab() {
                     <tr key={s.id} className={`border-b border-line align-top last:border-0 ${groupOf(s.status) === "roll_out" ? "" : "text-ink-3"}`}>
                       <td className="px-2 py-1.5">
                         <button className="text-left font-medium hover:underline" onClick={() => setOpen({ dept: d, system: s })}>{s.name}</button>
-                        {!s.in_sheet && <div className="text-[11.5px] text-attn">System list mein ab nahi hai</div>}
+                        {!s.in_sheet && <div className="text-[11.5px] text-attn">No longer in the system list</div>}
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5">{s.status || "—"}</td>
                       <td className="whitespace-nowrap px-2 py-1.5">{s.format || "—"}</td>
@@ -283,17 +283,17 @@ function SystemsTab() {
                           <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ${STATE_CLS[s.state]}`}>{STATE_TEXT[s.state]}</span>
                           {s.state === "setup_baaki" && s.proposal && !s.proposal.error && (
                             <button className="whitespace-nowrap text-[12.5px] text-indigo hover:underline" onClick={() => setOpen({ dept: d, system: s })}>
-                              {s.proposal.stages?.length} stage mile · dekho
+                              {s.proposal.stages?.length} stages found · review
                             </button>
                           )}
-                          {s.state === "setup_baaki" && s.proposal?.error && <span className="text-[12px] text-bad">stages nahi mile</span>}
+                          {s.state === "setup_baaki" && s.proposal?.error && <span className="text-[12px] text-bad">no stages found</span>}
                           {s.check && (
                             <span className={`whitespace-nowrap text-[12px] ${s.check.match ? "text-ok" : "text-bad"}`}>
-                              {s.check.match ? "✓ match" : "✗ farak"}
+                              {s.check.match ? "✓ match" : "✗ differs"}
                             </span>
                           )}
                           {s.health && (s.health.check_status > 0 || s.health.duplicate > 0) && (
-                            <span className="whitespace-nowrap text-[12px] text-attn" title="Sheet ki sehat">⚠ sheet</span>
+                            <span className="whitespace-nowrap text-[12px] text-attn" title="Sheet health">⚠ sheet</span>
                           )}
                         </div>
                       </td>
@@ -393,18 +393,18 @@ function MasterCard({ master, busy, onSaved, act }: {
     return (
       <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface p-3 text-[13.5px]">
         <span className="text-ink-2">
-          Company ki system list:{" "}
+          Company system list:{" "}
           <a className="text-indigo hover:underline" href={`https://docs.google.com/spreadsheets/d/${master.spreadsheet_id}/edit`} target="_blank" rel="noreferrer">
             sheet <ExternalLink size={11} className="inline" />
           </a>
           {" "}· tab {master.tab}
           {master.total != null && ` · ${master.total} system`}
-          {master.last_sync_at && ` · padhi ${timeAgo(master.last_sync_at)}`} (har 15 minute mein khud)
+          {master.last_sync_at && ` · read ${timeAgo(master.last_sync_at)}`} (refreshes every 15 minutes)
         </span>
         <button className={btnGhost} disabled={!!busy} onClick={() => act("sync", () => post("/api/fms/master/sync"))}>
-          <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "sync" ? "animate-spin" : ""} /> Sheet se abhi update karo</span>
+          <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "sync" ? "animate-spin" : ""} /> Update from sheet now</span>
         </button>
-        <button className="text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setEditing(true)}>Sheet badlo</button>
+        <button className="text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setEditing(true)}>Change sheet</button>
         {master.last_error && <div className="w-full"><ErrorNote text={master.last_error} /></div>}
         {master.skipped && master.skipped.length > 0 && (
           <p className="w-full text-[12.5px] text-attn">
@@ -419,20 +419,20 @@ function MasterCard({ master, busy, onSaved, act }: {
     <div className="mb-6 rounded-xl border border-line-strong bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="text-[15px] font-semibold">Company ki system list jodo</h3>
+          <h3 className="text-[15px] font-semibold">Connect the company system list</h3>
           <p className="mt-1 max-w-2xl text-[13px] text-ink-2">
-            Wo Google Sheet chuno jisme saare systems department-wise likhe hain (jaise &quot;System Creation FMS&quot;, tab
-            &quot;System Details&quot;). BSM AI usse sirf padhega: har system ka Department, Status, Format, PC, HOD, Owner aur
-            uske saare links yahan aa jayenge, aur har 15 minute mein khud update honge. Sheet mein kuch nahi likha jayega.
+            Pick the Google Sheet that lists every system by department (for example &quot;System Creation FMS&quot;, tab
+            &quot;System Details&quot;). BSM AI only reads it: each system&apos;s Department, Status, Format, PC, HOD, Owner and
+            links appear here and refresh every 15 minutes. Nothing is written to the sheet.
           </p>
         </div>
-        {master && <button aria-label="Band karo" onClick={() => setEditing(false)} className="text-ink-3 hover:text-ink"><X size={16} /></button>}
+        {master && <button aria-label="Close" onClick={() => setEditing(false)} className="text-ink-3 hover:text-ink"><X size={16} /></button>}
       </div>
       <div className="mt-3 grid max-w-3xl gap-3 md:grid-cols-[1fr_200px]">
         <div className="text-[13px] text-ink-2">Sheet
           <div className="mt-1 flex items-center gap-2">
             <SheetPicker selected={sheet ? [sheet] : []} onAdd={(s) => { setSheet(s); setPasted(""); }} />
-            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder="Chuno, ya sheet ka link paste karo"
+            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder="Pick one, or paste a sheet link"
               onChange={(e) => { setSheet(null); setPasted(e.target.value); }} />
           </div>
         </div>
@@ -441,7 +441,7 @@ function MasterCard({ master, busy, onSaved, act }: {
         </label>
       </div>
       <button className={`${btnPrimary} mt-3`} disabled={!link || !!busy} onClick={() => act("master", save)}>
-        {busy === "master" ? "Padh raha hoon..." : "Jodo aur padho"}
+        {busy === "master" ? "Reading..." : "Connect and read"}
       </button>
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
       {result && !result.ok && result.error && <div className="mt-3"><ErrorNote text={result.error} /></div>}
@@ -472,28 +472,28 @@ function ImportBox({ onDone, onClose }: { onDone: () => void; onClose: () => voi
     <div className="mb-6 rounded-xl border border-line-strong bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="text-[15px] font-semibold">System list import karo</h3>
+          <h3 className="text-[15px] font-semibold">Import a system list</h3>
           <p className="mt-1 text-[13px] text-ink-2">
-            Excel ya Google Sheet se copy karke paste karo, ya .csv file chuno. Pehli line mein column ke naam:
-            Department, System, Format, Link, Status. Dobara import karne se naye jud jaate hain aur purane update hote hain; kuch delete nahi hota.
+            Copy from Excel or Google Sheets and paste here, or choose a .csv file. The first line holds the column names:
+            Department, System, Format, Link, Status. Importing again adds new systems and updates existing ones; nothing is deleted.
           </p>
         </div>
-        <button aria-label="Band karo" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={16} /></button>
+        <button aria-label="Close" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={16} /></button>
       </div>
       <textarea className={`${inputCls} mt-3 h-36 font-mono text-[13px]`} value={text} onChange={(e) => setText(e.target.value)}
         placeholder={"Department,System,Format,Link,Status\nProduction,Grey to Program FMS,FMS,https://docs.google.com/spreadsheets/d/.../edit,Roll out"} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <label className={`${btnGhost} cursor-pointer`}>
-          .csv file chuno
+          Choose a .csv file
           <input type="file" accept=".csv,.tsv,.txt,text/csv" className="sr-only"
             onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()); }} />
         </label>
-        <button className={btnPrimary} disabled={!text.trim() || busy} onClick={send}>{busy ? "Import ho raha hai..." : "Import karo"}</button>
+        <button className={btnPrimary} disabled={!text.trim() || busy} onClick={send}>{busy ? "Importing..." : "Import"}</button>
       </div>
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
       {result && (
         <div className="mt-3 text-[13.5px]">
-          <p>{result.new} naye jude, {result.updated} update hue{result.skipped.length > 0 && `, ${result.skipped.length} chhode`}.</p>
+          <p>{result.new} added, {result.updated} updated{result.skipped.length > 0 && `, ${result.skipped.length} skipped`}.</p>
           {result.skipped.length > 0 && (
             <ul className="mt-1 text-[12.5px] text-attn">
               {result.skipped.map((s) => <li key={s.row}>Line {s.row}: {s.reason}</li>)}
@@ -523,8 +523,8 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
           <div>
             <h2 className="text-[17px] font-semibold">{system.name}</h2>
             <p className="mt-0.5 text-[13px] text-ink-3">
-              {dept.name}{system.format && ` · ${system.format}`} · {system.status || "status nahi"}
-              {system.last_read_at && ` · padha ${timeAgo(system.last_read_at)}`}
+              {dept.name}{system.format && ` · ${system.format}`} · {system.status || "no status"}
+              {system.last_read_at && ` · read ${timeAgo(system.last_read_at)}`}
             </p>
             {(system.pc || system.hod || system.owner) && (
               <p className="mt-0.5 text-[13px] text-ink-2">
@@ -533,19 +533,19 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
             )}
             <div className="mt-2"><Links system={system} /></div>
           </div>
-          <button aria-label="Band karo" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={18} /></button>
+          <button aria-label="Close" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={18} /></button>
         </div>
         {system.last_error && <div className="mt-3"><ErrorNote text={system.last_error} /></div>}
-        {!system.in_sheet && <p className="mt-3 text-[13px] text-attn">Ye system company ki system list mein ab nahi hai. Yahan se hataya nahi gaya.</p>}
+        {!system.in_sheet && <p className="mt-3 text-[13px] text-attn">This system is no longer in the company system list. It has not been removed here.</p>}
 
-        <Section title="Setup" note={sheetBased ? "Kaunsa tab, kaunse stages, kaun doer. Ye pakka hote hi score aur skill bante hain." : "Ye system Google Sheet nahi hai, isliye sirf link rahega."}>
+        <Section title="Setup" note={sheetBased ? "Which tab, which stages, which doer. Once confirmed, the score and the skill are built." : "This system is not a Google Sheet, so only its link is kept."}>
           {sheetBased && !setting && system.state === "setup_baaki" && system.proposal && (
             <Proposal system={system} onDone={() => { onChanged(); onClose(); }} onManual={() => setSetting(true)} />
           )}
           {sheetBased && !setting && !(system.state === "setup_baaki" && system.proposal) && (
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
-              <span className="text-ink-2">{system.state === "juda" ? `Juda hai${system.tab ? `, tab: ${system.tab}` : ""}.` : STATE_TEXT[system.state]}</span>
-              <button className={btnGhost} onClick={() => setSetting(true)}>{system.state === "juda" ? "Dobara pakka karo" : "Setup karo"}</button>
+              <span className="text-ink-2">{system.state === "juda" ? `Connected${system.tab ? `, tab: ${system.tab}` : ""}.` : STATE_TEXT[system.state]}</span>
+              <button className={btnGhost} onClick={() => setSetting(true)}>{system.state === "juda" ? "Confirm again" : "Set up"}</button>
             </div>
           )}
           {sheetBased && setting && (
@@ -554,7 +554,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
               onDone={() => { setSetting(false); onChanged(); onClose(); }} onCancel={() => setSetting(false)} />
           )}
           {!sheetBased && system.link && (
-            <a className="text-[14px] text-indigo hover:underline" href={system.link} target="_blank" rel="noreferrer">Link kholo</a>
+            <a className="text-[14px] text-indigo hover:underline" href={system.link} target="_blank" rel="noreferrer">Open link</a>
           )}
         </Section>
 
@@ -562,14 +562,14 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
 
         {system.skill_id && <SkillBox id={system.skill_id} systemId={system.id} />}
 
-        <Section title="Pichhla accuracy check">
+        <Section title="Last accuracy check">
           {system.check ? (
             <p className={`text-[14px] ${system.check.match ? "text-ok" : "text-bad"}`}>
-              {system.check.match ? "✓ Sheet se match" : "✗ Sheet se farak"}: {system.check.doer}, {day(system.check.date_from)} se {day(system.check.date_to)},
+              {system.check.match ? "✓ Matches the sheet" : "✗ Differs from the sheet"}: {system.check.doer}, {day(system.check.date_from)} to {day(system.check.date_to)},
               {" "}{timeAgo(system.check.checked_at)}.
             </p>
           ) : (
-            <p className="text-[14px] text-ink-2">Abhi check nahi hua. <Link className="text-indigo hover:underline" href="/fms?tab=check">Accuracy check</Link> tab se karo.</p>
+            <p className="text-[14px] text-ink-2">Not checked yet. Run one from the <Link className="text-indigo hover:underline" href="/fms?tab=check">Accuracy check</Link> tab.</p>
           )}
         </Section>
       </div>
@@ -598,9 +598,9 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
   if (p.error) {
     return (
       <div className="text-[14px]">
-        <p className="text-bad">BSM AI ko is sheet mein stages nahi mile: {p.error}</p>
+        <p className="text-bad">BSM AI found no stages in this sheet: {p.error}</p>
         <div className="mt-2 flex gap-2">
-          <button className={btnGhost} onClick={onManual}>Khud setup karo</button>
+          <button className={btnGhost} onClick={onManual}>Set up manually</button>
         </div>
       </div>
     );
@@ -608,20 +608,20 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
   return (
     <div className="text-[14px]">
       <p className="text-ink-2">
-        BSM AI ne sheet kholi: tab <b>{p.tab}</b>{p.source === "mine" && " (aapki Drive se)"}, {p.stages?.length} stage, {p.jobs} kaam mile
-        {p.unparsed ? `, ${p.unparsed} date samajh nahi aayi` : ""}.
+        BSM AI opened the sheet: tab <b>{p.tab}</b>{p.source === "mine" && " (from your Drive)"}, {p.stages?.length} stages, {p.jobs} jobs found
+        {p.unparsed ? `, ${p.unparsed} dates not understood` : ""}.
       </p>
       <ol className="mt-2 list-decimal space-y-0.5 pl-5">
         {p.stages?.map((st, i) => (
-          <li key={i}>{st.name} <span className="text-ink-3">— doer: {st.doer_col != null ? "sheet ke Doer column se" : st.doer || "?"}</span></li>
+          <li key={i}>{st.name} <span className="text-ink-3">— doer: {st.doer_col != null ? "from the sheet's Doer column" : st.doer || "?"}</span></li>
         ))}
       </ol>
       {p.tabs && <p className="mt-2 text-[12.5px] text-ink-3">Tabs: {p.tabs.join(", ")}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className={btnPrimary} disabled={busy} onClick={() => run(`/api/fms/systems/${system.id}/accept`)}>
-          {busy ? "Jod raha hoon..." : "Theek hai, jodo"}
+          {busy ? "Connecting..." : "Looks right, connect"}
         </button>
-        <button className={btnGhost} disabled={busy} onClick={onManual}>Khud badlo</button>
+        <button className={btnGhost} disabled={busy} onClick={onManual}>Edit manually</button>
       </div>
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
     </div>
@@ -632,16 +632,16 @@ function Health({ system }: { system: System }) {
   const h = system.health!;
   const tabs = (system.tabs ?? []).map((t) => t.trim().toLowerCase());
   const items: [boolean, string][] = [
-    [h.check_status === 0, h.check_status === 0 ? "Koi CHECK STATUS nahi" : `${h.check_status} jagah CHECK STATUS: Rules tab mein us Stage + Status ki row nahi hai`],
-    [h.duplicate === 0, h.duplicate === 0 ? "Koi DUPLICATE row nahi" : `${h.duplicate} row DUPLICATE: source data dobara paste hua lagta hai`],
-    [h.unparsed === 0, h.unparsed === 0 ? "Saari Plan/Actual dates samajh aayi" : `${h.unparsed} Plan/Actual cell date nahi lagi`],
+    [h.check_status === 0, h.check_status === 0 ? "No CHECK STATUS cells" : `${h.check_status} CHECK STATUS cells: the Rules tab has no row for that Stage + Status`],
+    [h.duplicate === 0, h.duplicate === 0 ? "No DUPLICATE rows" : `${h.duplicate} DUPLICATE rows: the source data looks pasted twice`],
+    [h.unparsed === 0, h.unparsed === 0 ? "All Plan/Actual dates understood" : `${h.unparsed} Plan/Actual cells are not dates`],
   ];
   if (system.tabs) {
-    items.push([tabs.includes("rules"), tabs.includes("rules") ? "Rules tab hai" : "Rules tab nahi mila"]);
-    items.push([tabs.some((t) => t.startsWith("how to use")), tabs.some((t) => t.startsWith("how to use")) ? "How to use tab hai" : "How to use tab nahi mila"]);
+    items.push([tabs.includes("rules"), tabs.includes("rules") ? "Rules tab present" : "Rules tab missing"]);
+    items.push([tabs.some((t) => t.startsWith("how to use")), tabs.some((t) => t.startsWith("how to use")) ? "How to use tab present" : "How to use tab missing"]);
   }
   return (
-    <Section title="Sheet ki sehat" note={`${h.rows} row padhi. Playbook ke hisaab se jo galtiyan score bigaadti hain.`}>
+    <Section title="Sheet health" note={`${h.rows} rows read. Checks for the mistakes that spoil the score, as listed in the playbook.`}>
       <ul className="space-y-1 text-[14px]">
         {items.map(([ok, text]) => <li key={text} className={ok ? "text-ok" : "text-attn"}>{ok ? "✓" : "⚠"} {text}</li>)}
       </ul>
@@ -671,7 +671,7 @@ function SkillBox({ id, systemId }: { id: string; systemId: string }) {
     try {
       const s = await put<Skill>(`/api/skills/${id}`, { name: skill.name, description: skill.description, content: text, bots: skill.bots });
       setSkill(s);
-      setNote("Save ho gaya. Ab dobara setup karne pe bhi ye text nahi badlega.");
+      setNote("Saved. Setting the system up again will no longer change this text.");
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -681,14 +681,14 @@ function SkillBox({ id, systemId }: { id: string; systemId: string }) {
 
   async function redraft() {
     if ((skill?.edited || text !== skill?.content) &&
-        !window.confirm("Aapka likha hua text hat jayega aur sheet se naya draft aayega. Aage badhein?")) return;
+        !window.confirm("Your text will be replaced by a new draft from the sheet. Continue?")) return;
     setBusy(true);
     setError("");
     try {
       const s = await post<Skill>(`/api/fms/systems/${systemId}/skill/redraft`);
       setSkill(s);
       setText(s.content);
-      setNote("Sheet se naya draft likh diya.");
+      setNote("New draft written from the sheet.");
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -697,15 +697,15 @@ function SkillBox({ id, systemId }: { id: string; systemId: string }) {
   }
 
   return (
-    <Section title="Skill (kaam ka tareeka)" note="Chat mein is system ka sawaal aane pe BSM AI ye padhta hai. Galat ya adhoora ho to yahin theek karo.">
+    <Section title="Skill (how this system works)" note="BSM AI reads this when a chat question is about this system. If it is wrong or incomplete, fix it here.">
       {error && <ErrorNote text={error} />}
       {skill && (
         <>
           <textarea className={`${inputCls} h-72 font-mono text-[13px]`} value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} />
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button className={btnPrimary} disabled={busy || !text.trim() || text === skill.content} onClick={save}>Save karo</button>
-            <button className={btnGhost} disabled={busy} onClick={redraft}>Sheet se dobara draft karo</button>
-            {skill.edited && <span className="text-[12.5px] text-ink-3">Aapka edit kiya hua</span>}
+            <button className={btnPrimary} disabled={busy || !text.trim() || text === skill.content} onClick={save}>Save</button>
+            <button className={btnGhost} disabled={busy} onClick={redraft}>Redraft from sheet</button>
+            {skill.edited && <span className="text-[12.5px] text-ink-3">Edited by you</span>}
             {note && <span className="text-[12.5px] text-ok">{note}</span>}
           </div>
         </>
@@ -745,33 +745,33 @@ function CheckTab() {
   return (
     <div>
       <p className="mb-4 max-w-2xl text-[14px] text-ink-2">
-        Kisi doer ki scoring sheet chuno (jaise uska Task Count tab). BSM AI usi From–To aur usi doer ke liye har system ke
-        Planned, Actual, Late, Time pe aur Baaki khud ginega. Paanchon barabar hon tabhi ✓; score barabar ho par ginti alag ho to bhi ✗.
+        Pick a doer&apos;s scoring sheet (for example their Task Count tab). For the same From–To dates and the same doer, BSM AI
+        counts Planned, Actual, Late, On time and Pending for each system itself. ✓ only when all five match; a matching score with different counts is still ✗.
       </p>
       <div className="grid max-w-3xl gap-3 md:grid-cols-2">
         <div className="text-[13px] text-ink-2 md:col-span-2">Scoring sheet
           <div className="mt-1 flex items-center gap-2">
             <SheetPicker selected={sheet ? [sheet] : []} onAdd={(s) => { setSheet(s); setPasted(""); }} />
-            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder="Chuno, ya sheet ka link paste karo"
+            <input className={inputCls} value={sheet ? sheet.name : pasted} placeholder="Pick one, or paste a sheet link"
               onChange={(e) => { setSheet(null); setPasted(e.target.value); }} />
           </div>
         </div>
         <label className="text-[13px] text-ink-2">Tab
           <input className={`${inputCls} mt-1`} value={tab} onChange={(e) => setTab(e.target.value)} />
         </label>
-        <label className="text-[13px] text-ink-2">Doer (FMS sheets mein jaise likha hai)
-          <input className={`${inputCls} mt-1`} value={doer} onChange={(e) => setDoer(e.target.value)} placeholder="Pehli baar ke baad yaad rahega" />
+        <label className="text-[13px] text-ink-2">Doer (as written in the FMS sheets)
+          <input className={`${inputCls} mt-1`} value={doer} onChange={(e) => setDoer(e.target.value)} placeholder="Remembered after the first time" />
         </label>
       </div>
-      <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={run}>{busy ? "Mila raha hoon..." : "Check karo"}</button>
+      <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={run}>{busy ? "Comparing..." : "Run check"}</button>
       {error && <div className="mt-4"><ErrorNote text={error} /></div>}
 
       {result && (
         <div className="mt-6">
           <p className="text-[14px]">
-            <b>{result.doer}</b>, {day(result.date_from)} se {day(result.date_to)}:{" "}
+            <b>{result.doer}</b>, {day(result.date_from)} to {day(result.date_to)}:{" "}
             <span className="text-ok">✓ {result.matched} match</span>
-            {result.mismatched > 0 && <span className="text-bad"> · ✗ {result.mismatched} farak</span>}
+            {result.mismatched > 0 && <span className="text-bad"> · ✗ {result.mismatched} differ</span>}
           </p>
           <div className="mt-3 overflow-x-auto rounded-lg border border-line">
             <table className="w-full text-[13.5px] tabular-nums">
@@ -780,7 +780,7 @@ function CheckTab() {
                   <th className="px-2 py-1.5 font-medium">System</th>
                   {COUNT_COLS.map((c) => <th key={c.key} className="px-2 py-1.5 text-right font-medium">{c.label}</th>)}
                   <th className="px-2 py-1.5 text-right font-medium">Score</th>
-                  <th className="px-2 py-1.5 font-medium">Nateeja</th>
+                  <th className="px-2 py-1.5 font-medium">Result</th>
                 </tr>
               </thead>
               <tbody>
@@ -788,7 +788,7 @@ function CheckTab() {
                   <tr key={r.row} className="border-b border-line align-top last:border-0">
                     <td className="px-2 py-1.5">
                       <div className="font-medium">{r.name}</div>
-                      <div className="text-[11.5px] text-ink-3">sheet row {r.row}{r.ours && " · upar sheet, neeche BSM AI"}</div>
+                      <div className="text-[11.5px] text-ink-3">sheet row {r.row}{r.ours && " · top: sheet, bottom: BSM AI"}</div>
                     </td>
                     {COUNT_COLS.map((c) => {
                       const differs = r.ours && r.ours[c.key] !== r.sheet[c.key];
@@ -808,16 +808,16 @@ function CheckTab() {
                       {r.match === false && (
                         <button className="text-left text-bad hover:underline"
                           onClick={() => setJobs({
-                            title: `${r.name}: BSM AI ke kaam (${result.doer})`, dept: "",
+                            title: `${r.name}: jobs BSM AI counted (${result.doer})`, dept: "",
                             url: `/api/fms/check/${r.system_id}/jobs?${new URLSearchParams({ doer: result.doer, date_from: result.date_from, date_to: result.date_to })}`,
                           })}>
-                          ✗ farak · kaam dekho
+                          ✗ differs · see jobs
                         </button>
                       )}
                       {r.match === null && (
                         <span className="text-attn">
-                          {r.flag === "ref" ? "Sheet mein #REF! ya khaali" : r.flag === "twice" ? "Do baar aaya, nahi gina"
-                            : r.flag === "setup" ? "BSM AI mein setup baaki" : "System nahi mila"}
+                          {r.flag === "ref" ? "#REF! or empty in the sheet" : r.flag === "twice" ? "Listed twice, not counted"
+                            : r.flag === "setup" ? "Setup pending in BSM AI" : "System not found"}
                         </span>
                       )}
                     </td>

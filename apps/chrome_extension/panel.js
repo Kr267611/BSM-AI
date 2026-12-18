@@ -17,9 +17,9 @@ function loadChat() {
 async function refresh() {
   const s = await chrome.runtime.sendMessage({ type: "status" });
   $("status").textContent = s.status;
-  $("dot").classList.toggle("on", s.status.startsWith("Juda hua"));
+  $("dot").classList.toggle("on", s.status.startsWith("Connected"));
   $("server").value = $("server").value || s.server;
-  $("key").placeholder = s.hasKey ? "Key daali hui hai (badalni ho to nayi daalo)" : "bsmcr_…";
+  $("key").placeholder = s.hasKey ? "A key is saved (enter a new one to change it)" : "bsmcr_…";
   $("stop").classList.toggle("hidden", !s.active);
   if (s.website !== website) {
     website = s.website;
@@ -56,7 +56,7 @@ $("stop").addEventListener("click", async () => {
 $("save").addEventListener("click", async () => {
   const current = await chrome.runtime.sendMessage({ type: "status" });
   const key = $("key").value.trim();
-  if (!key && !current.hasKey) return ($("status").textContent = "Pehle key daalo.");
+  if (!key && !current.hasKey) return ($("status").textContent = "Enter a key first.");
   const stored = await chrome.storage.local.get("key");
   await chrome.runtime.sendMessage({ type: "save", server: $("server").value, website: $("website").value,
                                      key: key || stored.key });

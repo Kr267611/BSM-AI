@@ -418,7 +418,7 @@ function FileButtons({ files }: { files: AgentFile[] }) {
     try {
       await downloadFile(f.file_id, f.name);
     } catch (e) {
-      setError(`${f.name} download nahi hui: ${e instanceof Error ? e.message : e}`);
+      setError(`Could not download ${f.name}: ${e instanceof Error ? e.message : e}`);
     } finally {
       setBusy(null);
     }
@@ -568,7 +568,7 @@ function Composer(props: {
           <button
             onClick={props.onVoice}
             aria-label="Voice mode"
-            title="Voice mode: bolke baat karo"
+            title="Voice mode: talk instead of typing"
             className="grid size-10 place-items-center rounded-xl bg-indigo text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-indigo-deep active:scale-90"
           >
             <AudioLines size={18} />

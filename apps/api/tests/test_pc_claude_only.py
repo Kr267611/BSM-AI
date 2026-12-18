@@ -80,7 +80,7 @@ def test_pc_tools_refused_on_non_claude(agent):
     assert PC not in groq.seen[0]["specs"] and "sql_query" in groq.seen[0]["specs"]
     assert "Claude" in groq.seen[0]["system"]
     res = next(e for e in ev if e["type"] == "tool_result")
-    assert res["ok"] is False and "sirf Claude model pe" in res["error"]
+    assert res["ok"] is False and "only on Claude models" in res["error"]
     assert agent["calls"] == []
 
 

@@ -71,7 +71,7 @@ function Meter({ label, spent, budget }: { label: string; spent: number; budget:
       <p className="mt-1 text-[28px] font-semibold tracking-tight">
         {inr(spent)} <span className="text-[16px] font-normal text-ink-3">/ {inr(budget, 0)}</span>
       </p>
-      <div className="mt-3 h-2 rounded-full bg-paper" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={`${label}: ${pct.toFixed(1)}% kharch`}>
+      <div className="mt-3 h-2 rounded-full bg-paper" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={`${label}: ${pct.toFixed(1)}% spent`}>
         <div className="h-2 rounded-full" style={{ width: `${Math.max(pct, 0.8)}%`, background: `var(--${state})` }} />
       </div>
       <p className="mt-1.5 text-[12.5px] text-ink-3">

@@ -93,7 +93,7 @@ function LoginForm() {
 
       {panel && (
         <p className="mt-5 rounded-xl border border-line bg-surface px-3.5 py-3 text-[13.5px] text-ink-2">
-          Google login panel ke andar nahi khulta. Neeche ka button naye tab mein login karega; login ke baad panel ka ⟳ dabao.
+          Google sign-in does not open inside the panel. The button below signs you in in a new tab; after that, click ⟳ in the panel.
         </p>
       )}
 

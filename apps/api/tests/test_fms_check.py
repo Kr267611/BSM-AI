@@ -51,14 +51,14 @@ def test_ref_and_twice_flagged():
 
 
 def test_from_after_to_error():
-    with pytest.raises(ValueError, match="From ki date To ke baad hai"):
+    with pytest.raises(ValueError, match="The From date is after the To date"):
         fms_check.read_scoring(task_count(dates=("15/12/2026", "01/12/2026")))
 
 
 def test_missing_column_error():
     grid = task_count()
     grid[2] = HEADER[:4] + ["Something"] + HEADER[5:]
-    with pytest.raises(ValueError, match="column nahi mila"):
+    with pytest.raises(ValueError, match="Column not found"):
         fms_check.read_scoring(grid)
 
 
@@ -131,7 +131,7 @@ def test_doer_alias_remembered(setup):
 
 @pytest.mark.db
 def test_check_needs_doer_first_time(setup):
-    with pytest.raises(ValueError, match="Doer"):
+    with pytest.raises(ValueError, match="doer"):
         check("")
 
 

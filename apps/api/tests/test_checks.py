@@ -50,3 +50,10 @@ def test_total_of_a_lakh_column_is_fine():
     sql = [{"columns": ["route", "lines", "value_lakh"], "rows": [["A", 1009, 1080.97], ["B", 116, 115.44], ["C", 111, 123.8]]}]
     assert checks.numbers_not_in_data("Kul 1,236 lines, net value ₹1,320.21 lakh.", sql) == []
     assert checks.numbers_not_in_data("Net value ₹1,999.00 lakh.", sql) == ["₹1,999.00 lakh"]
+
+
+def test_english_answer_flagged_only_for_a_hindi_or_hinglish_question():
+    answer = "The total amount for the Nigeria sheet is shown below along with the party wise split for you."
+    assert "english_reply" not in checks.flags(answer, [], "What is the total for the Nigeria sheet?")
+    assert "english_reply" in checks.flags(answer, [], "Nigeria sheet ka total kya hai?")
+    assert "english_reply" in checks.flags(answer, [], "नाइजीरिया शीट का टोटल क्या है?")

@@ -1,29 +1,27 @@
 # BSM AI for Windows
 
-BSM AI ka apna app: website ek alag window mein, aapka PC BSM AI se juda hua, **"Hey BSM"** bolke ya
-**Ctrl+Shift+Space** dabake baat karo, aur "Notepad kholo", "April sales wali file kholo" jaise kaam seedhe.
+BSM AI's own app: the website in its own window, your PC connected to BSM AI, talk by saying **"Hey BSM"** or pressing
+**Ctrl+Shift+Space**, and quick commands like "open Notepad" or "open the April sales file".
 
-## Staff ke liye
+## For staff
 
-1. BSM AI website pe **Connectors** page kholo, **BSM AI app download karo** dabao (`BSM-AI-Setup.exe`).
-2. File kholo. Windows "Unknown publisher" / "Windows protected your PC" dikha sakta hai:
-   **More info** → **Run anyway**. Admin password nahi lagta.
-3. App khulte hi **Is PC ko jodo** dabao. Browser khulega: apne Google account se login ho to
-   **Haan, jodo** dabao. Wapas app mein aao, chat khul jaayega. Key copy karne ki zaroorat nahi.
-4. Bolo **"Hey BSM"** (ya Ctrl+Shift+Space dabao), phir apna sawaal bolo.
-   "Hey BSM" sunna pura PC pe hota hai, internet pe kuch nahi jaata jab tak aap "Hey BSM" na bolo.
-5. BSM AI screen chala raha ho to screen ke kinaare **peeli border** dikhti hai. Rokna ho to **Esc do baar** dabao,
-   ya mouse hilao.
-6. Window band karne pe app **tray** (ghadi ke paas) mein chalta rehta hai. Tray icon pe right-click:
-   - **BSM AI kholo**, **Abhi roko**
-   - **Hey BSM sunna** (chalu/band), **Windows ke saath chalu ho**
-   - **Is PC ko hatao** (PC ko BSM AI se alag karo), **Logout**, **Band karo**
+1. On the BSM AI website open the **Connectors** page and click **Download the BSM AI app** (`BSM-AI-Setup.exe`).
+2. Open the file. Windows may show "Unknown publisher" / "Windows protected your PC":
+   click **More info** → **Run anyway**. No admin password is needed.
+3. When the app opens, click **Connect this PC**. Your browser opens: if you are signed in with your Google account,
+   click **Yes, connect**. Go back to the app and the chat opens. No key to copy.
+4. Say **"Hey BSM"** (or press Ctrl+Shift+Space), then ask your question.
+   "Hey BSM" is recognised on the PC itself: nothing goes over the internet until you say it.
+5. While BSM AI uses the screen, a **yellow border** shows around it. To stop it, press **Esc twice** or move the mouse.
+6. Closing the window keeps the app running in the **tray** (next to the clock). Right-click the tray icon:
+   - **Open BSM AI**, **Stop now**
+   - **Listen for "Hey BSM"** (on/off), **Start with Windows**
+   - **Remove this PC** (disconnect it from BSM AI), **Sign out**, **Quit**
 
-App kya kar sakta hai bina poochhe: koi app kholna (Notepad, Excel...), Desktop/Documents/Downloads mein file
-dhoondhna aur kholna. **Website kholne se pehle** chat mein approval card aata hai. Screen chalane ka har kaam
-pehle approval maangta hai.
+Without asking, the app can open an app (Notepad, Excel...) and find and open files in Desktop, Documents and Downloads.
+**Before opening a website** it shows an approval card in chat. Every screen action asks for approval first.
 
-Hatana: Windows Settings → Apps → **BSM AI** → Uninstall. Saari settings aur key bhi hat jaati hain.
+To remove it: Windows Settings → Apps → **BSM AI** → Uninstall. All settings and the key are removed too.
 
 ## Developers
 

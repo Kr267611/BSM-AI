@@ -71,12 +71,12 @@ def sql_list_tables(_: dict) -> dict:
 def sql_describe(args: dict) -> dict:
     table = str(args.get("table", ""))
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
-        raise ToolInputError("table ka naam sirf letters, numbers aur _ ho sakta hai")
+        raise ToolInputError("a table name may contain only letters, numbers and _")
     _dept_guard(table)
     cols = db.rows("SELECT column_name, data_type FROM information_schema.columns "
                    "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position", (db.WAREHOUSE, table))
     if not cols:
-        raise ToolInputError(f"table '{table}' nahi mili. sql_list_tables se naam dekho.")
+        raise ToolInputError(f"table '{table}' not found. Check the names with sql_list_tables.")
     _, sample, _ = db.run_readonly(f'SELECT * FROM "{table}" LIMIT 3', 3)
     return {"table": table, "columns": [{"name": c["column_name"], "type": c["data_type"]} for c in cols],
             "sample_rows": sample}
@@ -85,9 +85,9 @@ def sql_describe(args: dict) -> dict:
 def sql_query(args: dict) -> dict:
     sql = str(args.get("sql", "")).strip().rstrip(";").strip()
     if not re.match(r"(?is)^(select|with)\b", sql):
-        raise ToolInputError("Sirf SELECT ya WITH query chal sakti hai (read-only).")
+        raise ToolInputError("Only SELECT or WITH queries can run (read-only).")
     if ";" in sql:
-        raise ToolInputError("Ek baar mein ek hi query bhejo.")
+        raise ToolInputError("Send one query at a time.")
     _dept_guard(sql)
     started = time.perf_counter()
     try:
@@ -106,7 +106,7 @@ def docs_search(args: dict) -> dict:
     """Hybrid search over company documents: full-text + pgvector (when an embedding key is set)."""
     query = str(args.get("query", "")).strip()
     if not query:
-        raise ToolInputError("'query' khaali hai")
+        raise ToolInputError("'query' is empty")
     return rag.search(query)
 
 
@@ -116,20 +116,20 @@ def wa_send(args: dict) -> dict:
         recipients = [recipients]
     body = str(args.get("message", ""))
     if not recipients or not body:
-        raise ToolInputError("'to' (list) aur 'message' dono chahiye")
+        raise ToolInputError("both 'to' (a list) and 'message' are needed")
     for r in recipients:
         store.execute("INSERT INTO outbox VALUES (%s,%s,%s,%s,%s,%s)",
                       (uuid.uuid4().hex[:12], "whatsapp", str(r), body.replace("{name}", str(r)), "queued_demo", time.time()))
     return {"status": "queued", "queued": len(recipients), "mode": "demo",
-            "note": "Demo mode: message outbox mein save hua, WhatsApp pe nahi gaya."}
+            "note": "Demo mode: the message was saved to the outbox and not sent on WhatsApp."}
 
 
 def skill_read(args: dict) -> dict:
     sid = str(args.get("skill", "")).strip()
     sk = store.get_skill(sid)
     if not sk:
-        names = ", ".join(s["id"] for s in store.skills()) or "koi nahi"
-        raise ToolInputError(f"Skill '{sid}' nahi mili. Maujood skills: {names}")
+        names = ", ".join(s["id"] for s in store.skills()) or "none"
+        raise ToolInputError(f"Skill '{sid}' not found. Available skills: {names}")
     return {"skill": sk["id"], "name": sk["name"], "text": sk["content"]}
 
 

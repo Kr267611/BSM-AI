@@ -25,18 +25,18 @@ SERVER = "gdrive"  # the MCP server holding the shared-folder sheets
 PLAN_TTL = 15 * 60
 MAX_PREVIEWS = 3
 ERRORS = {"#REF!", "#ERROR!", "#VALUE!", "#DIV/0!", "#N/A", "#NAME?", "#NUM!", "#NULL!"}
-NEED_GOOGLE = "Sheet badalne ke liye Google se login karo"
-NEED_DRIVE = "Pehle Connectors page pe apni Google Drive jodo"
+NEED_GOOGLE = "Sign in with Google to change sheets"
+NEED_DRIVE = "Connect your Google Drive on the Connectors page first"
 
 # Per agent run: {"run_id": str, "previews": int}. Set by the orchestrator.
 RUN: ContextVar[dict | None] = ContextVar("sheet_edit_run", default=None)
 
 MESSAGES = {
-    "stale": "Card ke baad sheet badal gayi thi; kuch nahi likha. Naya preview banao.",
-    "expired": "Ye card 15 minute purana ho gaya; kuch nahi likha. Naya preview banao.",
-    "rejected": "User ne ye badlaav cancel kiya. Ise dobara mat chalao.",
-    "missing": "Ye plan nahi mila. Pehle sheet_edit_preview chalao.",
-    "unknown": "Kuch cells likhe gaye, kuch nahi. Sheet check karo; Sheet changes page se Undo kar sakte ho.",
+    "stale": "The sheet changed after the card was made; nothing was written. Make a new preview.",
+    "expired": "This card is more than 15 minutes old; nothing was written. Make a new preview.",
+    "rejected": "The user cancelled this change. Do not run it again.",
+    "missing": "Plan not found. Run sheet_edit_preview first.",
+    "unknown": "Some cells were written and some were not. Check the sheet; you can Undo from the Drive changes page.",
 }
 
 
@@ -167,8 +167,8 @@ def _rows_line(cells: list[dict]) -> str:
         label = f"{c['key']} (row {c['row']})"
         if label not in seen:
             seen.append(label)
-    more = f" +{len(seen) - 5} aur" if len(seen) > 5 else ""
-    return "Rows mili: " + ", ".join(seen[:5]) + more
+    more = f" +{len(seen) - 5} more" if len(seen) > 5 else ""
+    return "Rows found: " + ", ".join(seen[:5]) + more
 
 
 # ---- preview ----------------------------------------------------------------
@@ -181,7 +181,7 @@ async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "
         RUN.set(run)
     if run["previews"] >= MAX_PREVIEWS:
         return {"status": "needs_input", "reason": "too_many_previews", "options": [],
-                "steps": ["3 baar koshish ho gayi; user se seedha poochho kya badalna hai"]}
+                "steps": ["Tried 3 times; ask the user directly what to change"]}
     run["previews"] += 1
 
     def need(reason: str, options: list[str], steps: list[str]) -> dict:
@@ -189,22 +189,22 @@ async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "
 
     name = str(args.get("spreadsheet") or "").strip()
     if not name:
-        return need("sheet_none", [], ["Sheet ka naam nahi mila"])
+        return need("sheet_none", [], ["No sheet name given"])
     found = await io.find(name)
     exact = [f for f in found if norm(f["name"]) == norm(name) or f["id"] == name]
     found = exact or found
     if not found:
-        return need("sheet_none", [], [f"'{name}' naam ki sheet nahi mili"])
+        return need("sheet_none", [], [f"No sheet named '{name}'"])
     if len(found) > 1:
-        return need("sheet_ambiguous", [f["name"] for f in found], ["Is naam ki kai sheets mili"])
+        return need("sheet_ambiguous", [f["name"] for f in found], ["Several sheets have this name"])
     sheet = found[0]
 
     tabs = [t["tab"] for t in await io.tabs(sheet["id"])]
     want = str(args.get("tab") or "").strip()
     tab = next((t for t in tabs if norm(t) == norm(want)), None) if want else (tabs[0] if tabs else None)
     if tab is None:
-        return need("tab", tabs, [f"Tab '{want}' nahi mila"])
-    steps = [f"Sheet padh raha hun: {sheet['name']} › {tab}"]
+        return need("tab", tabs, [f"Tab '{want}' not found"])
+    steps = [f"Reading sheet: {sheet['name']} › {tab}"]
 
     header_row = int(args.get("header_row") or 1)
     got = (await io.get(sheet["id"], [f"{_q(tab)}!A{header_row}:ZZ"]))["ranges"][0]
@@ -212,17 +212,17 @@ async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "
     header = [str(h) for h in (values[0] if values else [])]
     result = build(_q(tab), header, values[1:], raw[1:], formulas[1:], header_row, args.get("changes") or [])
     if isinstance(result, NeedsInput):
-        return need(result.reason, result.options, steps + [f"Ruk gaya: {result.reason}"])
+        return need(result.reason, result.options, steps + [f"Stopped: {result.reason}"])
     cells, warnings = result
     if not cells:
-        return need("rows_none", [], steps + ["Koi row nahi mili"])
+        return need("rows_none", [], steps + ["No rows found"])
 
     cell_dicts = [asdict(c) for c in cells]
     used = []
     for c in cell_dicts:
         if c["column"] not in used:
             used.append(c["column"])
-    steps += ["Column mile: " + ", ".join(used), _rows_line(cell_dicts), f"Card taiyaar: {len(cells)} badlaav"]
+    steps += ["Columns found: " + ", ".join(used), _rows_line(cell_dicts), f"Card ready: {len(cells)} changes"]
 
     plan_id = uuid.uuid4().hex[:12]
     body = json.dumps(cell_dicts, ensure_ascii=False)
@@ -235,7 +235,7 @@ async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "
                    now + PLAN_TTL, source))
     return {"status": "ready", "plan_id": plan_id, "spreadsheet": sheet["name"], "tab": tab, "rows": cell_dicts,
             "count": len(cells), "warnings": warnings, "steps": steps,
-            "next": "Ab sheet_edit_apply ko ye plan_id do; user card dekh ke approve karega."}
+            "next": "Now pass this plan_id to sheet_edit_apply; the user approves it on the card."}
 
 
 def card(plan_id: str) -> dict | None:
@@ -283,12 +283,12 @@ async def apply(args: dict, io: SheetIO, user_email: str, source: str = "shared"
 
     sid, cells = p["spreadsheet_id"], p["cells"]
     ranges = [c["cell"] for c in cells]
-    steps = ["Approve hua"]
+    steps = ["Approved"]
     now_state = [_state(r) for r in (await io.get(sid, ranges))["ranges"]]
     if not all(_is(s, c["before_value"], c["before_formula"]) for s, c in zip(now_state, cells)):
         _set_status(plan_id, "stale")
-        return {"status": "stale", "message": MESSAGES["stale"], "steps": steps + ["Sheet badal gayi thi, naya card banao"]}
-    steps.append("Dobara check: sheet nahi badli")
+        return {"status": "stale", "message": MESSAGES["stale"], "steps": steps + ["The sheet had changed; make a new card"]}
+    steps.append("Checked again: sheet unchanged")
 
     try:
         await io.set(sid, [{"range": c["cell"], "values": [[c["after"]]]} for c in cells])
@@ -301,24 +301,24 @@ async def apply(args: dict, io: SheetIO, user_email: str, source: str = "shared"
         if not done:
             _set_status(plan_id, "stale")
             return {"status": "stale", "message": MESSAGES["stale"],
-                    "steps": steps + [f"Google se likhna nahi hua ({failed}); kuch nahi badla"]}
+                    "steps": steps + [f"Google did not accept the write ({failed}); nothing changed"]}
         if len(done) < len(cells):
             changed = [c["cell"] for c in done]
             _save_log(_log_rows(p, done, user_email))
             receipt = {"status": "unknown", "message": MESSAGES["unknown"], "changed_cells": changed,
-                       "steps": steps + [f"Sirf {len(done)} of {len(cells)} cells likhe gaye"]}
+                       "steps": steps + [f"Only {len(done)} of {len(cells)} cells were written"]}
             _set_status(plan_id, "unknown", receipt)
             return receipt
 
     errors = [{"cell": c["cell"], "value": s[0]} for s, c in zip(after_state, cells) if s[0] in ERRORS]
     rows = _log_rows(p, cells, user_email)
     _save_log(rows)
-    steps.append(f"Likh diya: {len(cells)} cells")
-    steps.append("Wapas padha: koi error nahi" if not errors else
-                 "Wapas padha: " + ", ".join(f"{e['cell']} mein {e['value']}" for e in errors))
+    steps.append(f"Wrote {len(cells)} {'cell' if len(cells) == 1 else 'cells'}")
+    steps.append("Read back: no errors" if not errors else
+                 "Read back: " + ", ".join(f"{e['value']} in {e['cell']}" for e in errors))
     receipt = {"status": "applied", "plan_id": plan_id, "spreadsheet": p["spreadsheet_name"], "written": len(cells),
                "errors": errors, "change_ids": [r[0] for r in rows], "steps": steps,
-               "undo": "Galat laga to Sheet changes page se Undo karo."}
+               "undo": "If this looks wrong, Undo it from the Drive changes page."}
     _set_status(plan_id, "applied", receipt)
     if source == "shared":
         _after_write(sid)
@@ -343,15 +343,15 @@ async def undo(plan_id: str, io: SheetIO, user_email: str) -> dict:
         return {"status": "missing", "message": MESSAGES["missing"], "steps": [MESSAGES["missing"]]}
     done = store.rows("SELECT * FROM sheet_changes WHERE plan_id=%s AND undo_of IS NULL ORDER BY id", (plan_id,))
     if not done:
-        return {"status": "not_applied", "message": "Is plan se kuch likha hi nahi gaya.", "steps": []}
+        return {"status": "not_applied", "message": "Nothing was written by this plan.", "steps": []}
     if any(r["undone_at"] for r in done):
-        return {"status": "already_undone", "message": "Ye badlaav pehle hi Undo ho chuka hai.", "steps": []}
+        return {"status": "already_undone", "message": "This change has already been undone.", "steps": []}
     sid = p["spreadsheet_id"]
     ranges = [r["cell"] for r in done]
     state = [_state(r) for r in (await io.get(sid, ranges))["ranges"]]
     moved = [r["cell"] for s, r in zip(state, done) if not _is(s, r["after"])]
     if moved:
-        msg = f"{', '.join(moved)} kisi ne baad mein badla; Undo nahi kiya."
+        msg = f"{', '.join(moved)} changed by someone later; not undone."
         return {"status": "stale", "message": msg, "steps": [msg]}
     await io.set(sid, [{"range": r["cell"], "values": [[r["before_formula"] or r["before_value"]]]} for r in done])
     now = time.time()
@@ -360,4 +360,4 @@ async def undo(plan_id: str, io: SheetIO, user_email: str) -> dict:
              "after": r["before_formula"] or r["before_value"]} for r in done]
     _save_log(_log_rows(p, back, user_email, undo_of=plan_id))
     _after_write(sid)
-    return {"status": "applied", "undone": len(done), "steps": [f"Undo hua: {len(done)} cells wapas"]}
+    return {"status": "applied", "undone": len(done), "steps": [f"Undone: {len(done)} cells restored"]}

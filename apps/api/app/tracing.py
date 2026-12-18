@@ -232,7 +232,7 @@ def feedback_cases() -> list[dict]:
         "question": r["question"],
         "bot": r["bot"] or None,
         "expect": {"not_gave_up": True, "no_made_up_numbers": True, "hinglish": True,
-                   "answer_has": [], "_todo": "Sahi jawab mein kya hona chahiye, wo answer_has mein likho."},
+                   "answer_has": [], "_todo": "Write what a correct answer must contain in answer_has."},
         "_bad_answer": (r["answer"] or "")[:600],
         "_user_note": r["note"] or "",
     } for r in rows]

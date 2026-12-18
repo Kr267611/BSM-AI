@@ -72,14 +72,14 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
           disabled={busy !== null}
           className="rounded-lg bg-indigo px-4 py-1.5 text-[14px] font-semibold text-white hover:bg-indigo-deep disabled:opacity-60"
         >
-          {busy === "approve" ? "Sending…" : approval.card ? "Haan, badlo" : "Approve and send"}
+          {busy === "approve" ? "Sending…" : approval.card ? "Yes, make the changes" : "Approve and send"}
         </button>
         <button
           onClick={() => decide("reject")}
           disabled={busy !== null}
           className="rounded-lg border border-line-strong bg-surface px-4 py-1.5 text-[14px] font-medium hover:bg-paper disabled:opacity-60"
         >
-          {approval.card ? "Rehne do" : "Cancel"}
+          Cancel
         </button>
       </div>
     </section>
@@ -90,15 +90,15 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
 function DriveCardTable({ card }: { card: DriveCard }) {
   return (
     <div className="mt-3">
-      <p className="text-[12.5px] text-ink-2">Aapki Google Drive: {card.count} kaam</p>
+      <p className="text-[12.5px] text-ink-2">Your Google Drive: {card.count} {card.count === 1 ? "action" : "actions"}</p>
       <div className="scroll-thin mt-2 max-h-72 overflow-auto rounded-lg border border-line bg-surface">
         <table className="w-full text-left text-[13px]">
           <thead className="sticky top-0 bg-paper text-[12px] text-ink-3">
             <tr>
               <th className="px-3 py-1.5 font-medium">File</th>
-              <th className="px-3 py-1.5 font-medium">Kaam</th>
-              <th className="px-3 py-1.5 font-medium">Pehle</th>
-              <th className="px-3 py-1.5 font-medium">Baad</th>
+              <th className="px-3 py-1.5 font-medium">Action</th>
+              <th className="px-3 py-1.5 font-medium">Before</th>
+              <th className="px-3 py-1.5 font-medium">After</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -119,7 +119,7 @@ function DriveCardTable({ card }: { card: DriveCard }) {
                   {a.count ? <span className="text-ink-3"> ({a.count} jagah)</span> : null}
                 </td>
                 <td className="px-3 py-1.5 text-ink-3 line-through decoration-ink-3/40">{a.before}</td>
-                <td className="whitespace-pre-wrap px-3 py-1.5 text-ink">{a.after || "(khaali)"}</td>
+                <td className="whitespace-pre-wrap px-3 py-1.5 text-ink">{a.after || "(empty)"}</td>
               </tr>
             ))}
           </tbody>
@@ -152,10 +152,10 @@ function SheetCardTable({ card }: { card: SheetCard }) {
           <thead className="sticky top-0 bg-paper text-[12px] text-ink-3">
             <tr>
               <th className="px-3 py-1.5 font-medium">Row</th>
-              <th className="px-3 py-1.5 font-medium">Naam</th>
+              <th className="px-3 py-1.5 font-medium">Name</th>
               <th className="px-3 py-1.5 font-medium">Column</th>
-              <th className="px-3 py-1.5 font-medium">Pehle</th>
-              <th className="px-3 py-1.5 font-medium">Baad</th>
+              <th className="px-3 py-1.5 font-medium">Before</th>
+              <th className="px-3 py-1.5 font-medium">After</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -167,7 +167,7 @@ function SheetCardTable({ card }: { card: SheetCard }) {
                 <td className="px-3 py-1.5 font-mono text-[12px] text-ink-3 line-through decoration-ink-3/40">
                   {shown(r.before_value, r.before_formula)}
                 </td>
-                <td className="px-3 py-1.5 font-mono text-[12px] text-ink">{r.after || "(khaali)"}</td>
+                <td className="px-3 py-1.5 font-mono text-[12px] text-ink">{r.after || "(empty)"}</td>
               </tr>
             ))}
           </tbody>

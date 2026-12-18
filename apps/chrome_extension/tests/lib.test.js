@@ -89,11 +89,11 @@ test("the zip on the website matches the extension files (run: node make-zip.js)
 });
 
 test("serverSays: connected only after the server's welcome; bye says why and whether to retry", () => {
-  assert.deepEqual(lib.serverSays({ type: "welcome", name: "Office Chrome" }), { ok: true, retry: true, status: "Juda hua (Office Chrome)" });
+  assert.deepEqual(lib.serverSays({ type: "welcome", name: "Office Chrome" }), { ok: true, retry: true, status: "Connected (Office Chrome)" });
   const bad = lib.serverSays({ type: "bye", reason: "bad_key" });
-  assert.equal(bad.ok, false); assert.equal(bad.retry, false); assert.match(bad.status, /Key galat/);
+  assert.equal(bad.ok, false); assert.equal(bad.retry, false); assert.match(bad.status, /wrong or was removed/);
   const rep = lib.serverSays({ type: "bye", reason: "replaced" });
-  assert.equal(rep.retry, false); assert.match(rep.status, /kisi aur Chrome/);
+  assert.equal(rep.retry, false); assert.match(rep.status, /another Chrome/);
   const other = lib.serverSays({ type: "bye", reason: "no_hello" });
   assert.equal(other.ok, false); assert.equal(other.retry, true);
   assert.equal(lib.serverSays({ type: "pong" }), null);

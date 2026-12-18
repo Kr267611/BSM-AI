@@ -72,7 +72,7 @@ def test_move_then_undo(drive):
 def test_needs_new_google_permission(drive, monkeypatch):
     monkeypatch.setattr(google_login, "can_edit_drive", lambda email: False)
     out = drive_edit.preview({"actions": [{"action": "trash", "file": "Dec Report"}]}, USER)
-    assert out["status"] == "not_allowed" and "dobara Google se login" in out["message"]
+    assert out["status"] == "not_allowed" and "sign in with Google again" in out["message"]
     assert drive_edit.can_edit(USER) and drive_edit.can_edit("")
 
 
@@ -121,7 +121,7 @@ def test_no_rights_at_google_changes_nothing(drive):
     drive.deny.add("fReport001")
     pid = plan([{"action": "trash", "file": "Dec Report"}])
     out = drive_edit.apply({"plan_id": pid}, USER)
-    assert out["status"] == "failed" and "ijazat" in out["message"]
+    assert out["status"] == "failed" and "permission" in out["message"]
     assert drive.files["fReport001"]["trashed"] is False and not changes(pid)
 
 

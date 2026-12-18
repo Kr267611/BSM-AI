@@ -60,7 +60,7 @@ def test_non_sheet_format_has_no_sheet_id():
 
 def test_repeated_name_in_same_department_is_skipped():
     out = fm.read(GRID)
-    assert out["skipped"] == [{"row": 10, "name": "Sample Order FMS", "reason": "Ye system upar row 4 mein pehle se hai"}]
+    assert out["skipped"] == [{"row": 10, "name": "Sample Order FMS", "reason": "Already listed above in row 4"}]
 
 
 def test_no_header_raises():

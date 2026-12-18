@@ -61,13 +61,13 @@ def test_open_app_single_partial_match(setup):
 
 def test_open_app_ambiguous_asks(setup):
     op, *_, launched, _b, _t = setup
-    with pytest.raises(o.OpenError, match="Kaunsa"):
+    with pytest.raises(o.OpenError, match="Which one"):
         op.open_app("excel")
     assert launched == []
 
 
 def test_open_app_missing(setup):
-    with pytest.raises(o.OpenError, match="naam ka app nahi mila"):
+    with pytest.raises(o.OpenError, match="No app named"):
         setup[0].open_app("photoshop")
     with pytest.raises(o.OpenError):
         setup[0].open_app("")
@@ -121,7 +121,7 @@ def test_find_files_needs_a_query(setup):
 def test_open_file_refuses_outside_roots_and_dotdot(setup):
     op, docs, down, launched, _b, tmp = setup
     outside = touch(tmp / "outside.pdf")
-    with pytest.raises(o.OpenError, match="Ye file nahi khol sakte"):
+    with pytest.raises(o.OpenError, match="Cannot open this file"):
         op.open_file(str(outside))
     with pytest.raises(o.OpenError):
         op.open_file(str(docs / ".." / "outside.pdf"))
