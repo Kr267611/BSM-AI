@@ -29,7 +29,8 @@ class Fake:
         self.replies, self.seen = list(replies), []
 
     async def complete(self, model, system, messages, specs, effort="medium", computer=None):
-        self.seen.append({"specs": [s.name for s in specs], "computer": computer, "messages": list(messages)})
+        self.seen.append({"specs": [s.name for s in specs], "computer": computer, "messages": list(messages),
+                          "model": model})
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r
@@ -82,10 +83,10 @@ def agent(monkeypatch, pc):
     orchestrator.HISTORY.pop("screen-test", None)
 
 
-def run(state, text="Accounts PC pe ERP kholo"):
+def run(state, text="Accounts PC pe ERP kholo", model_choice="auto"):
     async def go():
         out = []
-        async for ev in orchestrator.run("screen-test", text):
+        async for ev in orchestrator.run("screen-test", text, model_choice):
             out.append(ev)
             if ev["type"] == "approval_required":
                 orchestrator.resolve_approval(ev["approval_id"], "approve" if state["approve"] else "reject")
@@ -140,6 +141,56 @@ def test_approved_session_sends_toolset_and_runs_on_pc(agent, pc):
     assert results[1]["content"] == [{"type": "text", "text": "OK"}]
     shots = [e for e in ev if e["type"] == "screen"]
     assert len(shots) == 1 and shots[0]["image"].startswith("data:image/jpeg;base64,")
+
+
+SONNET = {"id": "claude-sonnet-x", "label": "Claude Sonnet X", "provider": "anthropic", "has_key": True}
+
+
+@pytest.fixture
+def screen_model(monkeypatch):
+    monkeypatch.setattr(orchestrator, "SCREEN_MODEL", SONNET["id"])
+    monkeypatch.setattr(orchestrator.catalog, "find", lambda mid: SONNET if mid == SONNET["id"] else CLAUDE)
+    monkeypatch.setattr(router, "available", lambda m: bool(m))
+
+
+def session_replies():
+    return [reply(calls=[ToolCall("t1", START, {"plan": "ERP kholna"})]),
+            reply(calls=[comp(1, "screenshot")]),
+            reply("Ho gaya.")]
+
+
+def test_screen_session_moves_to_the_screen_model(agent, pc, screen_model):
+    claude = Fake(session_replies())
+    agent["providers"] = {"anthropic": claude}
+    ev = run(agent)
+    assert answer(ev) == "Ho gaya."
+    # the question starts on its own model; once the screen session is approved, every step uses the screen model
+    assert [s["model"] for s in claude.seen] == [CLAUDE["id"], SONNET["id"], SONNET["id"]]
+    routes = [e for e in ev if e["type"] == "route"]
+    assert routes[-1]["model"] == SONNET["id"] and "screen" in routes[-1]["reason"].lower()
+
+
+def test_a_chosen_model_keeps_the_screen_session(agent, pc, screen_model):
+    claude = Fake(session_replies())
+    agent["providers"] = {"anthropic": claude}
+    run(agent, model_choice=CLAUDE["id"])  # the person picked the model themselves
+    assert {s["model"] for s in claude.seen} == {CLAUDE["id"]}
+
+
+def test_no_screen_model_keeps_the_question_model(agent, pc, screen_model, monkeypatch):
+    monkeypatch.setattr(orchestrator, "SCREEN_MODEL", "")
+    claude = Fake(session_replies())
+    agent["providers"] = {"anthropic": claude}
+    run(agent)
+    assert {s["model"] for s in claude.seen} == {CLAUDE["id"]}
+
+
+def test_unavailable_screen_model_keeps_the_question_model(agent, pc, screen_model, monkeypatch):
+    monkeypatch.setattr(router, "available", lambda m: bool(m) and m["id"] != SONNET["id"])  # no key or turned off
+    claude = Fake(session_replies())
+    agent["providers"] = {"anthropic": claude}
+    run(agent)
+    assert {s["model"] for s in claude.seen} == {CLAUDE["id"]}
 
 
 def test_follow_up_question_still_declares_toolset_but_cannot_act(agent, pc):

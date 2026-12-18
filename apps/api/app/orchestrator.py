@@ -17,7 +17,8 @@ from typing import AsyncIterator
 
 from . import attached_sheets, catalog, chrome_link, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
-                     MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS)
+                     MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
+                     SCREEN_MODEL)
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -174,6 +175,16 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
     return f"{name} will run"
 
 
+def _screen_model(current: dict, model_choice: str) -> dict | None:
+    """The Claude model a screen session should move to, or None to stay on the current one."""
+    if model_choice != "auto" or not SCREEN_MODEL or current["provider"] != "anthropic":
+        return None
+    target = catalog.find(SCREEN_MODEL)
+    if not target or target["id"] == current["id"] or target["provider"] != "anthropic" or not router.available(target):
+        return None
+    return target
+
+
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
               user_name: str = "", user_email: str = "", sheets: list[dict] | None = None,
               tab: dict | None = None) -> AsyncIterator[dict]:
@@ -232,9 +243,20 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                      "reason": f"{model['label']} did not answer ({why}), so {nxt['label']} took over",
                      "bot": bot["id"], "bot_name": bot["name"]}
 
+    screen_model_checked = False
     while True:
         # A screen session needs more room: every step carries a screenshot.
         on_screen = bool(screen["device"])
+        if on_screen and not screen_model_checked:
+            screen_model_checked = True
+            target = _screen_model(model, model_choice)
+            if target:
+                yield {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
+                       "model": target["id"], "model_label": target["label"], "provider": target["provider"],
+                       "reason": f"Screen control runs on {target['label']} (cheaper for screenshot steps)",
+                       "bot": bot["id"], "bot_name": bot["name"]}
+                model, provider = target, get_provider(target["provider"])
+                tried.add(target["id"])
         long_run = on_screen or bool(chrome["device"])
         step_limit = SCREEN_MAX_STEPS if long_run else MAX_STEPS
         time_limit = SCREEN_MAX_SECONDS if long_run else MAX_SECONDS
