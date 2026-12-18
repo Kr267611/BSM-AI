@@ -47,7 +47,7 @@ export function ModelPicker({
         aria-expanded={open}
         className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-line bg-surface px-3 py-1.5 text-[13.5px] font-medium hover:border-line-strong"
       >
-        {value === "auto" ? <Sparkles size={14} className="text-indigo" /> : current && <ProviderDot provider={current.provider} />}
+        {value === "auto" ? <Sparkles size={14} className="text-accent" /> : current && <ProviderDot provider={current.provider} />}
         <span className="max-w-[110px] truncate sm:max-w-none">{value === "auto" ? "Auto model" : current?.label ?? value}</span>
         <ChevronDown size={14} className="text-ink-3" />
       </button>
@@ -65,7 +65,7 @@ export function ModelPicker({
             }}
             title="Auto"
             subtitle="The router picks a model per question: cheap where it is enough, big where it matters."
-            icon={<Sparkles size={14} className="text-indigo" />}
+            icon={<Sparkles size={14} className="text-accent" />}
           />
           <div className="my-1 border-t border-line" />
           {models.map((m) => (
@@ -115,7 +115,7 @@ function Option(props: {
         </span>
         <span className="block text-[12.5px] leading-snug text-ink-3">{props.subtitle}</span>
       </span>
-      {props.selected && <Check size={15} className="mt-1 text-indigo" />}
+      {props.selected && <Check size={15} className="mt-1 text-accent" />}
     </button>
   );
 }

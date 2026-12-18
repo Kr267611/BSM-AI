@@ -337,10 +337,10 @@ function Starters({ onPick }: { onPick: (q: string) => void }) {
         <button
           key={s.label}
           onClick={() => onPick(s.question)}
-          className="bsm-fade-up group flex flex-none items-center gap-2 rounded-full border border-line bg-surface/70 px-3.5 py-2 text-[13.5px] text-ink-2 backdrop-blur transition duration-200 hover:-translate-y-0.5 hover:border-indigo/60 hover:bg-surface hover:text-ink"
+          className="bsm-fade-up group flex flex-none items-center gap-2 rounded-full border border-line bg-surface/70 px-3.5 py-2 text-[13.5px] text-ink-2 backdrop-blur transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface hover:text-ink"
           style={{ animationDelay: `${560 + i * 70}ms` }}
         >
-          <s.icon size={15} className="text-ink-3 transition-colors group-hover:text-indigo" />
+          <s.icon size={15} className="text-ink-3 transition-colors group-hover:text-accent" />
           {s.label}
         </button>
       ))}
@@ -351,7 +351,7 @@ function Starters({ onPick }: { onPick: (q: string) => void }) {
 function UserBubble({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[86%] rounded-2xl md:max-w-[78%] rounded-br-md bg-indigo px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-white">
+      <p className="max-w-[86%] rounded-2xl md:max-w-[78%] rounded-br-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-white">
         {text}
       </p>
     </div>
@@ -435,9 +435,9 @@ function FileButtons({ files }: { files: AgentFile[] }) {
             <button
               onClick={() => get(f)}
               disabled={busy === f.file_id}
-              className="flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13.5px] text-ink hover:border-indigo hover:bg-paper disabled:opacity-60"
+              className="flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13.5px] text-ink hover:border-accent hover:bg-paper disabled:opacity-60"
             >
-              <Icon size={16} className="flex-none text-indigo" />
+              <Icon size={16} className="flex-none text-accent" />
               <span className="truncate">{f.name}</span>
               <span className="flex-none text-[12px] text-ink-3">{busy === f.file_id ? "Downloading…" : "Download"}</span>
             </button>
@@ -571,7 +571,7 @@ function Composer(props: {
             onClick={props.onVoice}
             aria-label="Voice mode"
             title="Voice mode: talk instead of typing"
-            className="grid size-10 place-items-center rounded-xl bg-indigo text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-indigo-deep active:scale-90"
+            className="grid size-10 place-items-center rounded-xl bg-accent text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-accent-deep active:scale-90"
           >
             <AudioLines size={18} />
           </button>
@@ -580,7 +580,7 @@ function Composer(props: {
             onClick={props.onSend}
             disabled={!props.value.trim()}
             aria-label="Send"
-            className="grid size-10 place-items-center rounded-xl bg-indigo text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-indigo-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
+            className="grid size-10 place-items-center rounded-xl bg-accent text-white shadow-[0_4px_16px_rgba(29,95,214,0.45)] transition duration-200 hover:bg-accent-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
           >
             <ArrowUp size={18} />
           </button>

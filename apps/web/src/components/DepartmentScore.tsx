@@ -199,7 +199,7 @@ export default function DepartmentScore() {
               <div className="grid gap-3 md:grid-cols-2">
                 {data.departments.map((c) => (
                   <button key={c.id} onClick={() => setOpen(c.id)}
-                    className="rounded-xl border border-line bg-surface p-4 text-left hover:border-line-strong focus-visible:outline-2 focus-visible:outline-indigo">
+                    className="rounded-xl border border-line bg-surface p-4 text-left hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-[16px] font-semibold">{c.name}</h3>
                       <GradeChip grade={c.grade} />

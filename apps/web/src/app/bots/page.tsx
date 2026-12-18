@@ -148,7 +148,7 @@ function BotForm(props: {
                 aria-label={`Colour ${c}`}
                 aria-pressed={d.color === c}
                 onClick={() => set("color", c)}
-                className={`size-8 rounded-md ${d.color === c ? "ring-2 ring-indigo ring-offset-2" : ""}`}
+                className={`size-8 rounded-md ${d.color === c ? "ring-2 ring-accent ring-offset-2" : ""}`}
                 style={{ background: c }}
               />
             ))}

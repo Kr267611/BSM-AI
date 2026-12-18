@@ -55,7 +55,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             rows={3}
-            className="mt-1 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2 text-[16px] text-ink outline-none focus:border-indigo md:text-[14px]"
+            className="mt-1 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2 text-[16px] text-ink outline-none focus:border-accent md:text-[14px]"
           />
         </label>
       ) : (
@@ -70,7 +70,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
         <button
           onClick={() => decide("approve")}
           disabled={busy !== null}
-          className="rounded-lg bg-indigo px-4 py-1.5 text-[14px] font-semibold text-white hover:bg-indigo-deep disabled:opacity-60"
+          className="rounded-lg bg-accent px-4 py-1.5 text-[14px] font-semibold text-white hover:bg-accent-deep disabled:opacity-60"
         >
           {busy === "approve" ? "Sending…" : approval.card ? "Yes, make the changes" : "Approve and send"}
         </button>
@@ -106,7 +106,7 @@ function DriveCardTable({ card }: { card: DriveCard }) {
               <tr key={a.file_id}>
                 <td className="px-3 py-1.5">
                   {a.link ? (
-                    <a href={a.link} target="_blank" rel="noreferrer" className="text-indigo underline-offset-2 hover:underline">
+                    <a href={a.link} target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
                       {a.file}
                     </a>
                   ) : (

@@ -112,7 +112,7 @@ function DailyBars({ days }: { days: Usage["days"] }) {
             >
               <div
                 className="w-full rounded-t-[4px]"
-                style={{ height: s.cost ? `${Math.max((s.cost / max) * 100, 2)}%` : 0, background: hover === i ? "var(--indigo-deep)" : "var(--indigo)" }}
+                style={{ height: s.cost ? `${Math.max((s.cost / max) * 100, 2)}%` : 0, background: hover === i ? "var(--accent-deep)" : "var(--accent)" }}
               />
               {hover === i && (
                 <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2 rounded-md bg-ink px-2.5 py-1.5 text-[12px] whitespace-nowrap text-paper">
@@ -151,7 +151,7 @@ function ModelBars({ rows }: { rows: Usage["by_model"] }) {
               <td className="px-4 py-3">
                 <div className="flex items-center gap-3">
                   <div className="h-2.5 flex-1 rounded-full bg-paper">
-                    <div className="h-2.5 rounded-r-[4px] rounded-l-full bg-indigo" style={{ width: `${Math.max((r.cost_inr / max) * 100, r.cost_inr ? 2 : 0)}%` }} />
+                    <div className="h-2.5 rounded-r-[4px] rounded-l-full bg-accent" style={{ width: `${Math.max((r.cost_inr / max) * 100, r.cost_inr ? 2 : 0)}%` }} />
                   </div>
                   <span className="w-20 text-right">{inr(r.cost_inr)}</span>
                 </div>

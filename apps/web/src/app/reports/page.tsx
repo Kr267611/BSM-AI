@@ -86,7 +86,7 @@ export default function ReportsPage() {
               </div>
               {r.last_result && (
                 <details className="mt-3 rounded-lg bg-paper px-4 py-2.5">
-                  <summary className="cursor-pointer text-[13px] font-medium text-indigo">See last result</summary>
+                  <summary className="cursor-pointer text-[13px] font-medium text-accent">See last result</summary>
                   <div className="mt-2"><Markdown text={r.last_result} /></div>
                 </details>
               )}

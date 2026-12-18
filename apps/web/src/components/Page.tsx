@@ -38,7 +38,7 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative h-6 w-10 flex-none rounded-full transition-colors disabled:opacity-40 ${on ? "bg-indigo" : "bg-line-strong"}`}
+      className={`relative h-6 w-10 flex-none rounded-full transition-colors disabled:opacity-40 ${on ? "bg-accent" : "bg-line-strong"}`}
     >
       <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-[left] ${on ? "left-[18px]" : "left-0.5"}`} />
     </button>
@@ -50,7 +50,7 @@ export function ErrorNote({ text }: { text: string }) {
 }
 
 export const inputCls =
-  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[16px] outline-none focus:border-indigo md:text-[14px] placeholder:text-ink-3";
+  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[16px] outline-none focus:border-accent md:text-[14px] placeholder:text-ink-3";
 export const btnPrimary =
-  "rounded-lg bg-indigo px-4 py-2 text-[14px] font-semibold text-white hover:bg-indigo-deep disabled:opacity-50";
+  "rounded-lg bg-accent px-4 py-2 text-[14px] font-semibold text-white hover:bg-accent-deep disabled:opacity-50";
 export const btnGhost = "rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-[13.5px] font-medium hover:bg-paper disabled:opacity-50";

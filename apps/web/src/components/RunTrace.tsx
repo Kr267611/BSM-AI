@@ -60,7 +60,7 @@ export function RunSummaryBar({ turn, open, onToggle }: { turn: Turn; open: bool
         </span>
       )}
       {running ? (
-        <span className="rounded-full bg-indigo-soft px-2.5 py-0.5 text-indigo">
+        <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">
           Working{turn.thinkingStep ? `, step ${turn.thinkingStep}` : ""}
         </span>
       ) : s ? (
@@ -75,7 +75,7 @@ export function RunSummaryBar({ turn, open, onToggle }: { turn: Turn; open: bool
         <button
           onClick={onToggle}
           aria-expanded={open}
-          className="flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-indigo hover:bg-indigo-soft"
+          className="flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-accent hover:bg-accent-soft"
         >
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {open ? "Hide steps" : "Show steps"}
@@ -146,7 +146,7 @@ function LlmRow({ step, color }: { step: LlmStep; color: string }) {
             {step.cached_tokens ? ` (+${step.cached_tokens.toLocaleString("en-IN")} cached)` : ""} / {step.output_tokens.toLocaleString("en-IN")} out, {inr(step.cost_inr)}
           </span>
           {step.thinking && (
-            <button onClick={() => setShow((v) => !v)} className="text-indigo hover:underline">
+            <button onClick={() => setShow((v) => !v)} className="text-accent hover:underline">
               {show ? "hide thinking" : "show thinking"}
             </button>
           )}
@@ -225,7 +225,7 @@ function ToolRow({ step, color }: { step: ToolStep; color: string }) {
                     {r.text}
                     <span className="mt-0.5 block text-[12px] text-ink-3">
                       {r.link ? (
-                        <a href={r.link} target="_blank" rel="noreferrer" className="underline hover:text-indigo">
+                        <a href={r.link} target="_blank" rel="noreferrer" className="underline hover:text-accent">
                           {r.source}
                         </a>
                       ) : (

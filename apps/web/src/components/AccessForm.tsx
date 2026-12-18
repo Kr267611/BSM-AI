@@ -134,8 +134,8 @@ function LevelPicker({ module: m, value, onChange }: { module: Module; value: Le
       <legend className="sr-only">{m.label}</legend>
       {options.map((o) => (
         <label key={o.label}
-          className={`cursor-pointer rounded-md px-3 py-1 text-[13px] has-focus-visible:outline-2 has-focus-visible:outline-indigo ${
-            value !== o.v ? "text-ink-2 hover:text-ink" : o.v ? "bg-indigo font-semibold text-white" : "bg-line font-medium text-ink"}`}>
+          className={`cursor-pointer rounded-md px-3 py-1 text-[13px] has-focus-visible:outline-2 has-focus-visible:outline-accent ${
+            value !== o.v ? "text-ink-2 hover:text-ink" : o.v ? "bg-accent font-semibold text-white" : "bg-line font-medium text-ink"}`}>
           <input type="radio" name={`level-${m.key}`} className="sr-only" checked={value === o.v} onChange={() => onChange(o.v)} />
           {o.label}
         </label>

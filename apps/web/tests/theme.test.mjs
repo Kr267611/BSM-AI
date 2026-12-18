@@ -1,0 +1,64 @@
+// The app's colours: one light palette that everyone can read. Run: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const ROOT = path.join(import.meta.dirname, "..");
+const CSS = fs.readFileSync(path.join(ROOT, "src/app/globals.css"), "utf8");
+
+function tokens() {
+  const block = CSS.match(/:root\s*\{([^}]*)\}/)[1];
+  return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => [m[1], m[2].toLowerCase()]));
+}
+
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio of two colours, 1 to 21. */
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const reads = (fg, bg, t) => assert.ok(contrast(fg, bg) >= 4.5, `${t}: ${fg} on ${bg} is ${contrast(fg, bg).toFixed(2)}:1, needs 4.5:1`);
+
+function sourceFiles(dir = path.join(ROOT, "src")) {
+  return fs.readdirSync(dir, { recursive: true })
+    .filter((f) => /\.(tsx?|css)$/.test(f))
+    .map((f) => path.join(dir, f));
+}
+
+test("one light palette", () => {
+  assert.ok(!CSS.includes("data-theme"), "globals.css still has a data-theme block");
+  assert.equal(CSS.match(/:root[^{]*\{/g).length, 1);
+  assert.equal(tokens().surface, "#ffffff");
+});
+
+test("text reads on surface and paper", () => {
+  const t = tokens();
+  for (const name of ["ink", "ink-2", "ink-3", "accent"]) {
+    reads(t[name], t.surface, `${name} on surface`);
+    reads(t[name], t.paper, `${name} on paper`);
+  }
+});
+
+test("status reads on its soft colour and on white", () => {
+  const t = tokens();
+  for (const name of ["ok", "attn", "bad"]) {
+    reads(t[name], t[`${name}-soft`], `${name} on ${name}-soft`);
+    reads(t[name], t.surface, `${name} on surface`);
+  }
+});
+
+test("white text reads on the accent", () => {
+  reads("#ffffff", tokens().accent, "white on accent");
+});
+
+test("no indigo left", () => {
+  const left = sourceFiles().filter((f) => fs.readFileSync(f, "utf8").includes("indigo")).map((f) => path.relative(ROOT, f));
+  assert.deepEqual(left, []);
+});

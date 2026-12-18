@@ -7,7 +7,7 @@ import { downloadAnswerCsv, googleReloginUrl, patch, post, RELOGIN_HINT, type Ag
 import { lastSqlStep, sheetsMade, type Turn } from "@/lib/turns";
 
 const chip =
-  "inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[13px] text-ink hover:border-indigo hover:bg-paper disabled:opacity-60";
+  "inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[13px] text-ink hover:border-accent hover:bg-paper disabled:opacity-60";
 
 function msg(e: unknown) {
   return e instanceof Error ? e.message : String(e);
@@ -19,7 +19,7 @@ export function SheetProblem({ text }: { text: string }) {
     <p className="mt-1.5 text-[12.5px] text-bad">
       {text}{" "}
       {text.includes(RELOGIN_HINT) && (
-        <a className="font-medium text-indigo underline" href={googleReloginUrl()}>
+        <a className="font-medium text-accent underline" href={googleReloginUrl()}>
           Sign in with Google again
         </a>
       )}
@@ -30,7 +30,7 @@ export function SheetProblem({ text }: { text: string }) {
 function OpenSheet({ sheet }: { sheet: SheetMade }) {
   return (
     <a className={chip} href={sheet.url} target="_blank" rel="noreferrer">
-      <ExternalLink size={14} className="text-indigo" /> Open sheet
+      <ExternalLink size={14} className="text-accent" /> Open sheet
     </a>
   );
 }
@@ -63,7 +63,7 @@ export function ReportCard({ turn, question }: { turn: Turn; question: string })
   return (
     <section aria-label="Report" className="mt-3 rounded-xl border border-line bg-surface px-3.5 py-3">
       <div className="flex items-center gap-2">
-        <FileSpreadsheet size={17} className="flex-none text-indigo" />
+        <FileSpreadsheet size={17} className="flex-none text-accent" />
         <p className="min-w-0 truncate text-[14px] font-medium">{title}</p>
         <span className="flex-none text-[12.5px] text-ink-3">
           {rows.toLocaleString("en-IN")}
@@ -73,14 +73,14 @@ export function ReportCard({ turn, question }: { turn: Turn; question: string })
       <div className="mt-2.5 flex flex-wrap gap-2">
         <button className={chip} disabled={!!busy}
           onClick={() => run("csv", () => downloadAnswerCsv(turn.messageId!, step.id, `${title.replace(/[^\w\- ]+/g, "").trim() || "report"}.csv`))}>
-          <Download size={14} className="text-indigo" /> {busy === "csv" ? "Creating…" : "CSV"}
+          <Download size={14} className="text-accent" /> {busy === "csv" ? "Creating…" : "CSV"}
         </button>
         {sheet ? (
           <OpenSheet sheet={sheet} />
         ) : (
           <button className={chip} disabled={!!busy}
             onClick={() => run("sheet", async () => setSheet(await post<SheetMade>("/api/exports/sheet", { message: turn.messageId, step: step.id, title })))}>
-            <FileSpreadsheet size={14} className="text-indigo" /> {busy === "sheet" ? "Creating sheet…" : "Google Sheet"}
+            <FileSpreadsheet size={14} className="text-accent" /> {busy === "sheet" ? "Creating sheet…" : "Google Sheet"}
           </button>
         )}
         {maySave && <button className={chip} disabled={!!busy || !!saved}
@@ -89,7 +89,7 @@ export function ReportCard({ turn, question }: { turn: Turn; question: string })
             if (sheet) await patch(`/api/artifacts/${r.id}`, { sheet_url: sheet.url }).catch(() => {});
             setSaved("Saved to Saved reports");
           })}>
-          <Bookmark size={14} className="text-indigo" /> Save
+          <Bookmark size={14} className="text-accent" /> Save
         </button>}
       </div>
       {saved && <p className="mt-1.5 text-[12.5px] text-ok">{saved}</p>}
@@ -147,7 +147,7 @@ export function OpenInSheets({ file }: { file: AgentFile }) {
           }
         }}
       >
-        <FileSpreadsheet size={14} className="text-indigo" /> {busy ? "Opening…" : "Open in Google Sheets"}
+        <FileSpreadsheet size={14} className="text-accent" /> {busy ? "Opening…" : "Open in Google Sheets"}
       </button>
       {error && <SheetProblem text={error} />}
     </span>

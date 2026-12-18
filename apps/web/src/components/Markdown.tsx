@@ -17,7 +17,7 @@ export function Markdown({ text }: { text: string }) {
             return <td className={/^[\s₹\d,.%+-]+$/.test(text) && /\d/.test(text) ? "num" : undefined}>{children}</td>;
           },
           a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noreferrer" className="text-indigo underline underline-offset-2">
+            <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">
               {children}
             </a>
           ),

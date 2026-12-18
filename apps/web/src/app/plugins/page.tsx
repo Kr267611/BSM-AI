@@ -395,7 +395,7 @@ function SheetsDetails({ drive, edit, canAdd, onAdd, onChange }: { drive: DriveS
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-[14px] font-semibold">Sheets BSM AI reads</h3>
         {canAdd && (
-          <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={onAdd}>
+          <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-accent hover:underline" onClick={onAdd}>
             <Plus size={15} /> Add a sheet
           </button>
         )}
@@ -676,7 +676,7 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
 
       <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
         <li>
-          <a className="inline-flex items-center gap-1 font-medium text-indigo hover:underline" href="/bsm-ai-chrome.zip" download>
+          <a className="inline-flex items-center gap-1 font-medium text-accent hover:underline" href="/bsm-ai-chrome.zip" download>
             <Download size={14} /> Download the extension
           </a>{" "}
           and unzip it into a folder.
@@ -882,13 +882,13 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
       <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
         <li>
           On your PC, install{" "}
-          <a className="font-medium text-indigo hover:underline" href="https://www.python.org/downloads/" target="_blank" rel="noopener">
+          <a className="font-medium text-accent hover:underline" href="https://www.python.org/downloads/" target="_blank" rel="noopener">
             Python 3.11 or newer
           </a>{" "}
           (tick &ldquo;Add python.exe to PATH&rdquo;).
         </li>
         <li>
-          <a className="inline-flex items-center gap-1 font-medium text-indigo hover:underline" href="/bsm-pc-connector.zip" download>
+          <a className="inline-flex items-center gap-1 font-medium text-accent hover:underline" href="/bsm-pc-connector.zip" download>
             <Download size={14} /> Download the connector
           </a>{" "}
           and unzip it into a folder.
@@ -1047,7 +1047,7 @@ function AddPcDialog({ onClose }: { onClose: () => void }) {
         </div>
         <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
           <li>
-            <a className="font-medium text-indigo hover:underline" href="/bsm-pc-connector.zip" download>Download the connector</a>{" "}
+            <a className="font-medium text-accent hover:underline" href="/bsm-pc-connector.zip" download>Download the connector</a>{" "}
             and unzip it on that computer. It needs Python 3.11 or newer.
           </li>
           <li>Copy <code>config.example.toml</code> to <code>config.toml</code>. Paste this key, and list the folders BSM AI may read.</li>

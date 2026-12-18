@@ -167,7 +167,7 @@ function ConversationList({ query }: { query: string }) {
                     if (e.key === "Enter") e.currentTarget.blur();
                     if (e.key === "Escape") setRenaming(null);
                   }}
-                  className="h-9 w-full rounded-md border border-indigo bg-night-2 px-3 text-[16px] text-white outline-none md:h-[31px] md:text-[13.5px]"
+                  className="h-9 w-full rounded-md border border-accent bg-night-2 px-3 text-[16px] text-white outline-none md:h-[31px] md:text-[13.5px]"
                 />
               </li>
             );
@@ -260,7 +260,7 @@ function Row({
     on ? "bg-white/10 text-white" : "text-white/80 hover:bg-white/6 hover:text-white"
   }`;
   const icon = accent ? (
-    <span className="grid size-6 flex-none place-items-center rounded-full bg-indigo text-white">
+    <span className="grid size-6 flex-none place-items-center rounded-full bg-accent text-white">
       <Icon size={15} strokeWidth={2.4} />
     </span>
   ) : (
@@ -404,7 +404,7 @@ export function Sidebar() {
       ) : (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
           {searching ? (
-            <div className="mx-2.5 mb-2 flex items-center gap-2 rounded-lg border border-white/12 bg-night-2 px-2.5 focus-within:border-indigo">
+            <div className="mx-2.5 mb-2 flex items-center gap-2 rounded-lg border border-white/12 bg-night-2 px-2.5 focus-within:border-accent">
               <Search size={14} className="flex-none text-white/45" />
               <input
                 autoFocus
@@ -510,7 +510,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
           open || inSettings ? "bg-white/8" : ""
         }`}
       >
-        <span className="grid size-7 flex-none place-items-center rounded-full bg-indigo text-[13px] font-semibold text-white">B</span>
+        <span className="grid size-7 flex-none place-items-center rounded-full bg-accent text-[13px] font-semibold text-white">B</span>
         {!collapsed && (
           <>
             <span className="min-w-0 flex-1 leading-tight">

@@ -83,7 +83,7 @@ export default function ModelsPage() {
                                 aria-checked={tier === t.key}
                                 disabled={!edit}
                                 onClick={() => setTier(it.key, t.key)}
-                                className={`rounded-md px-3 py-1 text-[13px] ${tier === t.key ? "bg-surface font-semibold text-indigo shadow-sm" : "text-ink-2 enabled:hover:text-ink"}`}
+                                className={`rounded-md px-3 py-1 text-[13px] ${tier === t.key ? "bg-surface font-semibold text-accent shadow-sm" : "text-ink-2 enabled:hover:text-ink"}`}
                               >
                                 {t.label}
                               </button>

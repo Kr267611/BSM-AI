@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Schibsted_Grotesk } from "next/font/google";
+import { Newsreader, Schibsted_Grotesk } from "next/font/google";
 import "./globals.css";
 import { AccessGate } from "@/components/AccessGate";
 import { Sidebar } from "@/components/Sidebar";
@@ -8,6 +8,13 @@ const schibsted = Schibsted_Grotesk({
   subsets: ["latin"],
   variable: "--font-schibsted",
   weight: ["400", "500", "600", "700"],
+});
+
+/** Page titles and the chat greeting. */
+const newsreader = Newsreader({
+  subsets: ["latin"],
+  variable: "--font-newsreader",
+  weight: ["400", "500"],
 });
 
 export const metadata: Metadata = {
@@ -21,12 +28,12 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   interactiveWidget: "resizes-content",
-  themeColor: "#0b0d12",
+  themeColor: "#f7f6f3",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" data-theme="dark" className={schibsted.variable}>
+    <html lang="en" className={`${schibsted.variable} ${newsreader.variable}`}>
       <body className="h-dvh overflow-hidden overscroll-none">
         <div className="flex h-full">
           <Sidebar />

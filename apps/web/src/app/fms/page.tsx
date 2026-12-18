@@ -83,7 +83,7 @@ function FmsPanel() {
             {tabs.map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id}
                 onClick={() => router.replace(`/fms?tab=${t.id}`)}
-                className={`-mb-px border-b-2 px-3 py-2 text-[14px] font-medium ${tab === t.id ? "border-indigo text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
+                className={`-mb-px border-b-2 px-3 py-2 text-[14px] font-medium ${tab === t.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
                 {t.label}
               </button>
             ))}
@@ -285,7 +285,7 @@ function SystemsTab() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ${STATE_CLS[s.state]}`}>{STATE_TEXT[s.state]}</span>
                           {s.state === "setup_baaki" && s.proposal && !s.proposal.error && (
-                            <button className="whitespace-nowrap text-[12.5px] text-indigo hover:underline" onClick={() => setOpen({ dept: d, system: s })}>
+                            <button className="whitespace-nowrap text-[12.5px] text-accent hover:underline" onClick={() => setOpen({ dept: d, system: s })}>
                               {s.proposal.stages?.length} stages found · review
                             </button>
                           )}
@@ -398,7 +398,7 @@ function MasterCard({ master, busy, onSaved, act }: {
       <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface p-3 text-[13.5px]">
         <span className="text-ink-2">
           Company system list:{" "}
-          <a className="text-indigo hover:underline" href={`https://docs.google.com/spreadsheets/d/${master.spreadsheet_id}/edit`} target="_blank" rel="noreferrer">
+          <a className="text-accent hover:underline" href={`https://docs.google.com/spreadsheets/d/${master.spreadsheet_id}/edit`} target="_blank" rel="noreferrer">
             sheet <ExternalLink size={11} className="inline" />
           </a>
           {" "}· tab {master.tab}
@@ -561,7 +561,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
               onDone={() => { setSetting(false); onChanged(); onClose(); }} onCancel={() => setSetting(false)} />
           )}
           {!sheetBased && system.link && (
-            <a className="text-[14px] text-indigo hover:underline" href={system.link} target="_blank" rel="noreferrer">Open link</a>
+            <a className="text-[14px] text-accent hover:underline" href={system.link} target="_blank" rel="noreferrer">Open link</a>
           )}
         </Section>
 
@@ -576,7 +576,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
               {" "}{timeAgo(system.check.checked_at)}.
             </p>
           ) : (
-            <p className="text-[14px] text-ink-2">Not checked yet.{mayRunCompanyWide(me) && <> Run one from the <Link className="text-indigo hover:underline" href="/fms?tab=check">Accuracy check</Link> tab.</>}</p>
+            <p className="text-[14px] text-ink-2">Not checked yet.{mayRunCompanyWide(me) && <> Run one from the <Link className="text-accent hover:underline" href="/fms?tab=check">Accuracy check</Link> tab.</>}</p>
           )}
         </Section>
       </div>

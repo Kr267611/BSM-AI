@@ -58,7 +58,7 @@ export default function AccessPage() {
                 <div className="min-w-0 flex-1 basis-[280px]">
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-[15px] font-semibold">{p.name || p.email}</span>
-                    {p.admin && <span className="rounded-full bg-indigo/20 px-2 py-0.5 text-[12px] font-medium text-indigo">Admin</span>}
+                    {p.admin && <span className="rounded-full bg-accent/20 px-2 py-0.5 text-[12px] font-medium text-accent">Admin</span>}
                     {!p.active && <span className="rounded-full bg-bad-soft px-2 py-0.5 text-[12px] font-medium text-bad">Disabled</span>}
                   </p>
                   <p className="truncate text-[13px] text-ink-3">

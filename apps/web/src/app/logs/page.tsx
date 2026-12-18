@@ -100,7 +100,7 @@ export default function LogsPage() {
               role="tab"
               aria-selected={tab === t}
               onClick={() => setTab(t)}
-              className={`rounded-md px-3 py-1 font-medium ${tab === t ? "bg-indigo text-white" : "text-ink-2 hover:text-ink"}`}
+              className={`rounded-md px-3 py-1 font-medium ${tab === t ? "bg-accent text-white" : "text-ink-2 hover:text-ink"}`}
             >
               {t === "runs" ? "Runs" : "Evals"}
             </button>
@@ -174,7 +174,7 @@ function Runs() {
               onClick={() => setFilter(f.key)}
               aria-pressed={filter === f.key}
               className={`rounded-full border px-3 py-1 text-[13px] ${
-                filter === f.key ? "border-indigo bg-indigo text-white" : "border-line-strong bg-surface text-ink-2 hover:text-ink"
+                filter === f.key ? "border-accent bg-accent text-white" : "border-line-strong bg-surface text-ink-2 hover:text-ink"
               }`}
             >
               {f.label}

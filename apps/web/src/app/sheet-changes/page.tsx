@@ -125,7 +125,7 @@ export default function DriveChangesPage() {
                               href={c.link}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-indigo underline-offset-2 hover:underline"
+                              className="text-accent underline-offset-2 hover:underline"
                             >
                               {c.file_name}
                             </a>
