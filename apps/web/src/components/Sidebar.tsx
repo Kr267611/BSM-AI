@@ -242,8 +242,13 @@ function ConversationList({ query }: { query: string }) {
 }
 
 /** Search box and Recents: the chat panel on a computer, the lower half of the drawer on a phone. */
-function Chats() {
-  const [searching, setSearching] = useState(false);
+/** Chats: search and Recents. `onSearching` lets the phone drawer make room for results while the keyboard is up. */
+function Chats({ onSearching }: { onSearching?: (on: boolean) => void } = {}) {
+  const [searching, setSearchingState] = useState(false);
+  const setSearching = (on: boolean) => {
+    setSearchingState(on);
+    onSearching?.(on);
+  };
   const [query, setQuery] = useState("");
   return (
     <>
@@ -267,7 +272,7 @@ function Chats() {
         <PanelRow icon={Search} label="Search chats" onClick={() => setSearching(true)} />
       )}
       {!searching && <p className="px-3 pt-4 pb-1.5 text-[12px] font-medium text-ink-3">Recents</p>}
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-3">
+      <div className="scroll-thin -mx-1 min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-3">
         <Suspense>
           <ConversationList query={searching ? query : ""} />
         </Suspense>
@@ -450,6 +455,8 @@ function Rail({ rail, settings, current, showPanel }: { rail: NavItem[]; setting
 /** Phones: everything in one column that slides in from the left. */
 function Drawer({ rail, settings, pathname, chats }: { rail: NavItem[]; settings: NavItem[]; pathname: string; chats: boolean }) {
   const open = useSyncExternalStore(subscribeDrawer, () => drawerOpen, () => false);
+  // While searching on a phone the keyboard takes half the screen, so only the search and its results stay.
+  const [searching, setSearching] = useState(false);
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
@@ -475,20 +482,20 @@ function Drawer({ rail, settings, pathname, chats }: { rail: NavItem[]; settings
             <X size={19} />
           </button>
         </div>
-        {chats && <NewChat />}
-        <nav className="space-y-0.5" aria-label="Main">
+        {chats && !searching && <NewChat />}
+        <nav className={`space-y-0.5 ${searching ? "hidden" : ""}`} aria-label="Main">
           {rail.filter((n) => n.href !== "/").map((n) => (
             <PanelRow key={n.href} icon={ICONS[n.href]} label={n.label} href={n.href} on={pathname.startsWith(n.href)} />
           ))}
         </nav>
         {chats ? (
-          <div className="mt-3 flex min-h-0 flex-1 flex-col border-t border-line pt-3">
-            <Chats />
+          <div className={`flex min-h-0 flex-1 flex-col ${searching ? "" : "mt-3 border-t border-line pt-3"}`}>
+            <Chats onSearching={setSearching} />
           </div>
         ) : (
           <div className="flex-1" />
         )}
-        <AccountMenu settings={settings} pathname={pathname} />
+        {!searching && <AccountMenu settings={settings} pathname={pathname} />}
       </aside>
     </>
   );

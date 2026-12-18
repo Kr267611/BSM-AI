@@ -321,7 +321,7 @@ export function VoiceMode({
           {LABEL[phase]}
         </p>
         {error && (
-          <p className="max-w-[520px] text-center text-[14px] text-red-300">
+          <p className="max-w-[520px] text-center text-[14px] text-bad">
             {error}
           </p>
         )}

@@ -90,3 +90,14 @@ test("other screens are light", () => {
   }
   assert.deepEqual(left, []);
 });
+
+// Tailwind's fixed palette (red-300, blue-500, ...) ignores the tokens and was picked for the old dark look.
+const PALETTE = /\b(?:text|bg|border|ring|outline|fill|stroke|from|via|to|divide|placeholder|decoration|accent|caret|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/g;
+
+test("colours come from the tokens, not Tailwind's palette", () => {
+  const left = [];
+  for (const f of sourceFiles()) {
+    for (const m of fs.readFileSync(f, "utf8").matchAll(PALETTE)) left.push(`${path.relative(ROOT, f)}: ${m[0]}`);
+  }
+  assert.deepEqual(left, []);
+});
