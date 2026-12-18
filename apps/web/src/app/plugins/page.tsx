@@ -16,10 +16,10 @@ import {
 import { api, del, desktopVersion, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { Dialog } from "@/components/Dialog";
-import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
+import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Pill, Section, Toggle } from "@/components/Page";
 import { RowMenu } from "@/components/RowMenu";
 import { can, useMe } from "@/lib/access";
-import { buildRows, type Action, type DriveSummary, type Plugin, type Row, type Tone } from "@/lib/connectors";
+import { buildRows, summary as lookSummary, type Action, type DriveSummary, type Plugin, type Row } from "@/lib/connectors";
 
 
 type SheetSync = {
@@ -48,7 +48,6 @@ type DriveFile = { id: string; name: string; type: string; path: string };
 /** What the popup says after an action. */
 type Notice = { ok: boolean; title: string; text: string };
 
-const TONE: Record<Tone, string> = { ok: "text-ok", attn: "text-attn", bad: "text-bad", muted: "text-ink-3" };
 const ACTION_LABEL: Record<Action, string> = {
   sync: "Sync now",
   add_sheet: "Add a sheet",
@@ -61,15 +60,13 @@ const ACTION_LABEL: Record<Action, string> = {
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The line under a connector's name: its state in colour, then where it comes from and one fact. */
+/** The line under a connector's name: where it comes from and one fact. Its state is the pill beside it. */
 function Line({ row }: { row: Row }) {
-  const rest = [row.source, row.fact].filter(Boolean).join(" · ");
-  return (
-    <span className="block truncate text-[13px] text-ink-3">
-      <span className={TONE[row.state.tone]}>{row.state.label}</span>
-      {rest && ` · ${rest}`}
-    </span>
-  );
+  return <span className="block truncate text-[13px] text-ink-3">{[row.source, row.fact].filter(Boolean).join(" · ")}</span>;
+}
+
+function StatePill({ row }: { row: Row }) {
+  return <Pill tone={row.state.tone} label={row.state.label} check={row.state.label === "Connected"} />;
 }
 
 export default function PluginsPage() {
@@ -181,6 +178,7 @@ export default function PluginsPage() {
     timeAgo,
     syncing,
   });
+  const look = lookSummary(rows);
   // A row that is gone after a reload (removed, or access taken away) closes its details by itself.
   const current = open ? (rows.find((r) => r.key === open) ?? null) : null;
 
@@ -202,6 +200,15 @@ export default function PluginsPage() {
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
       {rows.length > 0 && (
+        <div className="mb-3 px-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-[15px] font-semibold">Your connectors</h2>
+            <Pill tone={look.tone} label={look.pill} check={look.sentence === ""} />
+          </div>
+          {look.sentence && <p className="mt-1.5 text-[13.5px] text-ink-2">{look.sentence}</p>}
+        </div>
+      )}
+      {rows.length > 0 && (
         <ul className="divide-y divide-line rounded-2xl border border-line bg-surface px-1.5 md:px-2">
           {rows.map((r) => (
             <li key={r.key} className="flex items-center gap-1 py-1">
@@ -218,6 +225,7 @@ export default function PluginsPage() {
                   </span>
                   <Line row={r} />
                 </span>
+                <StatePill row={r} />
               </button>
               <RowMenu
                 label={`More for ${r.name}`}
@@ -250,7 +258,10 @@ export default function PluginsPage() {
           wide={current.detail === "sheets" || current.detail === "chrome" || current.detail === "computer"}
           onClose={() => setOpen(null)}
         >
-          <p className="mb-4 text-[13.5px]"><Line row={current} /></p>
+          <div className="mb-4 flex min-w-0 items-center gap-2.5">
+            <StatePill row={current} />
+            <span className="min-w-0 flex-1"><Line row={current} /></span>
+          </div>
           {error && <div className="mb-4"><ErrorNote text={error} /></div>}
           {current.detail === "chrome" && <p className="mb-4 text-[14px] text-ink-2">BSM AI can open sites in your own Chrome, read them, click and type.</p>}
           {current.detail === "computer" && <p className="mb-4 text-[14px] text-ink-2">Each person connects their own PC. BSM AI can use a PC&apos;s screen only from its owner&apos;s chats.</p>}

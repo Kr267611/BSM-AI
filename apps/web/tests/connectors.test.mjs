@@ -1,7 +1,7 @@
 // Run: npm test (node --test with type stripping, no packages needed).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildRows, subtitle } from "../src/lib/connectors.ts";
+import { buildRows, subtitle, summary } from "../src/lib/connectors.ts";
 
 function plugin(id, extra = {}) {
   return {
@@ -126,4 +126,30 @@ test("drive while syncing", () => {
   assert.equal(subtitle(row(busy, "drive")), "Connected · Built in · Syncing now");
   assert.deepEqual(row(busy, "drive").actions, ["turn_off", "details"]);
   assert.equal(subtitle(row(busy, "sheets")), "Connected · Built in · 3 sheets");
+});
+
+const swap = (id, extra) => allPlugins().map((p) => (p.id === id ? { ...p, ...extra } : p));
+
+test("summary names what needs a look", () => {
+  const plugins = allPlugins().map((p) =>
+    p.id === "mcp_abc" ? { ...p, mcp: { ...CUSTOM_MCP, error: "unreachable" } }
+    : p.id === "pc_1" ? { ...p, pc: { online: false, last_seen: 100, pc_name: "OFFICE-PC" } }
+    : p,
+  );
+  assert.deepEqual(summary(build({ plugins }).rows), {
+    pill: "2 need a look", tone: "bad", sentence: "Office PC is offline. Tools is not working.",
+  });
+});
+
+test("one needs a look", () => {
+  const plugins = swap("pc_1", { pc: { online: false, last_seen: 100, pc_name: "OFFICE-PC" } });
+  assert.deepEqual(summary(build({ plugins }).rows), { pill: "1 needs a look", tone: "attn", sentence: "Office PC is offline." });
+});
+
+test("sample data and turned off are fine", () => {
+  const plugins = swap("chrome", { enabled: 0 });
+  const { rows } = build({ plugins, drive: { mode: "sample", connected: true, files: null, sheets: 0 } });
+  assert.equal(row(rows, "whatsapp").state.label, "Sample data");
+  assert.equal(row(rows, "chrome").state.label, "Turned off");
+  assert.deepEqual(summary(rows), { pill: "All working", tone: "ok", sentence: "" });
 });

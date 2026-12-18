@@ -1,3 +1,5 @@
+import { Check } from "lucide-react";
+import type { Tone } from "@/lib/connectors";
 import { MenuButton } from "./Sidebar";
 
 export function Page({ title, intro, actions, children }: { title: string; intro?: string; actions?: React.ReactNode; children: React.ReactNode }) {
@@ -54,3 +56,17 @@ export const inputCls =
 export const btnPrimary =
   "rounded-lg bg-accent px-4 py-2 text-[14px] font-semibold text-white hover:bg-accent-deep disabled:opacity-50";
 export const btnGhost = "rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-[13.5px] font-medium hover:bg-paper disabled:opacity-50";
+
+const PILL_TONE: Record<Tone, string> = { ok: "text-ok", attn: "text-attn", bad: "text-bad", muted: "text-ink-2" };
+
+/** A small status label: a dot (or a check) and a word or two, in the tone's colour. */
+export function Pill({ tone, label, check }: { tone: Tone; label: string; check?: boolean }) {
+  return (
+    <span
+      className={`inline-flex h-6 flex-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[12px] font-medium whitespace-nowrap ${PILL_TONE[tone]}`}
+    >
+      {check ? <Check size={12} strokeWidth={2.5} aria-hidden /> : <span aria-hidden className="size-1.5 rounded-full bg-current" />}
+      {label}
+    </span>
+  );
+}

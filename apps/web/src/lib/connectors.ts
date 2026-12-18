@@ -180,3 +180,19 @@ export function buildRows(input: {
 export function subtitle(row: Row): string {
   return [row.state.label, row.source, row.fact].filter(Boolean).join(" · ");
 }
+
+/** Rows a person should look at: broken connectors and offline PCs, in list order. Sample data and turned off are fine. */
+export function needsLook(rows: Row[]): Row[] {
+  return rows.filter((r) => r.state.label === "Not working" || r.state.label === "Offline");
+}
+
+/** The pill and sentence above the list. */
+export function summary(rows: Row[]): { pill: string; tone: Tone; sentence: string } {
+  const look = needsLook(rows);
+  if (look.length === 0) return { pill: "All working", tone: "ok", sentence: "" };
+  return {
+    pill: `${look.length} ${look.length === 1 ? "needs" : "need"} a look`,
+    tone: look.some((r) => r.state.label === "Not working") ? "bad" : "attn",
+    sentence: look.map((r) => `${r.name} is ${r.state.label.toLowerCase()}.`).join(" "),
+  };
+}
