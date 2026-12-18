@@ -80,7 +80,7 @@ function LoginForm() {
         <Logo />
         <span className="text-[19px] font-semibold tracking-tight">BSM AI</span>
       </div>
-      <h1 className="mt-8 text-[26px] leading-tight font-semibold tracking-[-0.015em]">Business agent for Bhaskar Silk Mills</h1>
+      <h1 className="mt-8 font-serif text-[28px] leading-tight font-medium tracking-[-0.01em]">Business agent for Bhaskar Silk Mills</h1>
       <p className="mt-2 text-[15px] text-ink-2">
         {google
           ? "Sign in with the Google account your admin added. You type your password only on Google's own page; BSM AI never sees it."
