@@ -2,32 +2,25 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  Boxes,
-  Building2,
+  BadgeCheck,
   Check,
   Copy,
   Download,
   FileSpreadsheet,
-  FileText,
-  FolderOpen,
   Globe,
-  HardDrive,
-  Link2,
-  Mail,
-  MessageCircle,
   Monitor,
-  Plug,
   Plus,
   RefreshCw,
-  Workflow,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import { api, del, desktopVersion, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
+import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { Dialog } from "@/components/Dialog";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
+import { RowMenu } from "@/components/RowMenu";
 import { can, useMe } from "@/lib/access";
-import type { Plugin } from "@/lib/connectors";
+import { buildRows, type Action, type DriveSummary, type Plugin, type Row, type Tone } from "@/lib/connectors";
+
 
 type SheetSync = {
   table: string;
@@ -55,41 +48,41 @@ type DriveFile = { id: string; name: string; type: string; path: string };
 /** What the popup says after an action. */
 type Notice = { ok: boolean; title: string; text: string };
 
-const DRIVE_ID = "mcp_gdrive";
-const CHROME_ID = "chrome";
-const COMPUTER_ID = "computer";
-
-const ICONS: Record<string, LucideIcon> = {
-  warehouse: Boxes,
-  docs: FileText,
-  whatsapp: MessageCircle,
-  email: Mail,
-  database: Building2,
-  file_export: FolderOpen,
-  rest_api: Link2,
-  n8n: Workflow,
+const TONE: Record<Tone, string> = { ok: "text-ok", attn: "text-attn", bad: "text-bad", muted: "text-ink-3" };
+const ACTION_LABEL: Record<Action, string> = {
+  sync: "Sync now",
+  add_sheet: "Add a sheet",
+  turn_on: "Turn on",
+  turn_off: "Turn off",
+  retry: "Try again",
+  details: "Details",
+  remove: "Remove",
 };
-
-/** Status chip: what a person needs to know, nothing about how it is wired. */
-function status(p: Plugin): { label: string; cls: string } {
-  if (p.pc) {
-    if (!p.enabled) return { label: "Turned off", cls: "bg-paper text-ink-3" };
-    return p.pc.online ? { label: "Online", cls: "bg-ok-soft text-ok" } : { label: "Offline", cls: "bg-attn-soft text-attn" };
-  }
-  if (p.mcp?.error || p.status === "error") return { label: "Not working", cls: "bg-bad-soft text-bad" };
-  if (p.status === "demo") return { label: "Sample data", cls: "bg-attn-soft text-attn" };
-  if (p.status === "connected") return p.enabled ? { label: "Connected", cls: "bg-ok-soft text-ok" } : { label: "Turned off", cls: "bg-paper text-ink-3" };
-  return { label: "Not connected", cls: "bg-paper text-ink-3" };
-}
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** The line under a connector's name: its state in colour, then where it comes from and one fact. */
+function Line({ row }: { row: Row }) {
+  const rest = [row.source, row.fact].filter(Boolean).join(" · ");
+  return (
+    <span className="block truncate text-[13px] text-ink-3">
+      <span className={TONE[row.state.tone]}>{row.state.label}</span>
+      {rest && ` · ${rest}`}
+    </span>
+  );
+}
+
 export default function PluginsPage() {
   const [plugins, setPlugins] = useState<Plugin[]>([]);
+  const [drive, setDrive] = useState<DriveStatus | null>(null);
+  const [driveFailed, setDriveFailed] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [adding, setAdding] = useState(false);
   const [addingPc, setAddingPc] = useState(false);
+  const [addingSheet, setAddingSheet] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
   const me = useMe();
   const admin = !!me?.admin;
   const view = can(me, "connectors");
@@ -97,6 +90,12 @@ export default function PluginsPage() {
 
   const load = useCallback(() => {
     api<Plugin[]>("/api/plugins").then(setPlugins).catch((e) => setError(e.message));
+    api<DriveStatus>("/api/drive")
+      .then((d) => {
+        setDrive(d);
+        setDriveFailed(false);
+      })
+      .catch(() => setDriveFailed(true));
   }, []);
   useEffect(load, [load]);
 
@@ -124,6 +123,19 @@ export default function PluginsPage() {
     load();
   }
 
+  async function syncNow() {
+    setSyncing(true);
+    try {
+      await post("/api/drive/sync");
+      setNotice({ ok: true, title: "Synced", text: "BSM AI now has the latest files and sheets from Google Drive." });
+    } catch (e) {
+      setNotice({ ok: false, title: "Sync failed", text: msg(e) });
+    } finally {
+      setSyncing(false);
+      load();
+    }
+  }
+
   async function setScreen(p: Plugin, enabled: boolean) {
     if (enabled && !confirm(`Let BSM AI see and use the screen of ${p.name}? It asks for approval once per question, and only Claude models can do it.`)) return;
     try {
@@ -141,17 +153,35 @@ export default function PluginsPage() {
     if (!confirm(what)) return;
     try {
       await del(p.pc ? `/api/pc/devices/${p.id.slice(3)}` : `/api/mcp/servers/${p.id.slice(4)}`);
+      setOpen(null);
       load();
     } catch (e) {
       setError(msg(e));
     }
   }
 
-  const drive = plugins.find((p) => p.id === DRIVE_ID);
-  const chrome = plugins.find((p) => p.id === CHROME_ID);
-  const computer = plugins.find((p) => p.id === COMPUTER_ID);
-  const usable = plugins.filter((p) => p.id !== DRIVE_ID && p.id !== CHROME_ID && p.id !== COMPUTER_ID && (p.status !== "not_connected" || p.mcp));
-  const later = plugins.filter((p) => p.id !== DRIVE_ID && p.status === "not_connected" && !p.mcp);
+  function act(row: Row, a: Action) {
+    const p = row.plugin;
+    if (a === "details") setOpen(row.key);
+    else if (a === "sync") syncNow();
+    else if (a === "add_sheet") setAddingSheet(true);
+    else if (p && (a === "turn_on" || a === "turn_off")) toggle(p, a === "turn_on");
+    else if (p && a === "retry") retry(p);
+    else if (p && a === "remove") remove(p);
+  }
+
+  const summary: DriveSummary | null = drive
+    ? { mode: drive.mode, connected: drive.connected, files: drive.last_sync?.docs?.files ?? null, sheets: drive.sheets.length }
+    : null;
+  const { rows, later } = buildRows({
+    plugins,
+    drive: summary,
+    driveFailed,
+    access: { view, edit, admin, chrome: can(me, "chrome"), computer: can(me, "computer") },
+    timeAgo,
+  });
+  // A row that is gone after a reload (removed, or access taken away) closes its details by itself.
+  const current = open ? (rows.find((r) => r.key === open) ?? null) : null;
 
   return (
     <Page
@@ -170,97 +200,81 @@ export default function PluginsPage() {
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
-      {view && <Section title="Google Drive & Sheets">
-        <DrivePanel edit={edit} plugin={drive} onToggle={(v) => drive && toggle(drive, v)} onNotice={setNotice} onChange={load} />
-      </Section>}
-
-      {can(me, "chrome") && <Section title="Chrome" note="BSM AI can open sites in your own Chrome, read them, click and type.">
-        <ChromePanel plugin={chrome} admin={admin} onToggle={(v) => chrome && toggle(chrome, v)} />
-      </Section>}
-
-      {can(me, "computer") && <Section title="Computer" note="Each person connects their own PC. BSM AI can use a PC's screen only from its owner's chats.">
-        <ComputerPanel plugin={computer} admin={admin} onToggle={(v) => computer && toggle(computer, v)} />
-      </Section>}
-
-      {view && <Section title="Your connectors">
-        <ul className="grid gap-3 md:grid-cols-2">
-          {usable.map((p) => {
-            const s = status(p);
-            const Icon = p.pc ? Monitor : (ICONS[p.id] ?? Plug);
-            const broken = !!p.mcp?.error || p.status === "error";
-            const removable = edit && ((p.mcp && !p.mcp.builtin) || p.pc);
-            return (
-              <li key={p.id} className="flex gap-3.5 rounded-xl border border-line bg-surface p-4">
-                <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
-                  <Icon size={19} />
+      {rows.length > 0 && (
+        <ul className="divide-y divide-line rounded-2xl border border-line bg-surface px-1.5 md:px-2">
+          {rows.map((r) => (
+            <li key={r.key} className="flex items-center gap-1 py-1">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-3.5 rounded-xl px-2 py-2.5 text-left hover:bg-paper"
+                onClick={() => setOpen(r.key)}
+              >
+                <ConnectorLogo logo={r.logo} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-[15px] font-semibold">{r.name}</span>
+                    {r.verified && <BadgeCheck size={15} aria-hidden className="flex-none text-ink-3" />}
+                  </span>
+                  <Line row={r} />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="truncate text-[15px] font-semibold">{p.name}</h3>
-                      <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-[12px] font-medium ${s.cls}`}>{s.label}</span>
-                    </div>
-                    {!broken && p.status !== "not_connected" && (
-                      <Toggle on={!!p.enabled} onChange={(v) => toggle(p, v)} label={`Use ${p.name}`} disabled={!edit} />
-                    )}
-                  </div>
-                  <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{p.description}</p>
-                  {p.pc && (
-                    <p className="mt-1.5 text-[13px] text-ink-3">
-                      {p.pc.online
-                        ? `Connected from ${p.pc.pc_name || "the office PC"}.`
-                        : p.pc.last_seen
-                          ? `Last seen ${timeAgo(p.pc.last_seen)}. Start BSM Connector on that computer.`
-                          : "Not connected yet. Set up BSM Connector on that computer with its key."}
-                    </p>
-                  )}
-                  {p.pc && edit && (
-                    <div className="mt-3 flex items-start justify-between gap-3 rounded-lg bg-paper px-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="text-[13.5px] font-medium">Screen control</p>
-                        <p className="text-[12.5px] leading-relaxed text-ink-3">
-                          {p.pc.screen_ready || !p.pc.online
-                            ? "BSM AI can look at this computer's screen and use its mouse and keyboard, after your approval in the chat."
-                            : "Turned off in this computer's config.toml. Add [screen] enabled = true there and restart BSM Connector."}
-                        </p>
-                      </div>
-                      <Toggle on={!!p.pc.screen_enabled} onChange={(v) => setScreen(p, v)} label={`Screen control for ${p.name}`} />
-                    </div>
-                  )}
-                  {(broken || removable) && (
-                    <div className="mt-3 flex gap-2">
-                      {broken && edit && (
-                        <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => retry(p)}>
-                          <RefreshCw size={14} /> Try again
-                        </button>
-                      )}
-                      {removable && (
-                        <button aria-label={`Remove ${p.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(p)}>
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+              </button>
+              <RowMenu
+                label={`More for ${r.name}`}
+                items={r.actions.map((a) => ({ label: ACTION_LABEL[a], danger: a === "remove", onSelect: () => act(r, a) }))}
+              />
+            </li>
+          ))}
         </ul>
-      </Section>}
+      )}
 
-      {view && later.length > 0 && (
+      {later.length > 0 && (
         <Section title="Coming soon">
-          <ul className="flex flex-wrap gap-2">
-            {later.map((p) => {
-              const Icon = ICONS[p.id] ?? Plug;
-              return (
-                <li key={p.id} title={p.description} className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[13.5px] text-ink-2">
-                  <Icon size={15} className="text-ink-3" /> {p.name}
-                </li>
-              );
-            })}
+          <ul className="divide-y divide-line opacity-60">
+            {later.map((r) => (
+              <li key={r.key} title={r.description} className="flex items-center gap-3.5 px-2 py-2.5">
+                <ConnectorLogo logo={r.logo} />
+                <span className="min-w-0">
+                  <span className="block truncate text-[15px] font-semibold">{r.name}</span>
+                  <span className="block truncate text-[13px] text-ink-3">{r.description}</span>
+                </span>
+              </li>
+            ))}
           </ul>
         </Section>
+      )}
+
+      {current && (
+        <Dialog
+          title={current.name}
+          wide={current.detail === "sheets" || current.detail === "chrome" || current.detail === "computer"}
+          onClose={() => setOpen(null)}
+        >
+          <p className="mb-4 text-[13.5px]"><Line row={current} /></p>
+          {current.detail === "drive" && (
+            <DriveDetails
+              drive={drive}
+              failed={driveFailed}
+              plugin={current.plugin}
+              edit={edit}
+              busy={syncing}
+              onSync={syncNow}
+              onToggle={(v) => current.plugin && toggle(current.plugin, v)}
+            />
+          )}
+          {current.detail === "sheets" && (
+            <SheetsDetails drive={drive} edit={edit && current.actions.includes("add_sheet")} onAdd={() => setAddingSheet(true)} onChange={load} />
+          )}
+          {current.detail === "chrome" && (
+            <ChromePanel plugin={current.plugin ?? undefined} admin={admin} onToggle={(v) => current.plugin && toggle(current.plugin, v)} />
+          )}
+          {current.detail === "computer" && (
+            <ComputerPanel plugin={current.plugin ?? undefined} admin={admin} onToggle={(v) => current.plugin && toggle(current.plugin, v)} />
+          )}
+          {current.detail === "pc" && current.plugin?.pc && (
+            <PcDetails plugin={current.plugin} edit={edit} onScreen={(v) => current.plugin && setScreen(current.plugin, v)} />
+          )}
+          {current.detail === "plain" && <p className="text-[14px] leading-relaxed text-ink-2">{current.description}</p>}
+        </Dialog>
       )}
 
       {adding && (
@@ -281,104 +295,70 @@ export default function PluginsPage() {
           }}
         />
       )}
+      {addingSheet && drive && (
+        <AddSheetDialog
+          taken={drive.sheets}
+          onClose={() => setAddingSheet(false)}
+          onDone={(n) => {
+            setAddingSheet(false);
+            setNotice(n);
+            load();
+          }}
+        />
+      )}
       {notice && <NoticeDialog notice={notice} onClose={() => setNotice(null)} />}
     </Page>
   );
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-
-function DrivePanel({
-  edit,
+/** Google Drive's details: how it is doing, Sync now, the on/off switch, and the setup steps while it is not set up. */
+function DriveDetails({
+  drive,
+  failed,
   plugin,
+  edit,
+  busy,
+  onSync,
   onToggle,
-  onNotice,
-  onChange,
 }: {
+  drive: DriveStatus | null;
+  failed: boolean;
+  plugin: Plugin | null;
   edit: boolean;
-  plugin?: Plugin;
+  busy: boolean;
+  onSync: () => void;
   onToggle: (v: boolean) => void;
-  onNotice: (n: Notice) => void;
-  onChange: () => void;
 }) {
-  const [d, setD] = useState<DriveStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [error, setError] = useState("");
-
-  const load = useCallback(() => {
-    api<DriveStatus>("/api/drive").then(setD).catch((e) => setError(msg(e)));
-  }, []);
-  useEffect(load, [load]);
-
-  async function syncNow() {
-    setBusy(true);
-    try {
-      await post("/api/drive/sync");
-      onNotice({ ok: true, title: "Synced", text: "BSM AI now has the latest files and sheets from Google Drive." });
-    } catch (e) {
-      onNotice({ ok: false, title: "Sync failed", text: msg(e) });
-    } finally {
-      setBusy(false);
-      load();
-      onChange();
-    }
+  if (!drive) {
+    return failed
+      ? <ErrorNote text="Could not load Google Drive's status. Try again in a minute." />
+      : <div className="h-[60px] animate-pulse rounded-xl bg-paper" />;
   }
-
-  async function removeSheet(s: SheetSync) {
-    if (!confirm(`Stop using "${s.spreadsheet ?? s.tab}"? Your Google Sheet itself is not changed.`)) return;
-    try {
-      await del(`/api/drive/sheets/${s.table}`);
-    } catch (e) {
-      setError(msg(e));
-    }
-    load();
-  }
-
-  if (!d) return error ? <ErrorNote text={error} /> : <div className="h-[92px] animate-pulse rounded-xl border border-line bg-surface" />;
-
-  const off = d.mode === "off";
-  const sample = d.mode === "sample";
-  const chip = off || !d.connected
-    ? { label: "Not connected", cls: "bg-paper text-ink-3" }
-    : sample
-      ? { label: "Sample data", cls: "bg-attn-soft text-attn" }
-      : { label: "Connected", cls: "bg-ok-soft text-ok" };
-  const files = d.last_sync?.docs?.files;
-
+  const off = drive.mode === "off";
+  const files = drive.last_sync?.docs?.files;
   return (
-    <div className="rounded-xl border border-line bg-surface">
-      <div className="flex flex-wrap items-start gap-3.5 p-4 md:p-5">
-        <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
-          <HardDrive size={19} />
-        </span>
-        <div className="min-w-0 flex-1 basis-[220px]">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h3 className="text-[15px] font-semibold">Google Drive</h3>
-            <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-medium ${chip.cls}`}>{chip.label}</span>
-          </div>
-          <p className="mt-1.5 text-[13.5px] text-ink-2">
-            {off
-              ? "Not set up yet. Your IT person connects it once; the steps are below."
-              : !d.connected
-                ? "Google Drive is not reachable right now. Try syncing again in a minute."
-                : sample
-                  ? "Showing a sample folder for the demo. Real files appear once the company's Google account is connected."
-                  : `${files ?? 0} documents${d.last_sync ? `, synced ${timeAgo(d.last_sync.at)}` : ""}. Updates every ${d.sync_minutes} minutes.`}
-          </p>
-        </div>
-        <div className="ml-[54px] flex items-center gap-3 md:ml-0">
-          {edit && !off && (
-            <button className={`${btnGhost} inline-flex items-center gap-1.5`} disabled={busy || !d.connected} onClick={syncNow}>
+    <div>
+      <p className="text-[14px] leading-relaxed text-ink-2">
+        {off
+          ? "Not set up yet. Your IT person connects it once; the steps are below."
+          : !drive.connected
+            ? "Google Drive is not reachable right now. Try syncing again in a minute."
+            : drive.mode === "sample"
+              ? "Showing a sample folder for the demo. Real files appear once the company's Google account is connected."
+              : `${files ?? 0} documents${drive.last_sync ? `, synced ${timeAgo(drive.last_sync.at)}` : ""}. Updates every ${drive.sync_minutes} minutes.`}
+      </p>
+      {!off && (edit || plugin) && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2.5">
+          {edit ? (
+            <button className={`${btnGhost} inline-flex items-center gap-1.5`} disabled={busy || !drive.connected} onClick={onSync}>
               <RefreshCw size={14} className={busy ? "animate-spin" : ""} /> {busy ? "Syncing" : "Sync now"}
             </button>
-          )}
-          {plugin && !off && <Toggle on={!!plugin.enabled} onChange={onToggle} label="Use Google Drive" disabled={!edit} />}
+          ) : <span />}
+          {plugin && <Toggle on={!!plugin.enabled} onChange={onToggle} label="Use Google Drive" disabled={!edit} />}
         </div>
-      </div>
-
+      )}
       {off && (
-        <details className="border-t border-line px-5 py-3.5 text-[13.5px] text-ink-2">
+        <details className="mt-4 rounded-lg bg-paper px-4 py-3 text-[13.5px] text-ink-2">
           <summary className="cursor-pointer font-medium text-ink">How to connect (for your IT person)</summary>
           <ol className="mt-2 list-decimal space-y-1 pl-5 leading-relaxed">
             <li>In Google Cloud, create a service account with the Drive and Sheets APIs, and download its key.</li>
@@ -387,53 +367,91 @@ function DrivePanel({
           </ol>
         </details>
       )}
+    </div>
+  );
+}
 
-      {!off && d.connected && (
-        <div className="border-t border-line p-4 md:px-5">
-          <div className="flex items-center justify-between gap-3">
-            <h4 className="text-[14px] font-semibold">Sheets BSM AI reads</h4>
-            {edit && <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={() => setAdding(true)}>
-              <Plus size={15} /> Add a sheet
-            </button>}
-          </div>
-          {d.sheets.length === 0 ? (
-            <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet.{edit && " Add your FMS sheet and BSM AI will answer from it."}</p>
-          ) : (
-            <ul className="mt-2 divide-y divide-line">
-              {d.sheets.map((s) => (
-                <li key={s.table} className="flex items-center gap-3 py-2.5">
-                  <FileSpreadsheet size={17} className="flex-none text-ok" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[14px] font-medium">
-                      {s.spreadsheet ?? "Google Sheet"}
-                      {s.tab && <span className="font-normal text-ink-3"> · {s.tab}</span>}
-                    </p>
-                    <p className={`text-[12.5px] ${s.error ? "text-bad" : "text-ink-3"}`}>
-                      {s.error ? "Could not read this sheet. Check that it is still shared with BSM AI." : `${s.rows ?? 0} rows, updated ${s.synced_at ? timeAgo(s.synced_at) : "-"}`}
-                    </p>
-                  </div>
-                  {edit && <button aria-label={`Remove ${s.spreadsheet ?? s.tab}`} className="grid size-8 flex-none place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-bad" onClick={() => removeSheet(s)}>
-                    <X size={16} />
-                  </button>}
-                </li>
-              ))}
-            </ul>
-          )}
-          {error && <div className="mt-3"><ErrorNote text={error} /></div>}
-        </div>
+/** Google Sheets' details: the sheets BSM AI reads, with Add a sheet and Remove. */
+function SheetsDetails({ drive, edit, onAdd, onChange }: { drive: DriveStatus | null; edit: boolean; onAdd: () => void; onChange: () => void }) {
+  const [error, setError] = useState("");
+  async function removeSheet(s: SheetSync) {
+    if (!confirm(`Stop using "${s.spreadsheet ?? s.tab}"? Your Google Sheet itself is not changed.`)) return;
+    try {
+      await del(`/api/drive/sheets/${s.table}`);
+    } catch (e) {
+      setError(msg(e));
+    }
+    onChange();
+  }
+  if (!drive || drive.mode === "off" || !drive.connected) {
+    return <p className="text-[14px] text-ink-2">Sheets work once Google Drive is connected.</p>;
+  }
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[14px] font-semibold">Sheets BSM AI reads</h3>
+        {edit && (
+          <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={onAdd}>
+            <Plus size={15} /> Add a sheet
+          </button>
+        )}
+      </div>
+      {drive.sheets.length === 0 ? (
+        <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet.{edit && " Add your FMS sheet and BSM AI will answer from it."}</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-line">
+          {drive.sheets.map((s) => (
+            <li key={s.table} className="flex items-center gap-3 py-2.5">
+              <FileSpreadsheet size={17} className="flex-none text-ok" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-medium">
+                  {s.spreadsheet ?? "Google Sheet"}
+                  {s.tab && <span className="font-normal text-ink-3"> · {s.tab}</span>}
+                </p>
+                <p className={`text-[12.5px] ${s.error ? "text-bad" : "text-ink-3"}`}>
+                  {s.error ? "Could not read this sheet. Check that it is still shared with BSM AI." : `${s.rows ?? 0} rows, updated ${s.synced_at ? timeAgo(s.synced_at) : "-"}`}
+                </p>
+              </div>
+              {edit && (
+                <button aria-label={`Remove ${s.spreadsheet ?? s.tab}`} className="grid size-8 flex-none place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-bad" onClick={() => removeSheet(s)}>
+                  <X size={16} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
+      {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+    </div>
+  );
+}
 
-      {adding && (
-        <AddSheetDialog
-          taken={d.sheets}
-          onClose={() => setAdding(false)}
-          onDone={(n) => {
-            setAdding(false);
-            onNotice(n);
-            load();
-            onChange();
-          }}
-        />
+/** An office PC's details: where it is connected from, and its Screen control switch. */
+function PcDetails({ plugin, edit, onScreen }: { plugin: Plugin; edit: boolean; onScreen: (v: boolean) => void }) {
+  const pc = plugin.pc;
+  if (!pc) return null;
+  return (
+    <div>
+      <p className="text-[14px] leading-relaxed text-ink-2">{plugin.description}</p>
+      <p className="mt-1.5 text-[13px] text-ink-3">
+        {pc.online
+          ? `Connected from ${pc.pc_name || "the office PC"}.`
+          : pc.last_seen
+            ? `Last seen ${timeAgo(pc.last_seen)}. Start BSM Connector on that computer.`
+            : "Not connected yet. Set up BSM Connector on that computer with its key."}
+      </p>
+      {edit && (
+        <div className="mt-4 flex items-start justify-between gap-3 rounded-lg bg-paper px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-medium">Screen control</p>
+            <p className="text-[12.5px] leading-relaxed text-ink-3">
+              {pc.screen_ready || !pc.online
+                ? "BSM AI can look at this computer's screen and use its mouse and keyboard, after your approval in the chat."
+                : "Turned off in this computer's config.toml. Add [screen] enabled = true there and restart BSM Connector."}
+            </p>
+          </div>
+          <Toggle on={!!pc.screen_enabled} onChange={onScreen} label={`Screen control for ${plugin.name}`} />
+        </div>
       )}
     </div>
   );
