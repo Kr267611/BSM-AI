@@ -13,6 +13,8 @@ every module, the database and where to change what.
 - Every action that changes something or sends data outside the app (sheet, Drive, Chrome, PC, message) must go
   through an approval card (`Tool.needs_approval`). Opening an app or a document on the person's own PC is
   neither; opening a URL can send data, so it needs the card. Keep the agent's SQL read-only.
+- Every new `/api` route needs a rule in `apps/api/app/access_rules.py` (a test fails without one), and every chat tool a
+  module in `tools.module_for`. Check access on the server; hiding a button is not enough.
 - Write a failing test first, then the code. Run the full API suite and the web checks before pushing.
 - Pushing to `main` deploys to production (Render + Vercel). Work on a branch.
 - UI text, code, comments and docs are plain English. The AI answers in the language the person asked in

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS verified_queries (id TEXT PRIMARY KEY, question TEXT,
 CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, title TEXT, columns TEXT, rows TEXT, sql TEXT,
     created_at DOUBLE PRECISION);
 ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS sheet_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS sheets_made (id TEXT PRIMARY KEY, user_email TEXT, title TEXT, url TEXT,
     spreadsheet_id TEXT, conversation_id TEXT, tabs TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS files (file_id TEXT PRIMARY KEY, conversation_id TEXT, step INTEGER, name TEXT,

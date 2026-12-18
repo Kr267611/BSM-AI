@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { can, useMe } from "@/lib/access";
 import { Bookmark, Download, ExternalLink, FileSpreadsheet } from "lucide-react";
 import { downloadAnswerCsv, googleReloginUrl, patch, post, RELOGIN_HINT, type AgentFile, type SheetMade } from "@/lib/api";
 import { lastSqlStep, sheetsMade, type Turn } from "@/lib/turns";
@@ -37,6 +38,7 @@ function OpenSheet({ sheet }: { sheet: SheetMade }) {
 /** Under a database answer: the table as CSV, as a new Google Sheet, or saved for later. */
 export function ReportCard({ turn, question }: { turn: Turn; question: string }) {
   const step = lastSqlStep(turn);
+  const maySave = can(useMe(), "saved_reports", "edit");
   const [busy, setBusy] = useState<"" | "csv" | "sheet" | "save">("");
   const [sheet, setSheet] = useState<SheetMade | null>(null);
   const [saved, setSaved] = useState("");
@@ -81,14 +83,14 @@ export function ReportCard({ turn, question }: { turn: Turn; question: string })
             <FileSpreadsheet size={14} className="text-indigo" /> {busy === "sheet" ? "Creating sheet…" : "Google Sheet"}
           </button>
         )}
-        <button className={chip} disabled={!!busy || !!saved}
+        {maySave && <button className={chip} disabled={!!busy || !!saved}
           onClick={() => run("save", async () => {
             const r = await post<{ id: string }>("/api/artifacts", { title, columns: result.columns, rows: result.rows, sql: result.sql ?? "" });
             if (sheet) await patch(`/api/artifacts/${r.id}`, { sheet_url: sheet.url }).catch(() => {});
             setSaved("Saved to Saved reports");
           })}>
           <Bookmark size={14} className="text-indigo" /> Save
-        </button>
+        </button>}
       </div>
       {saved && <p className="mt-1.5 text-[12.5px] text-ok">{saved}</p>}
       {error && <SheetProblem text={error} />}

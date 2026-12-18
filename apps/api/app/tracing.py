@@ -3,7 +3,7 @@
 What is kept: who asked, the question, the answer, which model, every tool call (name, input,
 ok/error, time, rows), time, cost, and the automatic warning flags from checks.py. Tool *results*
 are not kept (they can be large and hold company data); they are only used for the number check.
-Rows older than RUN_LOG_DAYS are deleted. Only admins can read the log (auth.is_admin).
+Rows older than RUN_LOG_DAYS are deleted. Read by people with the "logs" module.
 """
 
 import json

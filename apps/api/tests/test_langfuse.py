@@ -193,6 +193,8 @@ def test_feedback_sends_thumbs_score(client, monkeypatch):
     _keys(monkeypatch)
     scores = []
     monkeypatch.setattr(langfuse, "send_scores", lambda s: scores.extend(s))
+    conv, _ = store.ensure_conversation(None, "q", None, "")
+    store.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('lfmsg1', %s, 'assistant', 'a', 0)", (conv,))
     store.execute("INSERT INTO runs (id, ts, source, message_id, status, flags) VALUES "
                   "('lfrun1', 0, 'chat', 'lfmsg1', 'ok', '[]') ON CONFLICT (id) DO NOTHING")
     try:
@@ -200,8 +202,10 @@ def test_feedback_sends_thumbs_score(client, monkeypatch):
         r = client.post("/api/messages/lfmsg1/feedback", json={"rating": -1, "note": "galat total"},
                         headers={"authorization": "Bearer " + token})
         assert r.status_code == 200
-        assert scores == [{"traceId": langfuse.trace_id("lfrun1"), "name": "thumbs", "value": -1,
+        # only this one: a trace of an earlier test may still be sending its own scores from its thread
+        assert [s for s in scores if s["name"] == "thumbs"] == [{"traceId": langfuse.trace_id("lfrun1"), "name": "thumbs", "value": -1,
                            "dataType": "NUMERIC", "id": "thumbs-lfrun1"}]
     finally:
         store.execute("DELETE FROM feedback WHERE message_id = 'lfmsg1'")
+        store.execute("DELETE FROM messages WHERE id = 'lfmsg1'")
         store.execute("DELETE FROM runs WHERE id = 'lfrun1'")

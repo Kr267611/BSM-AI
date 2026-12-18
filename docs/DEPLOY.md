@@ -14,7 +14,7 @@ Order zaroori hai: pehle Render (backend ka URL chahiye), phir Vercel, phir Rend
 
    | Naam | Kya daalna hai |
    |---|---|
-   | `APP_PASSWORD` | Login ka password (lamba rakho, sirf team ko do) |
+   | `APP_PASSWORD` | Setup password: works only until `ADMIN_EMAILS` is set (section 6) |
    | `CORS_ORIGINS` | Abhi `https://example.com` daal do; step 3 mein Vercel ka URL daalenge |
    | `ANTHROPIC_API_KEY` | Claude Console se (Opus 5.5 main model) |
    | `XAI_API_KEY` | xAI console se (Grok) |
@@ -87,7 +87,7 @@ Google Cloud mein usi project mein (`bsm-ai`), company ke Google Workspace admin
 4. Render → backend service → **Environment** (khud daalo):
    - `GOOGLE_CLIENT_ID` = Client ID
    - `GOOGLE_CLIENT_SECRET` = Client secret
-   - `ALLOWED_EMAIL_DOMAIN` = `bhaskarsilkmills.in`
+   - `ADMIN_EMAILS` = your own Google email (several: separated by commas). Admins add everyone else on the **Access** page.
    - `PUBLIC_API_URL` = `https://bsm-ai.onrender.com`
    - `PUBLIC_WEB_URL` = `https://bsm-ai-rho.vercel.app`
    - `APP_SECRET` = lamba random text (agar pehle se nahi hai). **Ek baar daal ke kabhi mat badlo**, warna sabko dobara login karna padega.
@@ -100,6 +100,21 @@ Kaise kaam karta hai:
 - `bsm-ai` robot folder (section 4) sabki common sheets ke liye waise hi chalta rahega.
 - **Dhyan:** jab tak model free (Groq wagaira) hai, asli data un companies ke paas jaata hai. Employees ko Claude lagne ke baad hi do.
 
+## People and access (admins)
+
+Everyone signs in with their own Google account; nobody gets a BSM AI password.
+
+1. Render → BSM-AI → **Environment** → `ADMIN_EMAILS` = the admins' Google emails, separated by commas.
+2. In the app: account menu at the bottom left → **Access** → **Add person**: name, Google email, and what they may open.
+   For FMS also pick the departments.
+3. Send them the link. **Copy message** has the text ready.
+
+- With the Google consent screen set to **Internal** (section 5), only company accounts can sign in. For someone with a
+  private Google account it must be **External**.
+- A change or **Disable** works from the person's next click.
+- "Company data in chat" opens ERP numbers, documents and the shared Drive folder. "Run logs & evals" shows everyone's
+  questions: give it to very few people.
+
 ## 6. Run logs aur evals (sirf admin)
 
 Har sawaal ka record banta hai: kaunse tools chale, kitna time aur kharcha laga, kya galti aayi.
@@ -107,8 +122,7 @@ Jawab ki apne aap jaanch bhi hoti hai: aisa number jo data mein nahi tha, chhota
 Render ke **Logs** mein bhi har sawaal ki ek `RUN {...}` line aati hai (sawaal aur jawab ka text usme nahi hota).
 Server mein galti aaye to chat mein "(ref: abc123)" dikhta hai: wahi id Run logs mein dhoondho.
 
-1. Render → BSM-AI → **Environment** → `ADMIN_EMAILS` = apni company ki Google email (kai ho to comma se).
-   Khaali chhodo to sirf password wala login admin hai.
+1. Sign in as an admin, or give someone **Run logs & evals** on the Access page.
 2. App mein neeche account menu → **Run logs & evals**.
 3. **Evals** tab → **Run evals**: 16 tay sawaal sample data pe (nakli Drive + sample ERP) chalte hain,
    har jawab niyam se jaancha jaata hai. Prompt, model ya tool badalne ke baad chalao: score gira to kuch toota.
@@ -194,13 +208,14 @@ CI ka test purani zip pakad leta hai.
 - [ ] "Sign in with Google" se login; neeche account menu mein apna email dikhe. Apni Drive ki ek sheet ka naam leke total poochho.
 - [ ] Gmail (bahar wale) account se login try karo: "not allowed" aana chahiye.
 - [ ] Google login + Drive jod ke ek test sheet mein ek cell badlwao: card mein pehle/baad dikhe, "Haan, badlo" ke baad sheet mein value aaye, phir Sheet changes page se Undo karo.
-- [ ] Password login se wahi poochho: card nahi aana chahiye, "Google se login karo" aana chahiye.
+- [ ] `/api/health` shows `"sql_guard": "login"`.
+- [ ] Sign in as someone who has only Chat: FMS and Connectors are not in the menu, and a question about company numbers is refused.
 
 ## Dhyan rakho
 
 - **Data:** warehouse abhi sample data hai. Asli ERP data aane tak ye demo hi hai.
 - **WhatsApp:** abhi sach mein message nahi jaata, sirf outbox table mein save hota hai.
 - **Ek hi instance:** approvals ka intezaar server ki memory mein hota hai, isliye Render pe instances 1 hi rakho (auto-scaling band).
-- **Password badalna:** Render mein `APP_PASSWORD` badlo. Purane login tab tak chalte rahenge jab tak token expire nahi hota (7 din). Sabko turant bahar karna ho to `APP_SECRET` bhi badal do.
+- **Taking someone out:** Access page → **Disable**. They are signed out at once. To sign everyone out, change `APP_SECRET` (everyone then signs in with Google again).
 - **Backup:** Render dashboard → bsm-db mein backup/recovery ki setting dekh ke on rakho.
 - **Kharcha:** Render Starter (backend) + Postgres aur Vercel Pro, LLM ke ₹2 lakh se alag hai. Current price dono ki site pe dekh lo.

@@ -2,7 +2,8 @@
 tables the page and the chat both use:
   warehouse.dept_stage_jobs     one row per FMS row x stage with a Plan date
   warehouse.dept_weekly_scores  MIS score per week for each department, system and doer (last WEEKS_KEPT weeks)
-Read only: nothing here writes to a sheet. Who may see it is checked by the API and the SQL tool (admins only).
+Read only: nothing here writes to a sheet. Who may see it is checked by the API, the database logins of the SQL tool
+(closed_tables) and the chat tools.
 """
 
 import asyncio
@@ -21,6 +22,7 @@ from .config import APP_TZ
 log = logging.getLogger("bsm.departments")
 
 WEEKS_KEPT = 8
+SKILL_PREFIX = "sys-"  # a system's own skill: this + the system id
 SETTINGS_KEY = "dept_settings"
 DEFAULT_SETTINGS = {"week_start": 0, "yellow": -10, "red": -25}
 LAYOUT_CHANGED = "The layout changed; please confirm again"
@@ -141,6 +143,39 @@ def update_department(dept_id: str, name: str | None = None, position: int | Non
     return {**d, **_department(dept_id)}
 
 
+def fms_sheet_ids() -> set[str]:
+    """Every Google Sheet that is an FMS system, and the system list itself."""
+    ids = {r["spreadsheet_id"] for r in db.rows("SELECT DISTINCT spreadsheet_id FROM dept_systems WHERE spreadsheet_id<>''")}
+    return ids | ({master()["spreadsheet_id"]} if master().get("spreadsheet_id") else set())
+
+
+def sheet_closed_to(who, spreadsheet_id: str) -> bool:
+    """An FMS system's sheet (or the system list) is closed to someone without that department."""
+    if not spreadsheet_id or who.all_departments:
+        return False
+    if master().get("spreadsheet_id") == spreadsheet_id:
+        return True
+    owners = db.rows("SELECT department_id FROM dept_systems WHERE spreadsheet_id=%s", (spreadsheet_id,))
+    return bool(owners) and not any(who.sees(r["department_id"]) for r in owners)
+
+
+def skill_open_to(who, sid: str) -> bool:
+    """In chat everyone may use the company's skills, except a system's own skill: that needs its department."""
+    return not sid.startswith(SKILL_PREFIX) or who.sees(department_of(sid.removeprefix(SKILL_PREFIX)))
+
+
+def closed_tables() -> set[str]:
+    """Warehouse tables with FMS data: the scores, and synced copies of FMS sheets."""
+    sheets = fms_sheet_ids()
+    return {"dept_stage_jobs", "dept_weekly_scores"} | {
+        c["table"] for c in store.get_setting("sheet_syncs", []) if c["spreadsheet_id"] in sheets}
+
+
+def refresh_grants() -> None:
+    """Call after a system's sheet, the system list or the synced sheets change."""
+    db.grant_sql(closed_tables())
+
+
 def delete_department(dept_id: str) -> None:
     _department(dept_id)
     db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE department_id=%s", (dept_id,))
@@ -151,6 +186,7 @@ def delete_department(dept_id: str) -> None:
     db.execute("DELETE FROM dept_doer_alias WHERE department_id=%s", (dept_id,))
     db.execute("DELETE FROM dept_systems WHERE department_id=%s", (dept_id,))
     db.execute("DELETE FROM departments WHERE id=%s", (dept_id,))
+    refresh_grants()
 
 
 def _system(system_id: str) -> dict:
@@ -158,6 +194,12 @@ def _system(system_id: str) -> dict:
     if not r:
         raise KeyError("System not found")
     return r[0]
+
+
+def department_of(system_id: str) -> str:
+    """The system's department id, "" when there is no such system."""
+    r = db.rows("SELECT department_id FROM dept_systems WHERE id=%s", (system_id,))
+    return r[0]["department_id"] if r else ""
 
 
 def add_system(department_id: str, *, name: str, kind: str, added_by: str, source: str = "shared",
@@ -171,13 +213,13 @@ def add_system(department_id: str, *, name: str, kind: str, added_by: str, sourc
     if not name:
         raise ValueError("Give the system a name")
     if kind not in ("fms", "link"):
-        raise ValueError("kind 'fms' ya 'link' ho")
+        raise ValueError("kind must be 'fms' or 'link'")
     if source not in ("shared", "mine"):
-        raise ValueError("source 'shared' ya 'mine' ho")
+        raise ValueError("source must be 'shared' or 'mine'")
     if kind == "fms" and not (spreadsheet_id and layout and layout.get("stages")):
         raise ValueError("An FMS needs a sheet and its stages (from the preview)")
     if kind == "link" and not (link or spreadsheet_id):
-        raise ValueError("Link do")
+        raise ValueError("Give the link")
     s = {"id": _id(), "department_id": department_id, "name": name, "kind": kind, "source": source,
          "spreadsheet_id": spreadsheet_id, "tab": tab or "", "link": link or (SHEET_URL.format(spreadsheet_id) if spreadsheet_id else ""),
          "layout": json.dumps(layout) if layout else "", "added_by": added_by, "added_at": time.time(),
@@ -185,6 +227,7 @@ def add_system(department_id: str, *, name: str, kind: str, added_by: str, sourc
     db.execute("INSERT INTO dept_systems (id, department_id, name, kind, source, spreadsheet_id, tab, link, layout, "
                "added_by, added_at, format, status) VALUES (%(id)s,%(department_id)s,%(name)s,%(kind)s,%(source)s,"
                "%(spreadsheet_id)s,%(tab)s,%(link)s,%(layout)s,%(added_by)s,%(added_at)s,%(format)s,%(status)s)", s)
+    refresh_grants()
     return _system(s["id"])
 
 
@@ -221,6 +264,7 @@ def import_systems(rows: list[dict], added_by: str) -> dict:
         add_system(d["id"], name=name, kind="link", added_by=added_by, spreadsheet_id=sid, link=link,
                    format=fmt, status=status or ROLL_OUT)
         new += 1
+    refresh_grants()
     return {"new": new, "updated": updated, "skipped": skipped}
 
 
@@ -228,12 +272,13 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
     """Confirm a sheet's layout for a system (imported or re-checked) and read it now."""
     s = _system(system_id)
     if source not in ("shared", "mine"):
-        raise ValueError("source 'shared' ya 'mine' ho")
+        raise ValueError("source must be 'shared' or 'mine'")
     if not (spreadsheet_id and layout and layout.get("stages")):
         raise ValueError("An FMS needs a sheet and its stages (from the preview)")
     link = s["link"] if s["link"] and spreadsheet_id == s["spreadsheet_id"] else SHEET_URL.format(spreadsheet_id)
     db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, "
                "last_error='' WHERE id=%s", (source, spreadsheet_id, tab or "", link, json.dumps(layout), system_id))
+    refresh_grants()
     return await first_read(system_id)
 
 
@@ -280,7 +325,7 @@ async def redraft_skill(system_id: str) -> dict:
 
 
 def skill_id(system_id: str) -> str:
-    return f"sys-{system_id}"
+    return SKILL_PREFIX + system_id
 
 
 def save_system_skill(system_id: str, values: list[list], rules: list[dict] | None = None) -> dict:
@@ -306,6 +351,7 @@ def remove_system(system_id: str) -> None:
     db.execute("DELETE FROM dept_checks WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM skills WHERE id=%s", (skill_id(system_id),))
     db.execute("DELETE FROM dept_systems WHERE id=%s", (system_id,))
+    refresh_grants()
     recompute(s["department_id"])
 
 
@@ -525,9 +571,10 @@ async def set_master(link: str, tab: str, source: str, email: str) -> dict:
     if not sid:
         raise ValueError("Give the link to the system list's Google Sheet")
     if source not in ("shared", "mine"):
-        raise ValueError("source 'shared' ya 'mine' ho")
+        raise ValueError("source must be 'shared' or 'mine'")
     _save_master({"spreadsheet_id": sid, "tab": (tab or "").strip() or MASTER_TAB, "source": source,
                   "added_by": email, "last_error": "", "last_sync_at": None})
+    refresh_grants()
     return await sync_master()
 
 
@@ -585,6 +632,7 @@ def _apply_master(items: list[dict], added_by: str) -> dict:
         db.execute("UPDATE departments SET position=%s WHERE id=%s", (pos, dept_id))
     for dept_id in touched:
         recompute(dept_id)
+    refresh_grants()
     gone = db.rows("SELECT COUNT(*) AS n FROM dept_systems WHERE from_master=1 AND in_master=0")[0]["n"]
     return {"new": new, "updated": updated, "gone": gone}
 
@@ -597,7 +645,7 @@ async def sync_master() -> dict:
     try:
         parsed = fms_master.read(await MASTER_READER(m))
     except Exception as e:  # noqa: BLE001 - shown on the panel; the last good list stays
-        msg = str(e) if isinstance(e, ValueError) or type(e).__name__ == "ToolInputError" else f"System list nahi padh paaye: {e}"
+        msg = str(e) if isinstance(e, ValueError) or type(e).__name__ == "ToolInputError" else f"Could not read the system list: {e}"
         _save_master({"last_error": msg[:300]})
         return {"ok": False, "error": msg[:300]}
     async with _lock:
@@ -701,13 +749,14 @@ def _state(s: dict) -> str:
     return "juda"
 
 
-def panel() -> dict:
-    """Every department's systems with where each one stands, its skill and its last accuracy check."""
+def panel(only: set[str] | None = None) -> dict:
+    """Every department's systems with where each one stands, its skill and its last accuracy check.
+    `only`: the departments this person sees (None = all, with the company's system list)."""
     checks = last_checks()
     skills = {r["id"] for r in db.rows("SELECT id FROM skills WHERE id LIKE 'sys-%%'")}
     systems = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
     out = []
-    for d in list_departments():
+    for d in (d for d in list_departments() if only is None or d["id"] in only):
         mine = []
         for x in (x for x in systems if x["department_id"] == d["id"]):
             mine.append({"id": x["id"], "name": x["name"], "format": x["format"], "status": x["status"],
@@ -729,7 +778,7 @@ def panel() -> dict:
     every = [{"department": d["name"], "status": x["status"]} for d in out for x in d["systems"]]
     return {"departments": out, "summary": fms_master.summary(every),
             "master": {k: m.get(k) for k in ("spreadsheet_id", "tab", "source", "last_sync_at", "last_error", "total",
-                                              "skipped")} if m.get("spreadsheet_id") else None,
+                                              "skipped")} if m.get("spreadsheet_id") and only is None else None,
             "autodetect": dict(AUTODETECT)}
 
 
@@ -803,6 +852,10 @@ def _scores(dept_id: str, system_id: str = "", doer: str = "") -> dict[date, dic
     return {r["week_start"]: _score_row(r) for r in rows}
 
 
+def week_of(day: str) -> date:
+    return ds.week_start(date.fromisoformat(day), get_settings()["week_start"])
+
+
 def _headline(week: str | date | None, today: date) -> date:
     first = get_settings()["week_start"]
     if week:
@@ -833,14 +886,16 @@ def _graded(s: dict, settings: dict) -> list[str]:
     return list(ds.grade(s, settings["yellow"], settings["red"]))
 
 
-def overview(week: str | None = None, today: date | None = None) -> dict:
+def overview(week: str | None = None, today: date | None = None, only: set[str] | None = None) -> dict:
+    """`only`: the departments this person sees (None = all)."""
     today = today or _today()
     settings = get_settings()
     head = _headline(week, today)
     cards = []
-    late_all = _late(None, today)
+    depts = [d for d in list_departments() if only is None or d["id"] in only]
+    late_all = [j for j in _late(None, today) if j["department"] in {d["name"] for d in depts}]
     systems = db.rows("SELECT department_id, kind, last_error FROM dept_systems")
-    for d in list_departments():
+    for d in depts:
         by_week = _scores(d["id"])
         this, prev = by_week.get(head, _score_row(None)), by_week.get(head - timedelta(days=7), _score_row(None))
         mine = [s for s in systems if s["department_id"] == d["id"]]

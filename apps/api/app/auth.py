@@ -1,20 +1,19 @@
-"""Login: a shared password, or "Sign in with Google" (google_login.py).
+"""Login tokens. People sign in with Google (google_login.py); who they are and what they may do is in access.py.
 
 Login is on when APP_PASSWORD or Google sign-in is set. A login returns a
 signed token; every other /api route needs it as `Authorization: Bearer`.
 
-Token formats (both stay valid):
-  <exp>.<sig>                 shared password, no personal identity
+Token formats:
   <exp>.<email_b64>.<sig>     a person who signed in with Google
+  <exp>.<sig>                 the shared setup password; only while ADMIN_EMAILS is empty
 
-Without either login (local development) all routes are open.
+Without any login set up (local development) all routes are open.
 """
 
 import base64
 import hashlib
 import hmac
 import os
-import re
 import secrets
 import time
 
@@ -55,18 +54,6 @@ def is_admin(user: str) -> bool:
     return user.lower() in admins if admins else user == ""
 
 
-# Department score tables, plus ways to name a table the text can't show: u&"..." escapes, and functions
-# that run a query or read a whole schema from a string (query_to_xml, schema_to_xml, ts_stat, ...),
-# and set_config, which can switch the reader role off.
-DEPT_SQL = re.compile(r"(?i)dept_\w+|u&\s*[\"']|\w*_to_xml\w*|ts_stat|dblink\w*|set_config")
-DEPT_REFUSED = "Only admins can see department scores."
-
-
-def dept_sql_blocked(sql: str, user: str) -> bool:
-    """Department scores (warehouse.dept_*) are for admins only: True when this SQL touches them for a non-admin."""
-    return bool(DEPT_SQL.search(str(sql or ""))) and not is_admin(user)
-
-
 def sign(payload: str) -> str:
     return hmac.new(APP_SECRET, payload.encode(), hashlib.sha256).hexdigest()
 
@@ -83,6 +70,11 @@ def _unb64(text: str) -> str:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode()
 
 
+def shared_login_allowed() -> bool:
+    """The one shared password is for first setup and local work only: it can't say who is asking."""
+    return bool(APP_PASSWORD) and not admin_emails()
+
+
 def make_token(email: str = "") -> tuple[str, int]:
     exp = int(time.time() + TOKEN_DAYS * 86400)
     if not email:
@@ -92,7 +84,7 @@ def make_token(email: str = "") -> tuple[str, int]:
 
 
 def token_user(token: str) -> str | None:
-    """None = invalid or expired; "" = valid password login; otherwise the signed-in email."""
+    """None = invalid or expired; "" = the shared setup password; otherwise the signed-in email."""
     parts = token.split(".")
     if len(parts) == 2:
         exp, sig = parts
@@ -130,10 +122,5 @@ def bearer(authorization: str | None) -> str:
     return authorization[7:].strip()
 
 
-def request_user(path: str, method: str, authorization: str | None) -> str | None:
-    """The caller's email ("" when no personal login is needed or used); None = not allowed."""
-    token = bearer(authorization)
-    user = token_user(token) if token else None
-    if not enabled() or method == "OPTIONS" or not path.startswith("/api/") or path in OPEN_PATHS:
-        return user or ""
-    return user
+def is_open(path: str, method: str) -> bool:
+    return method == "OPTIONS" or not path.startswith("/api/") or path in OPEN_PATHS

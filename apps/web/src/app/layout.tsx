@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Schibsted_Grotesk } from "next/font/google";
 import "./globals.css";
+import { AccessGate } from "@/components/AccessGate";
 import { Sidebar } from "@/components/Sidebar";
 
 const schibsted = Schibsted_Grotesk({
@@ -29,7 +30,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="h-dvh overflow-hidden overscroll-none">
         <div className="flex h-full">
           <Sidebar />
-          <main className="min-w-0 flex-1 overflow-hidden">{children}</main>
+          <main className="min-w-0 flex-1 overflow-hidden">
+            <AccessGate>{children}</AccessGate>
+          </main>
         </div>
       </body>
     </html>

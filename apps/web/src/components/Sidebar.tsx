@@ -24,10 +24,12 @@ import {
   Search,
   Table2,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { api, del, getToken, getUserEmail, patch, setToken, setUserEmail, type Bot } from "@/lib/api";
 import { desktopApi } from "@/lib/desktop";
+import { can, canOpen, useAccess, useMe } from "@/lib/access";
 
 type Conv = { id: string; title: string; updated_at: number; bot_id: string | null };
 type Icon = typeof Plug;
@@ -38,36 +40,18 @@ const MAIN: { href: string; label: string; icon: Icon }[] = [
   { href: "/skills", label: "Skills", icon: BookOpen },
   { href: "/sheet-changes", label: "Drive changes", icon: History },
   { href: "/artifacts", label: "Saved reports", icon: Table2 },
+  { href: "/fms", label: "FMS", icon: ClipboardCheck },
 ];
 
-/** Admin pages, in the account menu at the bottom (like Settings in Claude). */
+/** Less used pages, in the account menu at the bottom (like Settings in Claude). Each shows only to people who may open it. */
 const SETTINGS: { href: string; label: string; icon: Icon }[] = [
+  { href: "/access", label: "Access", icon: Users },
   { href: "/reports", label: "Reports & alerts", icon: BellRing },
   { href: "/memory", label: "Memory", icon: Brain },
   { href: "/models", label: "Models & routing", icon: Cpu },
   { href: "/usage", label: "Usage & budget", icon: BarChart3 },
-];
-/** Only for admins (ADMIN_EMAILS on the server, or the password login when that is empty). */
-const ADMIN_MAIN: { href: string; label: string; icon: Icon }[] = [
-  { href: "/fms", label: "FMS", icon: ClipboardCheck },
-];
-const ADMIN_SETTINGS: { href: string; label: string; icon: Icon }[] = [
   { href: "/logs", label: "Run logs & evals", icon: Activity },
 ];
-
-/** Whether the signed-in person is an admin (asked once per email). */
-function useAdmin(): boolean {
-  const loggedIn = useSyncExternalStore(subscribeStorage, () => Boolean(getToken()), () => false);
-  const email = useSyncExternalStore(subscribeStorage, getUserEmail, () => "");
-  const [admin, setAdmin] = useState(false);
-  useEffect(() => {
-    if (!loggedIn) return;
-    api<{ admin?: boolean }>("/api/me")
-      .then((m) => setAdmin(Boolean(m.admin)))
-      .catch(() => setAdmin(false));
-  }, [loggedIn, email]);
-  return loggedIn && admin;
-}
 
 export const CONVERSATIONS_CHANGED = "bsm:conversations";
 const COLLAPSE_KEY = "bsm:sidebar-collapsed";
@@ -352,7 +336,6 @@ export function MenuButton() {
 
 export function Sidebar() {
   const pathname = usePathname();
-  const admin = useAdmin();
   const panel = usePanel(); // inside the Chrome side panel there is no room for it
   const phone = useSyncExternalStore(subscribePhone, () => matchMedia(PHONE).matches, () => false);
   const open = useSyncExternalStore(subscribeDrawer, () => drawerOpen, () => false);
@@ -366,7 +349,10 @@ export function Sidebar() {
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [open]);
-  if (pathname === "/login" || pathname === "/link" || panel) return null;
+  const signIn = pathname === "/login" || pathname === "/link";
+  const { me } = useAccess(!signIn);
+  const chats = can(me, "chat");
+  if (signIn || panel) return null;
 
   return (
     <>
@@ -396,8 +382,8 @@ export function Sidebar() {
       </div>
 
       <nav className={`space-y-0.5 ${collapsed ? "px-2" : "px-2.5"}`} aria-label="Main">
-        <Row icon={Plus} label="New chat" href="/" collapsed={collapsed} accent />
-        <Row
+        {chats && <Row icon={Plus} label="New chat" href="/" collapsed={collapsed} accent />}
+        {chats && <Row
           icon={Search}
           label="Search"
           collapsed={collapsed}
@@ -407,13 +393,13 @@ export function Sidebar() {
             setSearching((s) => !s);
             setQuery("");
           }}
-        />
+        />}
         {/* Phone + search: the keyboard takes half the screen, so drop these rows to leave room for results. */}
         {!(phone && searching) &&
-          [...MAIN, ...(admin ? ADMIN_MAIN : [])].map((n) => <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />)}
+          MAIN.filter((n) => canOpen(me, n.href)).map((n) => <Row key={n.href} {...n} collapsed={collapsed} on={pathname.startsWith(n.href)} />)}
       </nav>
 
-      {collapsed ? (
+      {collapsed || !chats ? (
         <div className="flex-1" />
       ) : (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
@@ -461,9 +447,9 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
   const email = useSyncExternalStore(subscribeStorage, getUserEmail, () => "");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const admin = useAdmin();
-  const items = admin ? [...SETTINGS, ...ADMIN_SETTINGS] : SETTINGS;
-  const inSettings = [...SETTINGS, ...ADMIN_SETTINGS].some((n) => pathname.startsWith(n.href));
+  const me = useMe();
+  const items = SETTINGS.filter((n) => canOpen(me, n.href));
+  const inSettings = SETTINGS.some((n) => pathname.startsWith(n.href));
 
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, box, close);
@@ -477,7 +463,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
             collapsed ? "left-2" : "left-2.5"
           }`}
         >
-          <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-white/40">Settings</p>
+          {items.length > 0 && <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-white/40">Settings</p>}
           {items.map(({ href, label, icon: Icon }) => {
             const on = pathname.startsWith(href);
             return (

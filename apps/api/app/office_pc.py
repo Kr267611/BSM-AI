@@ -324,7 +324,7 @@ async def serve(ws: WebSocket, device: dict) -> None:
 
 def agent_tools(user_email: str = "") -> list:
     """Company PCs: files/tasks for everyone, screen only for an admin. Personal PCs: only their owner."""
-    from . import auth
+    from . import access
     from .tools import Tool
 
     me = (user_email or "").lower()
@@ -349,7 +349,7 @@ def agent_tools(user_email: str = "") -> list:
             desc = f"[{label}: {link.device['name']}] {t['description'] or t['name']}"[:1024]
             out.append(Tool(ToolSpec(f"pc_{device_id}__{t['name']}", desc, t["input_schema"]), run=None, arun=run,
                             needs_approval=not ro, fixed_input=not ro, plugin=plugin, claude_only=True))
-        if link.screen and screen_switch(device_id) and (owner or auth.is_admin(me)):
+        if link.screen and screen_switch(device_id) and (owner or access.CURRENT.get().admin):
             out.append(_screen_tool(device_id, link, plugin, label))
     return out
 

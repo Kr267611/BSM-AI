@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { can, useMe } from "@/lib/access";
 import { Play, Trash2 } from "lucide-react";
 import { api, del, patch, post, timeAgo } from "@/lib/api";
 import { Markdown } from "@/components/Markdown";
@@ -16,6 +17,10 @@ export default function ReportsPage() {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({ name: "", question: "", schedule: "Daily 09:00", channel: "WhatsApp (owner)" });
+
+  const me = useMe();
+  const edit = can(me, "reports", "edit");
+  const mayRun = can(me, "company_data"); // the answer comes from company data
 
   const load = useCallback(() => {
     api<Report[]>("/api/reports").then(setReports).catch((e) => setError(e.message));
@@ -69,15 +74,15 @@ export default function ReportsPage() {
                     {r.last_run ? `, last run ${timeAgo(r.last_run)}` : ", not run yet"}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button className={`${btnGhost} flex items-center gap-1.5`} onClick={() => run(r.id)} disabled={running !== null}>
+                {edit && <div className="flex items-center gap-2">
+                  {mayRun && <button className={`${btnGhost} flex items-center gap-1.5`} onClick={() => run(r.id)} disabled={running !== null}>
                     <Play size={13} /> {running === r.id ? "Running…" : "Run now"}
-                  </button>
+                  </button>}
                   <Toggle on={!!r.enabled} label={`${r.name} on`} onChange={async (v) => { await patch(`/api/reports/${r.id}`, { enabled: v }); load(); }} />
                   <button aria-label={`Delete ${r.name}`} className="rounded p-1.5 text-ink-3 hover:bg-paper hover:text-bad" onClick={async () => { await del(`/api/reports/${r.id}`); load(); }}>
                     <Trash2 size={15} />
                   </button>
-                </div>
+                </div>}
               </div>
               {r.last_result && (
                 <details className="mt-3 rounded-lg bg-paper px-4 py-2.5">
@@ -89,7 +94,7 @@ export default function ReportsPage() {
           ))}
         </ul>
 
-        <form onSubmit={add} className="mt-5 grid gap-3 rounded-xl border border-dashed border-line-strong p-5 sm:grid-cols-2">
+        {edit && <form onSubmit={add} className="mt-5 grid gap-3 rounded-xl border border-dashed border-line-strong p-5 sm:grid-cols-2">
           <h3 className="text-[14px] font-semibold sm:col-span-2">New report</h3>
           <input className={inputCls} placeholder="Name, e.g. “Daily dispatch status”" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <input className={inputCls} placeholder="Schedule, e.g. Daily 09:00" value={form.schedule} onChange={(e) => setForm({ ...form, schedule: e.target.value })} />
@@ -100,13 +105,13 @@ export default function ReportsPage() {
             <option>Email (accounts)</option>
           </select>
           <button className={btnPrimary} type="submit">Save report</button>
-        </form>
+        </form>}
       </Section>
 
       <Section title="Business Watch" note="Each check runs a read-only SQL query and compares the number with its limit.">
-        <div className="mb-3">
+        {edit && <div className="mb-3">
           <button className={btnGhost} onClick={check} disabled={checking}>{checking ? "Checking…" : "Check now"}</button>
-        </div>
+        </div>}
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <table className="w-full text-[14px]">
             <thead>

@@ -102,7 +102,7 @@ MIS Summary, Performance-daily) yahi formula lagati hain:
   stage, doer, plan_date, actual_date (NULL = nahi hua). "Kyun gira?" pe yahin se late kaam ki list do.
 - "Is hafte" ka matlab pichhla poora hafta (week_start = pichhle hafte ka Somvar) jab tak user chal raha hafta na
   maange. Page pe bhi yahi dikhta hai, isliye jawab page se milega.
-- Ye tables sirf admin ke liye hain. Tool "sirf admin" bole to user ko yahi bata do.
+- Ye tables unhi ke liye hain jinke paas FMS ke saare departments ka access hai. Kuch departments wale ke liye fms_scores tool hai. Access na ho to saaf bolo aur kaho ki admin se poochhein.
 
 ## FMS mein badlav (likhna)
 

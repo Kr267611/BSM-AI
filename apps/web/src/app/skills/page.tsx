@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { can, useMe } from "@/lib/access";
 import { api, del, post, put, timeAgo } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
 import { Markdown } from "@/components/Markdown";
@@ -22,6 +23,9 @@ const EMPTY: Draft = { name: "", description: "", content: "", bots: null };
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function SkillsPage() {
+  const me = useMe();
+  // An FMS system's own skill ("sys-...") follows the FMS module, every other skill the Skills module.
+  const mayEdit = (s: Skill) => can(me, s.id.startsWith("sys-") ? "fms" : "skills", "edit");
   const [skills, setSkills] = useState<Skill[]>([]);
   const [editing, setEditing] = useState<Draft | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -53,7 +57,7 @@ export default function SkillsPage() {
       title="Skills"
       intro="A skill is a written way of doing a job, like an SOP for new staff. The AI sees each skill's name and one line; when a question matches, it reads the full method and follows it. Every model gets the skills, whether Claude, Grok or Gemini."
       actions={
-        !editing && (
+        !editing && can(me, "skills", "edit") && (
           <button className={btnPrimary} onClick={() => setEditing({ ...EMPTY })}>
             New skill
           </button>
@@ -86,10 +90,10 @@ export default function SkillsPage() {
                   <button className={btnGhost} onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id}>
                     {open === s.id ? "Close" : "Read"}
                   </button>
-                  <button className={btnGhost} onClick={() => setEditing({ id: s.id, name: s.name, description: s.description, content: s.content, bots: s.bots })}>
+                  {mayEdit(s) && <button className={btnGhost} onClick={() => setEditing({ id: s.id, name: s.name, description: s.description, content: s.content, bots: s.bots })}>
                     Edit
-                  </button>
-                  {s.builtin && s.edited && (
+                  </button>}
+                  {mayEdit(s) && s.builtin && s.edited && (
                     <button
                       className={btnGhost}
                       onClick={() => confirm("Discard the edits made in the app and restore the original skill?") && run(() => post(`/api/skills/${s.id}/reset`))}
@@ -97,7 +101,7 @@ export default function SkillsPage() {
                       Restore original
                     </button>
                   )}
-                  {!s.builtin && (
+                  {mayEdit(s) && !s.builtin && (
                     <button className={btnGhost} onClick={() => confirm(`Remove the '${s.name}' skill?`) && run(() => del(`/api/skills/${s.id}`))}>
                       Remove
                     </button>

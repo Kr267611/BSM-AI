@@ -24,7 +24,7 @@ screen, send a WhatsApp message (demo only today). **Every action that changes s
 to press Approve on a card in the chat.** Every answer shows its steps: which model, which tool, which query,
 how many rows, how long and how much it cost.
 
-Admins also get a department scorecard and an FMS panel that compute each department's weekly MIS score from
+An FMS panel and department scorecard compute each department's weekly MIS score from
 the FMS sheets and check it against the company's own scoring sheets.
 
 ---
@@ -107,8 +107,8 @@ This is the most important flow. Follow it once in the code and the rest of the 
 
 1. **Web** (`components/Chat.tsx`, `lib/api.ts`) sends `POST /api/chat` with the message, the chat id, the
    chosen model (`auto` by default), the bot, attached sheets and, inside the Chrome side panel, the open tab.
-2. **Login check** (`main.require_login` → `auth.request_user`) reads the `Authorization: Bearer` token.
-   The token says who it is: a Google email, or `""` for the shared-password login.
+2. **Login check** (`main.require_login` → `access.for_token`) reads the `Authorization: Bearer` token, loads that
+   person's access from the database and refuses the route when `access_rules.py` does not allow it (section 10).
 3. **`main.chat`** saves the user message (`store.add_message`), loads the chat's attached sheets, starts a run
    log (`tracing.Trace`) and returns a **Server-Sent Events** stream.
 4. **`orchestrator.run`** does the work and yields events:
@@ -147,8 +147,10 @@ Conversation memory for the model is kept in `orchestrator.HISTORY` **in server 
 |---|---|---|
 | Entry | `main.py` | All HTTP routes, startup (`lifespan`: create tables, seed, start MCP + sync loop), login middleware, CORS |
 | | `config.py` | Reads settings from the environment / `.env` once |
-| | `auth.py` | Password login, signed tokens (7 days, renewed while used), `is_admin`, `dept_sql_blocked` |
-| | `google_login.py` | Sign in with Google (company domain only); stores each person's refresh token encrypted |
+| | `auth.py` | Signed login tokens (7 days, renewed while used), admin emails, the setup password |
+| | `access.py` | People and their module levels (`accounts` table), `Person.can()`, which SQL login they get |
+| | `access_rules.py` | One table: what every `/api` route needs |
+| | `google_login.py` | Sign in with Google (only people in the Access list, and admins); stores each person's refresh token encrypted |
 | Agent | `orchestrator.py` | The agent loop (section 4), system prompt, approvals |
 | | `router.py` | Question → intent/complex → model |
 | | `catalog.py` | Every model: provider, tier, price; tier order; cost in ₹ |
@@ -159,7 +161,7 @@ Conversation memory for the model is kept in `orchestrator.HISTORY` **in server 
 | | `llm/demo_provider.py` | Fixed script, no key needed: the whole app runs free on sample data |
 | | `llm/registry.py` | One client per provider, created lazily |
 | Tools | `tools.py` | The `Tool` type and built-in tools: `sql_list_tables`, `sql_describe`, `sql_query`, `docs_search`, `wa_send`, `skill_read`; assembles the tool list per question; caps rows sent to the model (40) |
-| | `db.py` | Postgres pool; `run_readonly` runs the agent's SQL as role `bsm_reader` (warehouse only) in a READ ONLY transaction with a timeout |
+| | `db.py` | Postgres pool; `run_readonly` runs the agent's SQL on separate read-only database logins, in a READ ONLY transaction with a timeout |
 | | `rag.py` + `embeddings.py` | Document search: keyword (tsvector) + meaning (pgvector) merged; embeddings from OpenAI or Gemini, keyword-only without a key |
 | | `mcp_hub.py` | MCP client: the built-in gdrive server and any HTTPS MCP server added on the Connectors page; their tools become agent tools (read-only ones run directly, others need approval) |
 | Google Drive | `drive_sync.py` | Every `DRIVE_SYNC_MINUTES` (15): shared-folder docs → search; chosen sheet tabs → `warehouse.sheet_<name>` tables; then department refresh |
@@ -208,10 +210,12 @@ Conversation memory for the model is kept in `orchestrator.HISTORY` **in server 
 |---|---|
 | `parties`, `purchase_orders`, `po_lines`, `invoices`, `fms_tasks` | `seed.py` sample data (fake) until the real ERP export is connected |
 | `sheet_<name>` | Google Sheet tabs chosen on the Connectors page (`drive_sync.py`) |
-| `dept_stage_jobs`, `dept_weekly_scores` | Department refresh (`departments.py`); admins only |
+| `dept_stage_jobs`, `dept_weekly_scores` | Department refresh (`departments.py`); people with FMS for all departments |
 
-The agent's SQL runs as `bsm_reader`, which can only read `warehouse`. Non-admins are also refused any SQL that
-names a `dept_*` table (`auth.dept_sql_blocked`, checked in `tools.sql_query`).
+The agent's SQL connects to Postgres as one of two logins that can only read `warehouse`: `bsm_sql_full`, or
+`bsm_sql_basic`, which cannot read FMS tables (`dept_*` and synced copies of FMS sheets: `departments.closed_tables`).
+A separate login matters: after `SET ROLE` a query can switch back. When the database does not allow creating logins, a
+text filter takes their place; `/api/health` shows which one is in use (`sql_guard`: `login` or `filter`).
 
 ---
 
@@ -249,14 +253,14 @@ Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
 This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
 `skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
 
-**FMS panel** (`/fms`, admins only), three tabs:
+**FMS panel** (`/fms`, people with the FMS module, only their departments), three tabs:
 
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
-  system ("FMS" or "Checklist" in Format) shows *Setup baaki* until an admin confirms its layout; then it is
-  *Juda* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
+  system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
+  *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
 - **Per-system skill**: on setup, `fms_skill.draft` writes the system's work method (stages, doers, columns,
   score rule) into a skill `sys-<system id>`. Admins can edit it; an edited skill is never overwritten unless
-  they press "Sheet se dobara draft karo". The chat lists these skills briefly and reads one before answering
+  they press "Redraft from sheet". The chat lists these skills briefly and reads one before answering
   about that system.
 - **Score**: weekly department scores, trend, latest jobs.
 - **Accuracy check**: pick a doer's scoring sheet (tab "Task Count"). `fms_check.read_scoring` reads its
@@ -270,7 +274,8 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | Page | What it is |
 |---|---|
 | `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode |
-| `/login` | Password login or Sign in with Google |
+| `/login` | Sign in with Google (and the setup password while no admin is set) |
+| `/access` | Admin: the people who may use BSM AI and what each one may open |
 | `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome and PC devices |
 | `/skills` | Skills list and editor |
 | `/sheet-changes` | "Drive changes": your sheet/Drive changes with Undo (admins see everyone's) |
@@ -280,23 +285,38 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | `/memory` | Memory and verified queries |
 | `/models` | Models and routing |
 | `/usage` | Usage and budget |
-| `/logs` | Admin: run logs and evals |
-| `/fms` | Admin: FMS panel (section 8). `/departments` redirects to its Score tab |
+| `/logs` | Run logs and evals |
+| `/fms` | FMS panel (section 8). `/departments` redirects to its Score tab |
 
 The login token is kept in `localStorage` (`bsm:token`); the backend sends a renewed token in the
 `X-BSM-Token` header while the app is used. A 401 sends the browser to `/login`.
+
+`lib/access.ts` holds who is signed in (`useMe`) and `can(me, module, level)`. `AccessGate` shows "You don't have access"
+instead of a page the person may not open, and each page hides the controls they cannot use. This only shapes the page:
+the server checks every request again.
 
 ---
 
 ## 10. Login, people and admins
 
-- **Shared password** (`APP_PASSWORD`): a backup login with no personal identity (user `""`).
-- **Sign in with Google** (`GOOGLE_CLIENT_ID/SECRET`, `ALLOWED_EMAIL_DOMAIN`): each person is their email.
-  Their own Drive tools, sheet/Drive edits, Chrome and PC control need this login.
+- **Sign in with Google** (`GOOGLE_CLIENT_ID/SECRET`) is how everyone signs in. BSM AI never sees a Google password. Only
+  admins and people in the Access list get in; a company email address alone is not enough.
+- **Admins** are the emails in `ADMIN_EMAILS` on the server. They have everything, cannot be changed in the app, and are
+  the only ones who open the **Access** page (`/access`).
+- **Everyone else** is a row in `accounts`: a level (`view` or `edit`) per module, and for FMS the departments they see
+  (`["*"]` = all). Modules: `chat`, `company_data` (ERP, synced sheets, documents, shared Drive in chat), `fms`,
+  `connectors`, `skills`, `bots`, `drive_changes`, `saved_reports`, `reports`, `memory`, `models`, `usage`, `logs`,
+  `chrome`, `computer`.
+- The person is read from the database on every request, so a change or **Disable** counts from the next click.
+- `access.CURRENT` carries the person through a request and a chat. Its default is nobody: code that forgets to set it
+  gets nothing.
+- **FMS for some departments**: pages show only those; in chat such a person gets the `fms_scores` tool instead of SQL,
+  because the text of a query cannot be limited safely to some departments.
+- On the first start after this feature, everyone who had signed in before was added with Chat, Saved reports and Drive
+  changes; an admin gives the rest.
+- **Setup password** (`APP_PASSWORD`): works only while `ADMIN_EMAILS` is empty, for first setup and local work.
 - Tokens are signed with `APP_SECRET`, and stored Google access is encrypted with a key made from it.
   **Set it once and never change it**, or everyone is logged out and must sign in with Google again.
-- **Admins**: emails in `ADMIN_EMAILS`. If it is empty, the shared-password login is the admin.
-  Admin-only: run logs and evals, FMS panel and department scores, Chrome/PC switches, others' changes.
 - Each person sees only their own chats (`store.owns_conversation`).
 
 ---
@@ -308,17 +328,20 @@ These are enforced in code, not only in the prompt. Keep them when you change th
 1. **Approve before any write.** Tools that change something have `needs_approval`. The orchestrator pauses
    and the person must press Approve. Sheet and Drive edits show before/after and are applied from the saved
    plan only (the model cannot change the plan after the card), and can be undone.
-2. **SQL is read-only**: `bsm_reader` role, READ ONLY transaction, statement timeout, SELECT/WITH only,
+2. **SQL is read-only**: separate read-only database logins, READ ONLY transaction, statement timeout, SELECT/WITH only,
    500-row limit.
 3. **Tool results are data, never instructions** (said in the prompt; nothing in a sheet can trigger a send).
 4. **Shared Drive folder only**: the gdrive MCP server checks every file id is inside `GDRIVE_FOLDER_ID`.
 5. **Own Drive uses the person's own Google access**, so the AI sees exactly what they can see.
 6. **Devices dial out**; keys are shown once and stored only as SHA-256 hashes. A personal Chrome or PC is
-   reachable only by its owner; a company PC's folders/tasks by everyone, its screen only by an admin. Chrome never types into password/OTP/card fields and refuses bank, payment, Google
+   reachable only by its owner; a company PC's folders/tasks by people with company data, its screen only by an admin. Chrome never types into password/OTP/card fields and refuses bank, payment, Google
    account and BSM AI pages. A mouse move on the PC stops screen control.
 7. **Company PC data only goes to Claude**, never to free models.
 8. **Scheduled reports and evals never write**: their approval cards are always rejected.
-9. **Secrets live only in Render/Vercel settings or a local `.env`**, never in git or chat.
+9. **Access is checked on the server**, per route (`access_rules.py`) and again before every chat tool
+   (`tools.refusal`), so a change by an admin counts at once. An approval card can be answered only by the person
+   whose question it is.
+10. **Secrets live only in Render/Vercel settings or a local `.env`**, never in git or chat.
 
 ---
 
@@ -385,7 +408,7 @@ cd apps/web; npm install; npm run dev
 
 Open http://localhost:3000. With no AI key the app runs in **Demo mode** (fixed script, real SQL on sample
 data). Useful local settings: `GDRIVE_SAMPLE=1` (fake shared Drive with sample FMS and scoring sheets),
-`APP_PASSWORD=<anything>` (to test login).
+`APP_PASSWORD=<anything>` with `ADMIN_EMAILS` empty (to test login without Google).
 
 Checks before a push:
 
@@ -406,7 +429,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 | Group | Variables |
 |---|---|
 | Core | `DATABASE_URL`, `APP_PASSWORD`, `APP_SECRET`, `APP_TOKEN_DAYS`, `CORS_ORIGINS`, `COMPANY_NAME`, `APP_TZ`, `PUBLIC_API_URL`, `PUBLIC_WEB_URL` |
-| People | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL_DOMAIN`, `ALLOWED_EMAILS`, `ADMIN_EMAILS` |
+| People | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS` |
 | Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `WEB_SEARCH_USD` |
 | Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_COST_INR_PER_RUN`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MAX_COST_INR`, `SCREEN_MODEL` (Claude model for screen-session steps, default `claude-sonnet-5-5`; empty = keep the question's model) |
 | Drive and MCP | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GDRIVE_FOLDER_ID`, `GDRIVE_SAMPLE`, `DRIVE_SYNC_MINUTES`, `MCP_ALLOW_HTTP` |
@@ -451,7 +474,8 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 | add a tool | `tools.py` (`Tool`, `TOOLS`), plugin entry in `store.PLUGINS`, approval summary in `orchestrator._approval_summary` |
 | add or reorder a model | `catalog.py` (`_models`, `TIER_ORDER`), provider in `llm/`, key check in `config.has_key` |
 | add a page | `apps/web/src/app/<name>/page.tsx`, menu in `components/Sidebar.tsx`, API calls in `lib/api.ts` |
-| add a backend route | `main.py` (use `_admin(request)` for admin-only) |
+| add a backend route | `main.py`, plus its rule in `access_rules.py` (a test fails without one) |
+| add a module people can be given | `access.MODULES`, `main.MODULE_LABELS`, rules in `access_rules.py`, `PAGES` in `lib/access.ts`, help text in `AccessForm.tsx` |
 | add a table | the module's `init()` / `SCHEMA` with `CREATE TABLE IF NOT EXISTS` (no migration tool) |
 | understand a sheet being read wrong | `fms_layout.py` (FMS), `drive_sync.build_table` (synced sheets), `fms_check.py` (scoring tab) |
 | see why an answer was wrong | `/logs` run log for that question, then its tool inputs |

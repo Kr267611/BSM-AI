@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, inr, post, timeAgo } from "@/lib/api";
 import { btnGhost, btnPrimary, ErrorNote, Page, Section } from "@/components/Page";
+import { can, useMe } from "@/lib/access";
 
 type Summary = {
   runs: number;
@@ -340,6 +341,7 @@ function Evals() {
     }
   }
 
+  const edit = can(useMe(), "logs", "edit");
   const running = list?.suites.some((s) => s.status === "running");
 
   return (
@@ -368,9 +370,9 @@ function Evals() {
             ))}
           </select>
         </label>
-        <button className={btnPrimary} onClick={run} disabled={busy || running}>
+        {edit && <button className={btnPrimary} onClick={run} disabled={busy || running}>
           {running ? "Running…" : "Run evals"}
-        </button>
+        </button>}
         <button className={btnGhost} onClick={downloadFeedback} title="Answers marked 👎, as draft eval cases">
           👎 questions (JSON)
         </button>

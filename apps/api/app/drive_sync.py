@@ -222,6 +222,7 @@ def _write_table(table: str, columns: list[dict], rows: list[list], comment: str
             defs.append(psql.SQL("{} TEXT").format(psql.Identifier(c["name"] + "_text")))
             names.append(psql.Identifier(c["name"] + "_text"))
     with db.connection() as con:  # one transaction: readers see the old table or the new one
+        db.lock_tables(con)
         con.execute(psql.SQL("DROP TABLE IF EXISTS {}.{}").format(*ident))
         con.execute(psql.SQL("CREATE TABLE {}.{} ({})").format(*ident, psql.SQL(", ").join(defs)))
         with con.cursor().copy(psql.SQL("COPY {}.{} ({}) FROM STDIN").format(
@@ -229,8 +230,7 @@ def _write_table(table: str, columns: list[dict], rows: list[list], comment: str
             for r in rows:
                 copy.write_row(r)
         con.execute(psql.SQL("COMMENT ON TABLE {}.{} IS {}").format(*ident, psql.Literal(comment)))
-        if db.reader_role_ok:
-            con.execute(psql.SQL("GRANT SELECT ON {}.{} TO {}").format(*ident, psql.Identifier(db.READER_ROLE)))
+        db.grant_table(con, table)
 
 
 async def sync_sheet(cfg: dict) -> dict:
@@ -241,7 +241,7 @@ async def sync_sheet(cfg: dict) -> dict:
         fmt = await mcp_hub.call(SERVER, "sheet_read", args)
         raw = await mcp_hub.call(SERVER, "sheet_read", {**args, "raw": True})
         columns, rows = build_table(fmt, raw)
-        comment = f"Google Sheet '{fmt['spreadsheet']}' / tab '{fmt['tab']}' (Drive se sync)"
+        comment = f"Google Sheet '{fmt['spreadsheet']}' / tab '{fmt['tab']}' (synced from Drive)"
         await asyncio.to_thread(_write_table, table, columns, rows, comment)
         status = {"spreadsheet": fmt["spreadsheet"], "spreadsheet_id": cfg["spreadsheet_id"], "tab": fmt["tab"],
                   "header_row": fmt["header_row"], "rows": len(rows), "truncated": fmt.get("truncated", False),
@@ -304,7 +304,9 @@ def remove_config(table: str) -> bool:
         return False
     store.set_setting("sheet_syncs", [c for c in cfgs if c["table"] != table])
     _set_status(table, None)
-    db.execute(psql.SQL("DROP TABLE IF EXISTS {}.{}").format(psql.Identifier(db.WAREHOUSE), psql.Identifier(table)))
+    with db.connection() as con:
+        db.lock_tables(con)
+        con.execute(psql.SQL("DROP TABLE IF EXISTS {}.{}").format(psql.Identifier(db.WAREHOUSE), psql.Identifier(table)))
     return True
 
 
@@ -343,13 +345,14 @@ async def loop() -> None:
 
 # ---- what the agent is told -----------------------------------------------
 
-def prompt_section() -> str:
+def prompt_section(hidden: set[str] = frozenset()) -> str:
+    """The synced sheets' tables and columns; `hidden` tables are left out."""
     st = statuses()
     if not st:
         return ""
     lines = ["Google Sheet tables (warehouse schema; Google Drive se sync hoti hain):"]
     for table, s in st.items():
-        if not s.get("columns"):
+        if not s.get("columns") or table in hidden:
             continue
         when = datetime.fromtimestamp(s.get("synced_at", 0), ZoneInfo(APP_TZ)).strftime("%d/%m %H:%M")
         cols = ", ".join(

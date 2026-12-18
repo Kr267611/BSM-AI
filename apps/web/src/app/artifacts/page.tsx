@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { can, useMe } from "@/lib/access";
 import { Download, ExternalLink, FileSpreadsheet, Trash2 } from "lucide-react";
 import { api, del, downloadSavedCsv, post, timeAgo, type SheetMade } from "@/lib/api";
 import { DataTable } from "@/components/DataTable";
@@ -15,6 +16,7 @@ function fileName(title: string) {
 }
 
 export default function SavedReportsPage() {
+  const edit = can(useMe(), "saved_reports", "edit");
   const [saved, setSaved] = useState<Saved[]>([]);
   const [sheets, setSheets] = useState<Made[]>([]);
   const [error, setError] = useState("");
@@ -93,7 +95,7 @@ export default function SavedReportsPage() {
                     <a className={btn} href={a.sheet_url} target="_blank" rel="noreferrer">
                       <ExternalLink size={14} /> Open sheet
                     </a>
-                  ) : (
+                  ) : edit && (
                     <button
                       className={btn}
                       disabled={busy === a.id}
@@ -105,9 +107,9 @@ export default function SavedReportsPage() {
                       <FileSpreadsheet size={14} /> {busy === a.id ? "Creating…" : "Google Sheet"}
                     </button>
                   )}
-                  <button aria-label={`Delete ${a.title}`} className="rounded p-1.5 text-ink-3 hover:bg-paper hover:text-bad" onClick={async () => { await del(`/api/artifacts/${a.id}`); load(); }}>
+                  {edit && <button aria-label={`Delete ${a.title}`} className="rounded p-1.5 text-ink-3 hover:bg-paper hover:text-bad" onClick={async () => { await del(`/api/artifacts/${a.id}`); load(); }}>
                     <Trash2 size={15} />
-                  </button>
+                  </button>}
                 </div>
               </div>
               {rowError?.id === a.id && <SheetProblem text={rowError.text} />}

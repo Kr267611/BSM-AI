@@ -34,7 +34,7 @@ export function setUserName(name: string) {
 
 const EMAIL_KEY = "bsm:email";
 
-/** The company Google account used to sign in ("" for the shared password login). */
+/** The Google account used to sign in ("" for the setup password). */
 export function getUserEmail(): string {
   return typeof window === "undefined" ? "" : (localStorage.getItem(EMAIL_KEY) ?? "");
 }
@@ -54,6 +54,9 @@ function keepFreshToken(res: Response) {
   const fresh = res.headers.get("x-bsm-token");
   if (fresh && getToken()) setToken(fresh);
 }
+
+/** Sent when the server refuses something this person has no access to (any more): see lib/access.ts. */
+export const NO_ACCESS_EVENT = "bsm:no-access";
 
 /** On a 401, drop the saved token and send the person to the login screen. */
 function handleUnauthorized(res: Response) {
@@ -83,6 +86,7 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
     try {
       const body = await res.json();
       detail = body.detail ?? detail;
+      if (body.code === "no_access") window.dispatchEvent(new Event(NO_ACCESS_EVENT));
     } catch {}
     throw new Error(String(detail));
   }

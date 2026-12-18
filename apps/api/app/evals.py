@@ -18,7 +18,7 @@ import types
 import uuid
 from pathlib import Path
 
-from . import checks, mydrive, orchestrator, store, tracing
+from . import access, checks, mydrive, orchestrator, store, tracing
 from .config import BASE_DIR
 from .errors import ToolInputError
 
@@ -189,7 +189,7 @@ async def run_case(case: dict, model: str = "auto") -> dict:
     try:
         async def go():
             nonlocal approvals
-            async for ev in orchestrator.run(conv, case["question"], model, case.get("bot"), "Eval", EVAL_USER):
+            async for ev in orchestrator.run(conv, case["question"], model, case.get("bot"), "Eval", EVAL_USER, person=access.FULL):
                 trace.see(ev)
                 if ev["type"] == "approval_required":
                     approvals += 1

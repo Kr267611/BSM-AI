@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { can, useMe } from "@/lib/access";
 import { api, inr, put, PROVIDER_NAME, type ModelsResponse } from "@/lib/api";
 import { ProviderDot } from "@/components/ModelPicker";
 import { ErrorNote, Page, Section, Toggle } from "@/components/Page";
@@ -19,6 +20,7 @@ const TIERS = [
 ] as const;
 
 export default function ModelsPage() {
+  const edit = can(useMe(), "models", "edit");
   const [data, setData] = useState<ModelsResponse | null>(null);
   const [error, setError] = useState("");
 
@@ -79,8 +81,9 @@ export default function ModelsPage() {
                                 key={t.key}
                                 role="radio"
                                 aria-checked={tier === t.key}
+                                disabled={!edit}
                                 onClick={() => setTier(it.key, t.key)}
-                                className={`rounded-md px-3 py-1 text-[13px] ${tier === t.key ? "bg-surface font-semibold text-indigo shadow-sm" : "text-ink-2 hover:text-ink"}`}
+                                className={`rounded-md px-3 py-1 text-[13px] ${tier === t.key ? "bg-surface font-semibold text-indigo shadow-sm" : "text-ink-2 enabled:hover:text-ink"}`}
                               >
                                 {t.label}
                               </button>
@@ -147,7 +150,7 @@ export default function ModelsPage() {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <Toggle on={m.enabled} onChange={(v) => toggle(m.id, v)} label={`${m.label} on`} />
+                        <Toggle on={m.enabled} onChange={(v) => toggle(m.id, v)} label={`${m.label} on`} disabled={!edit} />
                       </td>
                     </tr>
                   ))}

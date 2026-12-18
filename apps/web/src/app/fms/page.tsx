@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ExternalLink, RefreshCw, Upload, X } from "lucide-react";
 import { ErrorNote, Page, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
+import { can, seesAllDepartments, useMe, type Me } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import DepartmentScore, { JobsPanel, SystemForm, errText, sheetId, type JobFilter } from "@/components/DepartmentScore";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
@@ -61,24 +62,25 @@ export default function FmsPage() {
   );
 }
 
+function mayRunCompanyWide(me: Me | null) {
+  return can(me, "fms", "edit") && seesAllDepartments(me);
+}
+
 function FmsPanel() {
   const params = useSearchParams();
   const router = useRouter();
-  const tab = TABS.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "systems";
-  const [admin, setAdmin] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    api<{ admin?: boolean }>("/api/me").then((m) => setAdmin(Boolean(m.admin))).catch(() => setAdmin(false));
-  }, []);
+  const me = useMe();
+  // The accuracy check is company-wide work: it needs every department and the right to change things.
+  const tabs = TABS.filter((t) => t.id !== "check" || mayRunCompanyWide(me));
+  const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "systems";
 
   return (
     <Page title="FMS"
       intro="Every department's systems in one place: connect each sheet, write how each system works (its skill), and match BSM AI's numbers against the company scoring sheet.">
-      {admin === false && <ErrorNote text="This page is for admins only." />}
-      {admin && (
+      {me && (
         <>
           <div role="tablist" className="mb-6 flex gap-1 border-b border-line">
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id}
                 onClick={() => router.replace(`/fms?tab=${t.id}`)}
                 className={`-mb-px border-b-2 px-3 py-2 text-[14px] font-medium ${tab === t.id ? "border-indigo text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
@@ -124,6 +126,7 @@ function groupOf(status: string): Group {
 const filterCls = inputCls.replace("w-full", "w-auto");
 
 function SystemsTab() {
+  const companyWide = mayRunCompanyWide(useMe());
   const [data, setData] = useState<Panel | null>(null);
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
@@ -185,7 +188,7 @@ function SystemsTab() {
         <SummaryTable rows={data.summary} active={onlyDept} onPick={(d) => setOnlyDept(onlyDept === d ? "" : d)} />
       )}
 
-      {data && all.length > 0 && (
+      {data && all.length > 0 && (companyWide || needSetup > 0) && (
         <div className="mb-5 rounded-xl border border-line bg-surface p-3 text-[13.5px]">
           {running ? (
             <p className="text-ink-2">
@@ -198,14 +201,14 @@ function SystemsTab() {
               <span className="text-ink-2">
                 {needSetup} {needSetup === 1 ? "system needs" : "systems need"} setup{ready > 0 && <>; stages found for <b className="text-ok">{ready}</b>: just click &quot;Looks right&quot;</>}.
               </span>
-              {needSetup > 0 && (
+              {companyWide && needSetup > 0 && (
                 <button className={btnGhost} disabled={!!busy} onClick={() => act("auto", () => post("/api/fms/autodetect"))}>
                   Find stages for all FMS
                 </button>
               )}
-              <button className={btnGhost} disabled={!!busy} onClick={() => act("refresh", () => post("/api/departments/refresh"))}>
+              {companyWide && <button className={btnGhost} disabled={!!busy} onClick={() => act("refresh", () => post("/api/departments/refresh"))}>
                 <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "refresh" ? "animate-spin" : ""} /> Update scores now</span>
-              </button>
+              </button>}
             </div>
           )}
         </div>
@@ -231,9 +234,9 @@ function SystemsTab() {
             {(Object.keys(STATE_TEXT) as State[]).map((k) => <option key={k} value={k}>{STATE_TEXT[k]}</option>)}
           </select>
           {onlyDept && <button className={btnGhost} onClick={() => setOnlyDept("")}>{onlyDept} <X size={12} className="inline" /></button>}
-          <button className="ml-auto text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setImporting((v) => !v)}>
+          {companyWide && <button className="ml-auto text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setImporting((v) => !v)}>
             <span className="inline-flex items-center gap-1"><Upload size={12} /> Import CSV</span>
-          </button>
+          </button>}
         </div>
       )}
       {importing && <ImportBox onDone={load} onClose={() => setImporting(false)} />}
@@ -368,6 +371,7 @@ function SummaryTable({ rows, active, onPick }: { rows: SummaryRow[]; active: st
 function MasterCard({ master, busy, onSaved, act }: {
   master: Master | null; busy: string; onSaved: () => void; act: (label: string, fn: () => Promise<unknown>) => Promise<void>;
 }) {
+  const companyWide = mayRunCompanyWide(useMe());
   const [editing, setEditing] = useState(!master);
   const [sheet, setSheet] = useState<AttachedSheet | null>(null);
   const [pasted, setPasted] = useState("");
@@ -401,20 +405,21 @@ function MasterCard({ master, busy, onSaved, act }: {
           {master.total != null && ` · ${master.total} system`}
           {master.last_sync_at && ` · read ${timeAgo(master.last_sync_at)}`} (refreshes every 15 minutes)
         </span>
-        <button className={btnGhost} disabled={!!busy} onClick={() => act("sync", () => post("/api/fms/master/sync"))}>
+        {companyWide && <><button className={btnGhost} disabled={!!busy} onClick={() => act("sync", () => post("/api/fms/master/sync"))}>
           <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "sync" ? "animate-spin" : ""} /> Update from sheet now</span>
         </button>
-        <button className="text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setEditing(true)}>Change sheet</button>
+        <button className="text-[12.5px] text-ink-3 hover:text-ink" onClick={() => setEditing(true)}>Change sheet</button></>}
         {master.last_error && <div className="w-full"><ErrorNote text={master.last_error} /></div>}
         {master.skipped && master.skipped.length > 0 && (
           <p className="w-full text-[12.5px] text-attn">
-            {master.skipped.length} row chhodi: {master.skipped.slice(0, 3).map((s) => `row ${s.row} (${s.name}): ${s.reason}`).join("; ")}
+            {master.skipped.length} rows skipped: {master.skipped.slice(0, 3).map((s) => `row ${s.row} (${s.name}): ${s.reason}`).join("; ")}
           </p>
         )}
       </div>
     );
   }
 
+  if (!companyWide) return null;
   return (
     <div className="mb-6 rounded-xl border border-line-strong bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
@@ -506,6 +511,8 @@ function ImportBox({ onDone, onClose }: { onDone: () => void; onClose: () => voi
 }
 
 function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system: System; onClose: () => void; onChanged: () => void }) {
+  const me = useMe();
+  const edit = can(me, "fms", "edit");
   const [setting, setSetting] = useState((system.state === "setup_baaki" && !system.proposal) || system.state === "layout_badla");
   const sheetBased = Boolean(system.spreadsheet_id);
 
@@ -539,16 +546,16 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
         {!system.in_sheet && <p className="mt-3 text-[13px] text-attn">This system is no longer in the company system list. It has not been removed here.</p>}
 
         <Section title="Setup" note={sheetBased ? "Which tab, which stages, which doer. Once confirmed, the score and the skill are built." : "This system is not a Google Sheet, so only its link is kept."}>
-          {sheetBased && !setting && system.state === "setup_baaki" && system.proposal && (
+          {edit && sheetBased && !setting && system.state === "setup_baaki" && system.proposal && (
             <Proposal system={system} onDone={() => { onChanged(); onClose(); }} onManual={() => setSetting(true)} />
           )}
-          {sheetBased && !setting && !(system.state === "setup_baaki" && system.proposal) && (
+          {sheetBased && (!edit || (!setting && !(system.state === "setup_baaki" && system.proposal))) && (
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
               <span className="text-ink-2">{system.state === "juda" ? `Connected${system.tab ? `, tab: ${system.tab}` : ""}.` : STATE_TEXT[system.state]}</span>
-              <button className={btnGhost} onClick={() => setSetting(true)}>{system.state === "juda" ? "Confirm again" : "Set up"}</button>
+              {edit && <button className={btnGhost} onClick={() => setSetting(true)}>{system.state === "juda" ? "Confirm again" : "Set up"}</button>}
             </div>
           )}
-          {sheetBased && setting && (
+          {edit && sheetBased && setting && (
             <SystemForm deptId={dept.id}
               setup={{ id: system.id, name: system.name, spreadsheet_id: system.spreadsheet_id, source: system.source, tab: system.tab }}
               onDone={() => { setSetting(false); onChanged(); onClose(); }} onCancel={() => setSetting(false)} />
@@ -569,7 +576,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
               {" "}{timeAgo(system.check.checked_at)}.
             </p>
           ) : (
-            <p className="text-[14px] text-ink-2">Not checked yet. Run one from the <Link className="text-indigo hover:underline" href="/fms?tab=check">Accuracy check</Link> tab.</p>
+            <p className="text-[14px] text-ink-2">Not checked yet.{mayRunCompanyWide(me) && <> Run one from the <Link className="text-indigo hover:underline" href="/fms?tab=check">Accuracy check</Link> tab.</>}</p>
           )}
         </Section>
       </div>
@@ -652,6 +659,7 @@ function Health({ system }: { system: System }) {
 function SkillBox({ id, systemId }: { id: string; systemId: string }) {
   const [skill, setSkill] = useState<Skill | null>(null);
   const [text, setText] = useState("");
+  const edit = can(useMe(), "fms", "edit");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -701,13 +709,13 @@ function SkillBox({ id, systemId }: { id: string; systemId: string }) {
       {error && <ErrorNote text={error} />}
       {skill && (
         <>
-          <textarea className={`${inputCls} h-72 font-mono text-[13px]`} value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} />
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+          <textarea className={`${inputCls} h-72 font-mono text-[13px]`} aria-label="Skill text" readOnly={!edit} value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} />
+          {edit && <div className="mt-2 flex flex-wrap items-center gap-2">
             <button className={btnPrimary} disabled={busy || !text.trim() || text === skill.content} onClick={save}>Save</button>
             <button className={btnGhost} disabled={busy} onClick={redraft}>Redraft from sheet</button>
             {skill.edited && <span className="text-[12.5px] text-ink-3">Edited by you</span>}
             {note && <span className="text-[12.5px] text-ok">{note}</span>}
-          </div>
+          </div>}
         </>
       )}
     </Section>

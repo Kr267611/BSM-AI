@@ -2,7 +2,7 @@
 
 import pytest
 
-from app import auth, office_pc, orchestrator, store, tools
+from app import access, auth, office_pc, orchestrator, store, tools
 
 pytestmark = pytest.mark.db
 
@@ -140,8 +140,14 @@ def test_company_pc_screen_only_for_admin(client, monkeypatch):
     office_pc.set_screen(company["id"], True, None)
     online(company["id"], None, "Accounts PC")
     monkeypatch.setenv("ADMIN_EMAILS", BOSS)
-    staff = {t.spec.name for t in office_pc.agent_tools(A)}
-    boss = {t.spec.name for t in office_pc.agent_tools(BOSS)}
+    def offered(email):
+        token = access.CURRENT.set(access.person(email))
+        try:
+            return {t.spec.name for t in office_pc.agent_tools(email)}
+        finally:
+            access.CURRENT.reset(token)
+
+    staff, boss = offered(A), offered(BOSS)
     assert f"pc_{company['id']}__list_files" in staff and f"pc_{company['id']}__screen_control" not in staff
     assert f"pc_{company['id']}__screen_control" in boss
 

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { can, useMe } from "@/lib/access";
 import { useEffect, useState } from "react";
 import { api, del, post, put, BOTS_CHANGED, DEFAULT_BOT, type Bot, type ModelsResponse } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
@@ -18,6 +19,8 @@ export default function BotsPage() {
   const bots = useBots();
   const [plugins, setPlugins] = useState<PluginLite[]>([]);
   const [models, setModels] = useState<{ id: string; label: string }[]>([]);
+  const me = useMe();
+  const edit = can(me, "bots", "edit");
   const [editing, setEditing] = useState<Draft | null>(null);
   const [error, setError] = useState("");
 
@@ -55,7 +58,7 @@ export default function BotsPage() {
       title="Bots"
       intro="Each bot has one job, with its own instructions, connectors and model. A bot only sees the tools of its connectors, and anything that writes still needs your approval."
       actions={
-        !editing && (
+        !editing && edit && (
           <button className={btnPrimary} onClick={() => setEditing({ ...EMPTY })}>
             New bot
           </button>
@@ -81,14 +84,20 @@ export default function BotsPage() {
                   {". "}
                   Model: {b.model === "auto" ? "Auto" : (models.find((m) => m.id === b.model)?.label ?? b.model)}
                 </p>
+                {!edit && b.instructions && (
+                  <details className="mt-2 text-[13.5px] text-ink-2">
+                    <summary className="cursor-pointer text-ink-3 hover:text-ink">Instructions</summary>
+                    <p className="mt-1.5 max-w-[70ch] whitespace-pre-wrap">{b.instructions}</p>
+                  </details>
+                )}
               </div>
               <div className="flex items-center gap-2 pt-0.5">
-                <Link href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`} className={btnGhost}>
+                {can(me, "chat") && <Link href={b.id === DEFAULT_BOT ? "/" : `/?bot=${b.id}`} className={btnGhost}>
                   Open chat
-                </Link>
-                <button className={btnGhost} onClick={() => setEditing({ ...b })}>
+                </Link>}
+                {edit && <button className={btnGhost} onClick={() => setEditing({ ...b })}>
                   Edit
-                </button>
+                </button>}
               </div>
             </li>
           ),

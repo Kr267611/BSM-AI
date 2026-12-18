@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -46,6 +46,7 @@ def _embed_docs() -> None:
 async def lifespan(_: FastAPI):
     seed.build()
     store.init()
+    access.init()
     departments.init()
     office_pc.init()
     pc_link.init()
@@ -54,7 +55,8 @@ async def lifespan(_: FastAPI):
     evals.init()
     evals.mark_stale()
     rag.init()
-    db.setup_reader_role()
+    db.setup_sql_logins()
+    departments.refresh_grants()
     embed_task = asyncio.create_task(asyncio.to_thread(_embed_docs))
     await mcp_hub.start()
     sync_task = asyncio.create_task(drive_sync.loop())
@@ -70,19 +72,76 @@ app = FastAPI(title="BSM AI Business Agent", lifespan=lifespan)
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    user = auth.request_user(request.url.path, request.method, request.headers.get("authorization"))
-    if user is None:
+    path, token = request.scope["path"], auth.bearer(request.headers.get("authorization"))
+    if auth.is_open(path, request.method):
+        return await call_next(request)
+    person = await asyncio.to_thread(access.for_token, token)
+    if person is None:
         return JSONResponse({"detail": "Please sign in"}, status_code=401)
-    request.state.user = user  # "" = shared password login (or no login set up)
+    if not access_rules.allowed(person, access_rules.need_for(request.method, path)):
+        return JSONResponse({"detail": access.NO_ACCESS, "code": "no_access"}, status_code=403)
+    request.state.person = person
+    access.CURRENT.set(person)
+    fresh = auth.renewed_token(token)
     response = await call_next(request)
-    fresh = auth.renewed_token(auth.bearer(request.headers.get("authorization")))
-    if fresh:
+    if fresh and response.status_code != 401:
         response.headers[auth.TOKEN_HEADER] = fresh  # keeps an active login going (see auth.TOKEN_DAYS)
     return response
 
 
+def _person(request: Request) -> access.Person:
+    return request.state.person
+
+
 def _user(request: Request) -> str:
-    return getattr(request.state, "user", "") or ""
+    """The caller's email ("" = the shared setup password, or no login set up)."""
+    return _person(request).email
+
+
+# Limits inside a module; whether the module itself is allowed is in access_rules.py.
+
+def _only(request: Request) -> set[str] | None:
+    """The departments this person sees; None = all of them."""
+    p = _person(request)
+    return None if p.all_departments else set(p.departments)
+
+
+def _department_access(request: Request, dept_id: str) -> None:
+    if not _person(request).sees(dept_id):
+        raise HTTPException(404, "Department not found")
+
+
+def _system_access(request: Request, sid: str) -> None:
+    if not _person(request).all_departments and not _person(request).sees(departments.department_of(sid)):
+        raise HTTPException(404, "System not found")
+
+
+def _all_departments(request: Request) -> None:
+    if not _person(request).all_departments:
+        raise HTTPException(403, "This needs FMS access to all departments. Ask your admin.")
+
+
+def _sheet_access(request: Request, spreadsheet_id: str) -> None:
+    """A sheet of a department you don't see can't be read here, nor added to your own department to open it that way."""
+    if departments.sheet_closed_to(_person(request), spreadsheet_id.strip()):
+        raise HTTPException(403, "This sheet belongs to an FMS department you don't have access to. Ask your admin.")
+
+
+def _skill_allowed(p: access.Person, sid: str, level: str = access.VIEW) -> bool:
+    """A system's own skill follows FMS and its department; every other skill follows the Skills module."""
+    if sid.startswith(departments.SKILL_PREFIX):
+        return p.can("fms", level) and (p.all_departments or p.sees(departments.department_of(sid.removeprefix(departments.SKILL_PREFIX))))
+    return p.can("skills", level)
+
+
+def _skill_edit(request: Request, sid: str) -> None:
+    if not _skill_allowed(_person(request), sid, access.EDIT):
+        raise HTTPException(404, "Skill not found")
+
+
+def _sees_report(p: access.Person, a: dict) -> bool:
+    """Saved reports are shared, but only with people who may see the data in them."""
+    return p.admin or (access.can_run_sql(p, a["sql"]) if (a["sql"] or "").strip() else bool(p.email) and a["created_by"] == p.email)
 
 
 # Added last so it wraps the login check: 401 replies still carry CORS headers.
@@ -100,7 +159,7 @@ def _new_id() -> str:
 def health():
     live = [m for m in catalog.all_models() if m["has_key"] and m["provider"] != "demo"]
     return {"ok": True, "company": COMPANY_NAME, "demo_mode": not live, "auth_required": auth.enabled(),
-            "database": "postgres"}
+            "database": "postgres", "sql_guard": db.sql_guard}
 
 
 class LoginIn(BaseModel):
@@ -111,8 +170,8 @@ class LoginIn(BaseModel):
 async def login(body: LoginIn):
     if not auth.enabled():
         return {"token": "", "expires": 0}
-    if not auth.check_password(body.password):
-        await asyncio.sleep(1)  # slow down guessing
+    if not auth.shared_login_allowed() or not auth.check_password(body.password):
+        await asyncio.sleep(1)
         raise HTTPException(401, "Wrong password")
     token, exp = auth.make_token()
     return {"token": token, "expires": exp}
@@ -122,8 +181,7 @@ async def login(body: LoginIn):
 
 @app.get("/api/auth/config")
 def auth_config():
-    return {"password": bool(auth.APP_PASSWORD), "google": auth.google_enabled(),
-            "domain": ", ".join(google_login.allowed_domains()),
+    return {"password": auth.shared_login_allowed(), "google": auth.google_enabled(),
             # Not secret: lets anyone check why logins end early (an unset APP_SECRET resets them on restart).
             "login_days": auth.TOKEN_DAYS, "login_survives_restart": auth.SECRET_SET}
 
@@ -179,10 +237,59 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
 
 @app.get("/api/me")
 def me(request: Request):
-    email = _user(request)
-    u = google_login.get_user(email) if email else None
-    return {"email": email, "name": (u or {}).get("name", ""), "picture": (u or {}).get("picture", ""),
-            "drive": bool(email) and google_login.drive_connected(email), "admin": auth.is_admin(email)}
+    p = _person(request)
+    u = google_login.get_user(p.email) if p.email else None
+    return {"email": p.email, "name": access.name_of(p.email) if p.email else "", "picture": (u or {}).get("picture", ""),
+            "drive": bool(p.email) and google_login.drive_connected(p.email), "admin": p.admin, "modules": p.modules,
+            "departments": list(p.departments)}
+
+
+# ---- the Access page (admins only, see access_rules.py) -------------------------
+
+MODULE_LABELS = {
+    "chat": "Chat", "company_data": "Company data in chat", "fms": "FMS", "connectors": "Connectors", "skills": "Skills",
+    "bots": "Bots", "drive_changes": "Drive changes", "saved_reports": "Saved reports", "reports": "Reports & alerts",
+    "memory": "Memory", "models": "Models & routing", "usage": "Usage & budget", "logs": "Run logs & evals",
+    "chrome": "Chrome control", "computer": "Computer control"}
+
+
+class PersonIn(BaseModel):
+    email: str
+    name: str
+    modules: dict[str, str] = {}
+    departments: list[str] = []
+
+
+class PersonPatch(BaseModel):
+    name: str | None = None
+    modules: dict[str, str] | None = None
+    departments: list[str] | None = None
+    active: bool | None = None
+
+
+def _access_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except access.AccessError as e:
+        raise HTTPException(e.status, e.message) from e
+
+
+@app.get("/api/access")
+def access_list():
+    return {"modules": [{"key": k, "label": MODULE_LABELS[k], "levels": list(lv)} for k, lv in access.MODULES.items()],
+            "departments": [{"id": d["id"], "name": d["name"]} for d in departments.list_departments()],
+            "people": access.people()}
+
+
+@app.post("/api/access")
+def access_add(body: PersonIn, request: Request):
+    return _access_call(access.create, body.email, body.name, body.modules, body.departments, _user(request))
+
+
+@app.patch("/api/access/{email}")
+def access_change(email: str, body: PersonPatch, request: Request):
+    return _access_call(access.update, email, name=body.name, modules=body.modules, departments=body.departments,
+                        active=body.active, by=_user(request))
 
 
 @app.post("/api/auth/google/disconnect")
@@ -222,10 +329,10 @@ async def chat(body: ChatIn, request: Request):
     text = body.message.strip()
     if not text:
         raise HTTPException(400, "Message is empty")
-    email = _user(request)
+    person = _person(request)
+    email = person.email
     conv_id, bot_id = store.ensure_conversation(body.conversation_id, text, body.bot, email)
-    signed_in = google_login.get_user(email) if email else None
-    user_name = orchestrator.clean_name((signed_in or {}).get("name") or body.user_name)
+    user_name = orchestrator.clean_name((access.name_of(email) if email else "") or body.user_name)
     store.add_message(conv_id, "user", text)
     if body.sheets is not None:
         attached_sheets.save(conv_id, attached_sheets.clean([s.model_dump() for s in body.sheets]))
@@ -238,7 +345,7 @@ async def chat(body: ChatIn, request: Request):
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
             async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets,
-                                            tab=body.tab.model_dump() if body.tab else None):
+                                            tab=body.tab.model_dump() if body.tab else None, person=person):
                 trace.see(ev)
                 if ev["type"] == "answer":
                     answer = ev["text"]
@@ -309,10 +416,10 @@ class ApprovalIn(BaseModel):
 
 
 @app.post("/api/approvals/{approval_id}")
-def approve(approval_id: str, body: ApprovalIn):
+def approve(approval_id: str, body: ApprovalIn, request: Request):
     if body.decision not in {"approve", "reject"}:
         raise HTTPException(400, "decision must be 'approve' or 'reject'")
-    if not orchestrator.resolve_approval(approval_id, body.decision, body.input):
+    if not orchestrator.resolve_approval(approval_id, body.decision, body.input, by=_user(request)):
         raise HTTPException(404, "This approval is no longer pending")
     return {"ok": True}
 
@@ -332,7 +439,7 @@ def _own(request: Request, conv_id: str) -> None:
 def sheet_changes(request: Request):
     """Sheet edits made through the agent: your own, or everyone's for admins. Newest first."""
     user = _user(request)
-    who = "" if auth.is_admin(user) else "AND c.user_email=%s"
+    who = "" if _person(request).admin else "AND c.user_email=%s"
     rows = store.rows(
         "SELECT c.id, c.plan_id, c.user_email, c.spreadsheet_id, p.spreadsheet_name, c.tab, c.cell, c.before_value, "
         "c.before_formula, c.after, c.at, c.undone_at, c.undo_of FROM sheet_changes c "
@@ -348,7 +455,7 @@ async def undo_sheet_change(plan_id: str, request: Request):
     if refused:
         raise HTTPException(403, refused)
     plan = store.rows("SELECT user_email, source FROM sheet_plans WHERE plan_id=%s", (plan_id,))
-    if not plan or (plan[0]["user_email"] != user and not auth.is_admin(user)):
+    if not plan or (plan[0]["user_email"] != user and not _person(request).admin):
         raise HTTPException(404, "Change not found")
     if plan[0]["source"] == "mine":  # the person's own Drive: only they can undo it, with their own access
         if plan[0]["user_email"] != user:
@@ -361,7 +468,7 @@ async def undo_sheet_change(plan_id: str, request: Request):
 def drive_changes(request: Request):
     """File changes (rename / move / Trash / Doc text) made through the agent: your own, or everyone's for admins."""
     user = _user(request)
-    who = "" if auth.is_admin(user) else "WHERE user_email=%s"
+    who = "" if _person(request).admin else "WHERE user_email=%s"
     rows = store.rows(f"SELECT * FROM drive_changes {who} ORDER BY at DESC, id LIMIT 200", () if not who else (user,))
     out = []
     for r in rows:
@@ -473,7 +580,9 @@ class FeedbackIn(BaseModel):
 
 
 @app.post("/api/messages/{message_id}/feedback")
-def feedback(message_id: str, body: FeedbackIn):
+def feedback(message_id: str, body: FeedbackIn, request: Request):
+    msg = store.rows("SELECT conversation_id FROM messages WHERE id=%s", (message_id,))
+    _own(request, msg[0]["conversation_id"] if msg else "")
     store.execute("INSERT INTO feedback VALUES (%s,%s,%s,%s) ON CONFLICT (message_id) DO UPDATE "
                   "SET rating = EXCLUDED.rating, note = EXCLUDED.note, created_at = EXCLUDED.created_at",
                   (message_id, body.rating, body.note, time.time()))
@@ -486,24 +595,15 @@ def feedback(message_id: str, body: FeedbackIn):
 
 # ---- models & routing -----------------------------------------------------
 
-# ---- Run logs and evals (admins only) ---------------------------------------------
-
-def _admin(request: Request) -> str:
-    user = _user(request)
-    if not auth.is_admin(user):
-        raise HTTPException(403, "This page is for admins only (ADMIN_EMAILS on Render).")
-    return user
-
+# ---- Run logs and evals (everyone's questions) ---------------------------------------------
 
 @app.get("/api/runs")
 def runs(request: Request, status: str = "", flagged: int = 0, source: str = "", rating: str = "", limit: int = 100):
-    _admin(request)
     return {"summary": tracing.summary(7), "runs": tracing.list_runs(status, bool(flagged), source, rating, limit)}
 
 
 @app.get("/api/runs/{run_id}")
 def run_detail(run_id: str, request: Request):
-    _admin(request)
     r = tracing.get_run(run_id)
     if not r:
         raise HTTPException(404, "Run not found")
@@ -512,7 +612,6 @@ def run_detail(run_id: str, request: Request):
 
 @app.get("/api/evals")
 def evals_list(request: Request):
-    _admin(request)
     cases = evals.load_cases()
     return {"cases": [{"id": c["id"], "area": c.get("area", ""), "question": c["question"]} for c in cases],
             "suites": evals.list_suites()}
@@ -525,7 +624,7 @@ class EvalRunIn(BaseModel):
 
 @app.post("/api/evals/run")
 async def evals_run(body: EvalRunIn, request: Request):
-    user = _admin(request)
+    user = _user(request)
     try:
         return {"id": evals.start_suite(body.model, body.cases, user or "password login")}
     except RuntimeError as e:
@@ -534,13 +633,11 @@ async def evals_run(body: EvalRunIn, request: Request):
 
 @app.get("/api/evals/feedback-cases")
 def evals_feedback_cases(request: Request):
-    _admin(request)
     return {"cases": tracing.feedback_cases()}
 
 
 @app.get("/api/evals/{suite_id}")
 def evals_get(suite_id: str, request: Request):
-    _admin(request)
     s = evals.get_suite(suite_id)
     if not s:
         raise HTTPException(404, "Eval run not found")
@@ -678,18 +775,20 @@ class ArtifactIn(BaseModel):
 
 
 @app.get("/api/artifacts")
-def artifacts():
-    out = store.rows("SELECT * FROM artifacts ORDER BY created_at DESC")
+def artifacts(request: Request):
+    p = _person(request)
+    out = [a for a in store.rows("SELECT * FROM artifacts ORDER BY created_at DESC") if _sees_report(p, a)]
     for a in out:
         a["columns"], a["rows"] = json.loads(a["columns"]), json.loads(a["rows"])
     return out
 
 
 @app.post("/api/artifacts")
-def add_artifact(body: ArtifactIn):
+def add_artifact(body: ArtifactIn, request: Request):
     aid = _new_id()
-    store.execute("INSERT INTO artifacts (id, title, columns, rows, sql, created_at) VALUES (%s,%s,%s,%s,%s,%s)",
-                  (aid, body.title, json.dumps(body.columns), json.dumps(body.rows, default=str), body.sql, time.time()))
+    store.execute("INSERT INTO artifacts (id, title, columns, rows, sql, created_at, created_by) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                  (aid, body.title, json.dumps(body.columns), json.dumps(body.rows, default=str), body.sql, time.time(),
+                   _user(request)))
     return {"ok": True, "id": aid}
 
 
@@ -698,17 +797,18 @@ class ArtifactPatch(BaseModel):
 
 
 @app.patch("/api/artifacts/{aid}")
-def patch_artifact(aid: str, body: ArtifactPatch):
+def patch_artifact(aid: str, body: ArtifactPatch, request: Request):
     """Remember the Google Sheet made from a saved report."""
     if not body.sheet_url.startswith("https://docs.google.com/spreadsheets/"):
         raise HTTPException(400, "Only Google Sheet links can be saved.")
+    _artifact(aid, request)
     store.execute("UPDATE artifacts SET sheet_url=%s WHERE id=%s", (body.sheet_url, aid))
     return {"ok": True}
 
 
-def _artifact(aid: str) -> dict:
+def _artifact(aid: str, request: Request) -> dict:
     found = store.rows("SELECT * FROM artifacts WHERE id=%s", (aid,))
-    if not found:
+    if not found or not _sees_report(_person(request), found[0]):
         raise HTTPException(404, "Saved report not found")
     a = found[0]
     a["columns"], a["rows"] = json.loads(a["columns"]), json.loads(a["rows"])
@@ -716,8 +816,8 @@ def _artifact(aid: str) -> dict:
 
 
 @app.get("/api/artifacts/{aid}/csv")
-def artifact_csv(aid: str):
-    a = _artifact(aid)
+def artifact_csv(aid: str, request: Request):
+    a = _artifact(aid, request)
     name = re.sub(r"[^\w\- ]+", "", a["title"] or "").strip()[:60] or "report"
     return Response(gsheets.csv_bytes(a["columns"], a["rows"]), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.csv')}"})
@@ -726,7 +826,7 @@ def artifact_csv(aid: str):
 @app.post("/api/artifacts/{aid}/sheet")
 def artifact_sheet(aid: str, request: Request):
     """A Google Sheet of a saved report (its saved rows), remembered on the report."""
-    a = _artifact(aid)
+    a = _artifact(aid, request)
     try:
         out = gsheets.create(_user(request), a["title"], [{"name": "Report", "columns": a["columns"], "rows": a["rows"]}])
     except gsheets.SheetError as e:
@@ -743,7 +843,6 @@ def _report_sql(request: Request, message_id: str, step_id: str) -> tuple[str, s
                      (message_id,))
     if not msg or not store.owns_conversation(msg[0]["conversation_id"], _user(request)):
         raise HTTPException(404, "Report not found")
-    google_login.CURRENT_USER.set(_user(request))  # sql_rows checks who is asking (department scores: admins)
     steps = json.loads(msg[0]["meta"] or "{}").get("steps") or []
     call = next((s for s in steps if s.get("type") == "tool_call" and s.get("id") == step_id
                  and s.get("name") == "sql_query"), None)
@@ -790,7 +889,7 @@ def report_sheet(body: ReportSheetIn, request: Request):
 @app.get("/api/exports")
 def exports_list(request: Request):
     """Saved reports (shared, as Saved tables were) and the Google Sheets made for you."""
-    saved = artifacts()
+    saved = artifacts(request)
     sheets = store.rows("SELECT id, title, url, tabs, conversation_id, created_at FROM sheets_made WHERE user_email=%s "
                         "AND user_email <> '' ORDER BY created_at DESC LIMIT 200", (_user(request).lower(),))
     for s in sheets:
@@ -799,7 +898,8 @@ def exports_list(request: Request):
 
 
 @app.delete("/api/artifacts/{aid}")
-def delete_artifact(aid: str):
+def delete_artifact(aid: str, request: Request):
+    _artifact(aid, request)
     store.execute("DELETE FROM artifacts WHERE id=%s", (aid,))
     return {"ok": True}
 
@@ -848,39 +948,38 @@ def _dept_call(fn, *args, **kwargs):
 
 @app.get("/api/departments")
 def departments_overview(request: Request, week: str = ""):
-    _admin(request)
-    return _dept_call(departments.overview, week or None)
+    return _dept_call(departments.overview, week or None, None, _only(request))
 
 
 @app.post("/api/departments")
 def department_add(body: DepartmentIn, request: Request):
-    _admin(request)
+    _all_departments(request)
     return _dept_call(departments.add_department, body.name)
 
 
 @app.get("/api/departments/settings")
 def department_settings(request: Request):
-    _admin(request)
     return departments.get_settings()
 
 
 @app.put("/api/departments/settings")
 def department_settings_save(body: DeptSettingsIn, request: Request):
-    _admin(request)
+    _all_departments(request)
     return _dept_call(departments.save_settings, body.model_dump())
 
 
 @app.post("/api/departments/refresh")
 async def departments_refresh(request: Request):
-    _admin(request)
+    _all_departments(request)
     return {"systems": await departments.refresh_all()}
 
 
 @app.post("/api/departments/systems/preview")
 async def department_system_preview(body: SystemPreviewIn, request: Request):
-    email = _admin(request)
+    email = _user(request)
     if not body.spreadsheet_id.strip():
         raise HTTPException(400, "Pick a sheet or paste its link")
+    await asyncio.to_thread(_sheet_access, request, body.spreadsheet_id)
     try:
         return await departments.preview(body.spreadsheet_id.strip(), body.tab, body.source, email)
     except (ValueError, ToolInputError) as e:
@@ -889,33 +988,35 @@ async def department_system_preview(body: SystemPreviewIn, request: Request):
 
 @app.delete("/api/departments/systems/{sid}")
 def department_system_remove(sid: str, request: Request):
-    _admin(request)
+    _system_access(request, sid)
     _dept_call(departments.remove_system, sid)
     return {"ok": True}
 
 
 @app.get("/api/departments/{dept_id}")
 def department_get(dept_id: str, request: Request, week: str = ""):
-    _admin(request)
+    _department_access(request, dept_id)
     return _dept_call(departments.department_detail, dept_id, week or None)
 
 
 @app.patch("/api/departments/{dept_id}")
 def department_patch(dept_id: str, body: DepartmentPatch, request: Request):
-    _admin(request)
+    _department_access(request, dept_id)
     return _dept_call(departments.update_department, dept_id, body.name, body.position)
 
 
 @app.delete("/api/departments/{dept_id}")
 def department_delete(dept_id: str, request: Request):
-    _admin(request)
+    _all_departments(request)
     _dept_call(departments.delete_department, dept_id)
     return {"ok": True}
 
 
 @app.post("/api/departments/{dept_id}/systems")
 async def department_system_add(dept_id: str, body: SystemIn, request: Request):
-    email = _admin(request)
+    _department_access(request, dept_id)
+    _sheet_access(request, body.spreadsheet_id)
+    email = _user(request)
     system = _dept_call(departments.add_system, dept_id, name=body.name, kind=body.kind, source=body.source,
                         spreadsheet_id=body.spreadsheet_id.strip(), tab=body.tab, link=body.link.strip(),
                         layout=body.layout, added_by=email)
@@ -925,7 +1026,7 @@ async def department_system_add(dept_id: str, body: SystemIn, request: Request):
 @app.get("/api/departments/{dept_id}/jobs")
 def department_jobs(dept_id: str, request: Request, system: str = "", doer: str = "", week: str = "",
                     late: bool = False):
-    _admin(request)
+    _department_access(request, dept_id)
     return _dept_call(departments.jobs, dept_id, system or None, doer or None, week or None, late)
 
 
@@ -937,7 +1038,8 @@ class FmsImportIn(BaseModel):
 
 @app.post("/api/fms/import")
 def fms_import_list(body: FmsImportIn, request: Request):
-    email = _admin(request)
+    _all_departments(request)
+    email = _user(request)
     rows = _dept_call(fms_import.parse, body.text)
     return _dept_call(departments.import_systems, rows, email)
 
@@ -951,13 +1053,13 @@ class FmsSetupIn(BaseModel):
 
 @app.get("/api/fms")
 def fms_panel(request: Request):
-    _admin(request)
-    return departments.panel()
+    return departments.panel(_only(request))
 
 
 @app.put("/api/fms/systems/{sid}/setup")
 async def fms_system_setup(sid: str, body: FmsSetupIn, request: Request):
-    _admin(request)
+    _system_access(request, sid)
+    _sheet_access(request, body.spreadsheet_id)
     try:
         refresh = await departments.setup_system(sid, source=body.source, spreadsheet_id=body.spreadsheet_id.strip(),
                                                  tab=body.tab, layout=body.layout)
@@ -970,7 +1072,7 @@ async def fms_system_setup(sid: str, body: FmsSetupIn, request: Request):
 
 @app.post("/api/fms/systems/{sid}/skill/redraft")
 async def fms_skill_redraft(sid: str, request: Request):
-    _admin(request)
+    _system_access(request, sid)
     try:
         return await departments.redraft_skill(sid)
     except KeyError as e:
@@ -991,7 +1093,8 @@ class FmsMasterIn(BaseModel):
 @app.put("/api/fms/master")
 async def fms_master_set(body: FmsMasterIn, request: Request):
     """Connect the company's system list sheet (like "System Creation FMS" -> System Details) and read it now."""
-    email = _admin(request)
+    _all_departments(request)
+    email = _user(request)
     try:
         return await departments.set_master(body.link, body.tab, body.source, email)
     except (ValueError, ToolInputError) as e:
@@ -1000,14 +1103,14 @@ async def fms_master_set(body: FmsMasterIn, request: Request):
 
 @app.post("/api/fms/master/sync")
 async def fms_master_sync(request: Request):
-    _admin(request)
+    _all_departments(request)
     return await departments.sync_master()
 
 
 @app.post("/api/fms/autodetect")
 async def fms_autodetect(request: Request):
     """Start looking for the stages of every system that needs setup; the panel polls GET /api/fms for progress."""
-    _admin(request)
+    _all_departments(request)
     if not departments.AUTODETECT["running"]:
         departments.AUTODETECT.update(running=True, done=0, total=0, found=0, failed=0)
         task = asyncio.create_task(departments.autodetect_all())
@@ -1018,7 +1121,7 @@ async def fms_autodetect(request: Request):
 
 @app.post("/api/fms/systems/{sid}/accept")
 async def fms_system_accept(sid: str, request: Request):
-    _admin(request)
+    _system_access(request, sid)
     try:
         return {"refresh": await departments.accept(sid)}
     except KeyError as e:
@@ -1036,7 +1139,8 @@ class FmsCheckIn(BaseModel):
 
 @app.post("/api/fms/check")
 async def fms_check_run(body: FmsCheckIn, request: Request):
-    email = _admin(request)
+    _all_departments(request)
+    email = _user(request)
     if not body.sheet_id.strip():
         raise HTTPException(400, "Pick a scoring sheet")
     try:
@@ -1048,7 +1152,7 @@ async def fms_check_run(body: FmsCheckIn, request: Request):
 
 @app.get("/api/fms/check/{sid}/jobs")
 def fms_check_jobs(sid: str, request: Request, doer: str = "", date_from: str = "", date_to: str = ""):
-    _admin(request)
+    _system_access(request, sid)
     try:
         start, end = date.fromisoformat(date_from), date.fromisoformat(date_to)
     except ValueError as e:
@@ -1067,8 +1171,11 @@ class ReportIn(BaseModel):
 
 
 @app.get("/api/reports")
-def reports():
-    return store.rows("SELECT * FROM reports ORDER BY name")
+def reports(request: Request):
+    out = store.rows("SELECT * FROM reports ORDER BY name")
+    if not _person(request).can("company_data"):
+        out = [{**r, "last_result": None} for r in out]
+    return out
 
 
 @app.post("/api/reports")
@@ -1091,14 +1198,17 @@ def delete_report(rid: str):
 
 
 @app.post("/api/reports/{rid}/run")
-async def run_report(rid: str):
+async def run_report(rid: str, request: Request):
+    if not _person(request).can("company_data"):
+        raise HTTPException(403, "Running a report needs 'Company data in chat'. Ask your admin.")
     r = store.rows("SELECT * FROM reports WHERE id=%s", (rid,))
     if not r:
         raise HTTPException(404, "Report not found")
     conv_id, _ = store.ensure_conversation(None, f"[Report] {r[0]['name']}")
     answer, summary = "", {}
     trace = tracing.Trace("report", conv_id, "", None, r[0]["question"])
-    async for ev in orchestrator.run(conv_id, r[0]["question"], "auto"):
+    # Never with FMS data, whoever presses Run: everyone who can open Reports sees the result.
+    async for ev in orchestrator.run(conv_id, r[0]["question"], "auto", person=access.SYSTEM):
         trace.see(ev)
         if ev["type"] == "approval_required":  # scheduled runs never take write actions
             orchestrator.resolve_approval(ev["approval_id"], "reject")
@@ -1120,16 +1230,17 @@ class WatchIn(BaseModel):
 
 
 @app.get("/api/watches")
-def watches():
-    return store.rows("SELECT * FROM watches ORDER BY name")
+def watches(request: Request):
+    p = _person(request)
+    return [w for w in store.rows("SELECT * FROM watches ORDER BY name") if access.can_run_sql(p, w["sql"])]
 
 
 @app.post("/api/watches")
 def add_watch(body: WatchIn, request: Request):
     if body.op not in {">", "<", ">=", "<="}:
         raise HTTPException(400, "op must be >, <, >= or <=")
-    if auth.dept_sql_blocked(body.sql, _user(request)):
-        raise HTTPException(403, auth.DEPT_REFUSED)
+    if not access.can_run_sql(_person(request), body.sql):
+        raise HTTPException(403, access.NO_ACCESS)
     store.execute("INSERT INTO watches VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                   (_new_id(), body.name, body.sql, body.op, body.threshold, body.channel, 1, None, None))
     return {"ok": True}
@@ -1142,9 +1253,11 @@ def delete_watch(wid: str):
 
 
 @app.post("/api/watches/check")
-def check_watches():
+def check_watches(request: Request):
     out = []
-    for w in store.rows("SELECT * FROM watches WHERE enabled=1"):
+    for w in watches(request):
+        if not w["enabled"]:
+            continue
         try:
             res = tools.sql_query({"sql": w["sql"]})
             value = float(res["rows"][0][0]) if res["rows"] else 0.0
@@ -1160,7 +1273,8 @@ def check_watches():
 # ---- plugins --------------------------------------------------------------
 
 @app.get("/api/plugins")
-def plugins():
+def plugins(request: Request):
+    p_ = _person(request)
     out = store.rows("SELECT * FROM plugins ORDER BY enabled DESC, name")
     live = {s.plugin_id for s in mcp_hub.SERVERS.values()}
     pcs = {f"pc_{d}" for d in office_pc.active_ids()}
@@ -1171,13 +1285,19 @@ def plugins():
         p["mcp"] = {k: settings.get(k) for k in ("error", "kind", "builtin", "mode", "setup_hint", "url_host")} \
             if p["id"].startswith("mcp_") else None
         p["pc"] = office_pc.status(p["id"][3:]) if p["id"].startswith("pc_") else None
-    return out
+    if p_.can("connectors"):
+        return out
+    # Without the Connectors module: the person's own Chrome and PC, and plain names for someone who edits bots.
+    own = {"chrome": p_.can("chrome"), office_pc.PERSONAL: p_.can("computer")}
+    return [p if own.get(p["id"]) else {**p, "tools": [], "needs_approval": [], "mcp": None, "pc": None}
+            for p in out if own.get(p["id"]) or p_.can("bots")]
 
 
 @app.patch("/api/plugins/{pid}")
 def toggle_plugin(pid: str, body: ModelToggle, request: Request):
     if pid in ("chrome", office_pc.PERSONAL):  # AI in people's own Chrome / PC: only an admin decides
-        _admin(request)
+        if not _person(request).admin:
+            raise HTTPException(403, "Only an admin can switch this for everyone.")
     p = store.rows("SELECT status FROM plugins WHERE id=%s", (pid,))
     if not p:
         raise HTTPException(404, "Connector not found")
@@ -1203,7 +1323,6 @@ class PcDeviceIn(BaseModel):
 @app.post("/api/pc/devices")
 def add_pc_device(body: PcDeviceIn, request: Request):
     """Pair an office PC. The key is shown only in this reply."""
-    _admin(request)
     return office_pc.create_device(body.name)
 
 
@@ -1252,10 +1371,12 @@ def add_my_pc(body: PcDeviceIn, request: Request):
     return office_pc.create_device(body.name, owner=user)
 
 
-def _pc_scope(request: Request) -> str | None:
-    """None = an admin (every PC); otherwise the person's own email (only their own PCs)."""
-    user = _user(request)
-    return None if auth.is_admin(user) else user
+def _pc_scope(request: Request, device_id: str = "") -> str | None:
+    """None = any PC (an admin; or this company PC, for someone who may edit connectors); otherwise the person's own
+    email (only their own PCs)."""
+    p = _person(request)
+    company = bool(device_id) and p.can("connectors", access.EDIT) and not office_pc.owner_of(device_id)
+    return None if p.admin or company else p.email
 
 
 @app.get("/api/pc/devices")
@@ -1266,7 +1387,7 @@ def pc_devices(request: Request):
 
 @app.delete("/api/pc/devices/{device_id}")
 async def remove_pc_device(device_id: str, request: Request):
-    scope = _pc_scope(request)
+    scope = _pc_scope(request, device_id)
     if scope == "" or not await asyncio.to_thread(office_pc.revoke_device, device_id, scope):
         raise HTTPException(404, "Office PC not found")
     await office_pc.disconnect(device_id)
@@ -1280,7 +1401,7 @@ class PcScreenIn(BaseModel):
 @app.put("/api/pc/devices/{device_id}/screen")
 def pc_screen_switch(device_id: str, body: PcScreenIn, request: Request):
     """The PC's Screen control switch (admin, or the owner of a personal PC); the PC's config.toml must allow it too."""
-    scope = _pc_scope(request)
+    scope = _pc_scope(request, device_id)
     if scope == "" or not office_pc.set_screen(device_id, body.enabled, scope):
         raise HTTPException(404, "Office PC not found")
     return {"ok": True, "enabled": body.enabled}
@@ -1315,13 +1436,13 @@ def add_chrome(body: ChromeDeviceIn, request: Request):
 @app.get("/api/chrome/devices")
 def chrome_devices(request: Request):
     user = _user(request)
-    return chrome_link.list_devices(None if user and auth.is_admin(user) else user) if user else []
+    return chrome_link.list_devices(None if user and _person(request).admin else user) if user else []
 
 
 @app.delete("/api/chrome/devices/{device_id}")
 async def remove_chrome(device_id: str, request: Request):
     user = _user(request)
-    if not user or not await asyncio.to_thread(chrome_link.revoke_device, device_id, None if auth.is_admin(user) else user):
+    if not user or not await asyncio.to_thread(chrome_link.revoke_device, device_id, None if _person(request).admin else user):
         raise HTTPException(404, "Chrome not found")
     await chrome_link.disconnect(device_id)
     return {"ok": True}
@@ -1410,6 +1531,7 @@ async def add_sheet_sync(body: SheetSyncIn):
         raise HTTPException(400, "Google Drive is not connected")
     try:
         cfg = drive_sync.add_config(body.spreadsheet_id, body.tab, body.name, body.header_row)
+        departments.refresh_grants()  # an FMS sheet's copy is closed before it is made
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return await drive_sync.sync_sheet(cfg) | {"table": cfg["table"]}
@@ -1452,8 +1574,9 @@ def _check_bot(body: BotIn) -> None:
 
 
 @app.get("/api/bots")
-def list_bots():
-    return store.bots()
+def list_bots(request: Request):
+    out = store.bots()
+    return out if _person(request).can("bots") else [{**b, "instructions": ""} for b in out]
 
 
 @app.post("/api/bots")
@@ -1516,12 +1639,15 @@ def _skill_id(name: str) -> str:
 
 
 @app.get("/api/skills")
-def list_skills():
-    return store.skills()
+def list_skills(request: Request):
+    p = _person(request)
+    return [s for s in store.skills() if _skill_allowed(p, s["id"])]
 
 
 @app.post("/api/skills")
-def add_skill(body: SkillIn):
+def add_skill(body: SkillIn, request: Request):
+    if not _person(request).can("skills", access.EDIT):
+        raise HTTPException(403, access.NO_ACCESS)
     _check_skill(body)
     sid = _skill_id(body.name)
     store.execute("INSERT INTO skills VALUES (%s,%s,%s,%s,%s,0,'',1,%s)",
@@ -1531,7 +1657,8 @@ def add_skill(body: SkillIn):
 
 
 @app.put("/api/skills/{sid}")
-def update_skill(sid: str, body: SkillIn):
+def update_skill(sid: str, body: SkillIn, request: Request):
+    _skill_edit(request, sid)
     _check_skill(body)
     if not store.get_skill(sid):
         raise HTTPException(404, "Skill not found")
@@ -1542,7 +1669,8 @@ def update_skill(sid: str, body: SkillIn):
 
 
 @app.post("/api/skills/{sid}/reset")
-def reset_skill(sid: str):
+def reset_skill(sid: str, request: Request):
+    _skill_edit(request, sid)
     sk = store.get_skill(sid)
     if not sk or not sk["builtin"]:
         raise HTTPException(404, "Built-in skill not found")
@@ -1550,7 +1678,8 @@ def reset_skill(sid: str):
 
 
 @app.delete("/api/skills/{sid}")
-def delete_skill(sid: str):
+def delete_skill(sid: str, request: Request):
+    _skill_edit(request, sid)
     sk = store.get_skill(sid)
     if not sk:
         raise HTTPException(404, "Skill not found")

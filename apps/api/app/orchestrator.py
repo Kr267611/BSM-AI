@@ -15,7 +15,7 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import attached_sheets, catalog, chrome_link, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
+from . import access, attached_sheets, catalog, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
                      SCREEN_MODEL)
@@ -26,7 +26,7 @@ from .llm.registry import get_provider
 # Neutral conversation history per chat (in memory; LangGraph checkpoints replace this later).
 HISTORY: dict[str, list[dict]] = {}
 # Approvals waiting for a human: id -> Future resolved by POST /api/approvals/{id}
-PENDING: dict[str, asyncio.Future] = {}
+PENDING: dict[str, tuple[asyncio.Future, str]] = {}  # approval id -> (decision, whose question it is)
 APPROVAL_TIMEOUT = 15 * 60
 
 DATA_DICTIONARY = """Tables (PostgreSQL, schema warehouse; plain table names work):
@@ -43,6 +43,7 @@ Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 
 CLAUDE_ONLY_REFUSED = "PC work runs only on Claude models. Choose a Claude model in the model picker."
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."  # exact text the API expects
+ACCESS_ENDED = "Your access to BSM AI has changed, so I stopped here. Please ask your admin."
 NO_SCREEN = "Screen control is not running: run the PC's screen_control tool first (the user approves it)."
 CLAUDE_ONLY_NOTE = ("\n\nOffice PC (company ke computer ki files/kaam) is model pe band hai: wo sirf Claude model pe chalta hai. "
                     "User office PC ki file ya kaam maange to bolo: model chooser me Claude chuno.")
@@ -53,10 +54,31 @@ def visible_specs(active: list, provider: str) -> list:
     return [t.spec for t in active if provider == "anthropic" or not t.claude_only]
 
 
+NO_COMPANY_DATA = ("This person has no access to company data in chat (ERP numbers, synced sheets, documents, the shared Drive "
+                   "folder), so you have no tools for it. If they ask for such data, say their access does not include it and "
+                   "they can ask their admin. Everything else (general questions, writing, their own Google Drive) works.")
+FMS_LIMITED = ("This person sees only some departments in FMS: the dept_ tables are closed. For department, doer and FMS score "
+               "questions use the fms_scores tool, and never guess about other departments.")
+NO_FMS = ("This person has no access to FMS scores: the dept_ tables are closed. If they ask for department or doer scores, say "
+          "their access does not include it and they can ask their admin.")
+
+
+def _data_section() -> str:
+    """The tables this person's SQL may use, and what to say about the rest."""
+    who = access.CURRENT.get()
+    level = access.sql_level(who)
+    limited = FMS_LIMITED if who.can("fms") else NO_FMS
+    if not level:
+        return NO_COMPANY_DATA + (f"\n{FMS_LIMITED}" if who.can("fms") else "")
+    sheets = drive_sync.prompt_section(frozenset() if level == "full" else db.CLOSED) or "Google Sheet tables: abhi koi sync nahi hai."
+    return f"{DATA_DICTIONARY}\n\n{sheets}" + ("" if level == "full" else f"\n\n{limited}")
+
+
 def system_prompt(bot: dict | None = None, user_name: str = "", own_drive: bool = False) -> str:
     bot = bot or store.get_bot(None)
     memory = "\n".join(f"- {m}" for m in store.memory_texts()) or "- (kuch nahi)"
-    verified = "\n".join(f"- Q: {v['question']}\n  SQL: {v['sql']}" for v in store.verified_queries()) or "- (abhi koi nahi)"
+    verified = "\n".join(f"- Q: {v['question']}\n  SQL: {v['sql']}" for v in store.verified_queries()
+                         if access.can_run_sql(access.CURRENT.get(), v["sql"])) or "- (abhi koi nahi)"
     return f"""Tum {COMPANY_NAME} ke AI business agent ho.
 
 Bhasha (sabse pehla rule, baaki sab se upar):
@@ -86,9 +108,7 @@ Business rules:
 - FMS pending task: planned_date < aaj AND actual_date IS NULL. Escalation: 1 din late doer, 2 din HOD, 3 din owner ki summary.
 - Overdue party: due_date ke 90+ din baad bhi outstanding.
 
-{DATA_DICTIONARY}
-
-{drive_sync.prompt_section() or "Google Sheet tables: abhi koi sync nahi hai."}
+{_data_section()}
 {_own_drive_section(own_drive)}{_skills_section(bot)}{_bot_section(bot)}{_user_section(user_name)}
 User ki yaad rakhi hui baatein:
 {memory}
@@ -122,7 +142,8 @@ def _own_drive_section(own_drive: bool) -> str:
 
 
 def _skills_section(bot: dict) -> str:
-    items = store.skills_for_bot(bot["id"])
+    who = access.CURRENT.get()
+    items = [s for s in store.skills_for_bot(bot["id"]) if departments.skill_open_to(who, s["id"])]
     if not items:
         return ""
     # Each FMS system (FMS panel) has its own skill; list those as "id: name (department)" only, since there can
@@ -187,7 +208,9 @@ def _screen_model(current: dict, model_choice: str) -> dict | None:
 
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
               user_name: str = "", user_email: str = "", sheets: list[dict] | None = None,
-              tab: dict | None = None) -> AsyncIterator[dict]:
+              tab: dict | None = None, person: access.Person | None = None) -> AsyncIterator[dict]:
+    if person is not None:
+        access.CURRENT.set(person)  # what the tools, the SQL and the prompt allow
     # Tools that read the person's own Drive find out who they are from this.
     google_login.CURRENT_USER.set(user_email)
     gsheets.CONVERSATION.set(conv_id)  # sheets the agent makes are listed with this chat
@@ -345,10 +368,17 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 final_text += "\n\n_The answer was long and got cut off._"
             break
 
-        results = []
+        results, ended = [], False
         computer_failed = False  # Claude's batch rule: after one computer action fails, the rest are not run
         for call in res.tool_calls:
+            who = await asyncio.to_thread(access.refresh)  # an admin may have changed it since the last step
+            if who is None or not who.can("chat"):
+                ended = True
+                break
+            access.CURRENT.set(who)
             if call.toolset == "computer":
+                if not who.can("computer") and not who.admin:
+                    screen["device"] = None  # screen control ends here
                 async for ev in _computer_call(call, screen, on_claude, computer_failed, results, steps):
                     yield ev
                 computer_failed = computer_failed or results[-1]["is_error"]
@@ -367,7 +397,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 continue
 
             args = call.input
-            refused = tool.precheck(args) if tool.precheck else None
+            refused = await asyncio.to_thread(tools.refusal, tool, args, who) or (tool.precheck(args) if tool.precheck else None)
             if refused:
                 payload = {"status": "not_allowed", "message": refused, "steps": [refused]}
                 results.append({"id": call.id, "name": call.name, "content": tools.for_model(payload), "is_error": False})
@@ -376,7 +406,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
             if tool.needs_approval:
                 approval_id = uuid.uuid4().hex[:12]
                 fut = asyncio.get_running_loop().create_future()
-                PENDING[approval_id] = fut
+                PENDING[approval_id] = (fut, access.CURRENT.get().email)
                 card = tool.card(args) if tool.card else None
                 yield {"type": "approval_required", "approval_id": approval_id, "tool": call.name, "input": args,
                        "summary": _approval_summary(call.name, args, card), "card": card}
@@ -398,6 +428,14 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                     continue
                 if isinstance(decision.get("input"), dict) and not tool.fixed_input:
                     args = decision["input"]
+                who = await asyncio.to_thread(access.refresh)
+                access.CURRENT.set(who or access.Person(""))
+                refused = await asyncio.to_thread(tools.refusal, tool, args, who)
+                if refused:  # access went while the card was open, or the edited input points somewhere else
+                    payload = {"status": "not_allowed", "message": refused, "steps": [refused]}
+                    results.append({"id": call.id, "name": call.name, "content": tools.for_model(payload), "is_error": False})
+                    yield {"type": "tool_result", "id": call.id, "ok": True, "result": payload, "ms": 0}
+                    continue
 
             t0 = time.perf_counter()
             try:
@@ -424,6 +462,10 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 results.append({"id": call.id, "name": call.name, "content": f"Tool fail hua: {e}", "is_error": True})
                 yield {"type": "tool_result", "id": call.id, "ok": False, "error": f"Tool failed: {e}"}
 
+        if ended:
+            history.pop()  # the unanswered tool calls: no model accepts them back
+            final_text = ACCESS_ENDED
+            break
         history.append({"role": "tool", "results": results})
 
     seconds = round(time.monotonic() - started, 1)
@@ -471,9 +513,10 @@ async def _computer_call(call, screen: dict, on_claude: bool, earlier_failed: bo
                "image": "data:image/jpeg;base64," + (out.get("thumb") or out["image"])}
 
 
-def resolve_approval(approval_id: str, decision: str, edited_input: dict | None = None) -> bool:
-    fut = PENDING.get(approval_id)
-    if not fut or fut.done():
+def resolve_approval(approval_id: str, decision: str, edited_input: dict | None = None, by: str | None = None) -> bool:
+    """`by`: the signed-in person, who may answer only their own card. None = the server itself."""
+    fut, asker = PENDING.get(approval_id) or (None, "")
+    if not fut or fut.done() or (by is not None and by != asker):
         return False
     fut.set_result({"decision": decision, "input": edited_input})
     return True

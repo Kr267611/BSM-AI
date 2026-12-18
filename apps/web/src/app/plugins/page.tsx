@@ -24,7 +24,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api, del, desktopVersion, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
+import { Dialog } from "@/components/Dialog";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Section, Toggle } from "@/components/Page";
+import { can, useMe } from "@/lib/access";
 
 type Plugin = {
   id: string;
@@ -101,13 +103,10 @@ export default function PluginsPage() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [adding, setAdding] = useState(false);
   const [addingPc, setAddingPc] = useState(false);
-  const [admin, setAdmin] = useState(false);
-
-  useEffect(() => {
-    api<{ admin?: boolean }>("/api/me")
-      .then((m) => setAdmin(Boolean(m.admin)))
-      .catch(() => setAdmin(false));
-  }, []);
+  const me = useMe();
+  const admin = !!me?.admin;
+  const view = can(me, "connectors");
+  const edit = can(me, "connectors", "edit");
 
   const load = useCallback(() => {
     api<Plugin[]>("/api/plugins").then(setPlugins).catch((e) => setError(e.message));
@@ -172,12 +171,10 @@ export default function PluginsPage() {
       title="Connectors"
       intro="Connect your software and files. BSM AI reads them to answer you, and asks for your approval before it writes or sends anything."
       actions={
-        <div className="flex flex-wrap gap-2">
-          {admin && (
+        edit && <div className="flex flex-wrap gap-2">
             <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => setAddingPc(true)}>
               <Monitor size={16} /> Add office PC
             </button>
-          )}
           <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
             <Plus size={16} /> Add connector
           </button>
@@ -186,25 +183,25 @@ export default function PluginsPage() {
     >
       {error && <div className="mb-5"><ErrorNote text={error} /></div>}
 
-      <Section title="Google Drive & Sheets">
-        <DrivePanel plugin={drive} onToggle={(v) => drive && toggle(drive, v)} onNotice={setNotice} onChange={load} />
-      </Section>
+      {view && <Section title="Google Drive & Sheets">
+        <DrivePanel edit={edit} plugin={drive} onToggle={(v) => drive && toggle(drive, v)} onNotice={setNotice} onChange={load} />
+      </Section>}
 
-      <Section title="Chrome" note="BSM AI can open sites in your own Chrome, read them, click and type.">
+      {can(me, "chrome") && <Section title="Chrome" note="BSM AI can open sites in your own Chrome, read them, click and type.">
         <ChromePanel plugin={chrome} admin={admin} onToggle={(v) => chrome && toggle(chrome, v)} />
-      </Section>
+      </Section>}
 
-      <Section title="Computer" note="Each person connects their own PC. BSM AI can use a PC's screen only from its owner's chats.">
+      {can(me, "computer") && <Section title="Computer" note="Each person connects their own PC. BSM AI can use a PC's screen only from its owner's chats.">
         <ComputerPanel plugin={computer} admin={admin} onToggle={(v) => computer && toggle(computer, v)} />
-      </Section>
+      </Section>}
 
-      <Section title="Your connectors">
+      {view && <Section title="Your connectors">
         <ul className="grid gap-3 md:grid-cols-2">
           {usable.map((p) => {
             const s = status(p);
             const Icon = p.pc ? Monitor : (ICONS[p.id] ?? Plug);
             const broken = !!p.mcp?.error || p.status === "error";
-            const removable = (p.mcp && !p.mcp.builtin) || (p.pc && admin);
+            const removable = edit && ((p.mcp && !p.mcp.builtin) || p.pc);
             return (
               <li key={p.id} className="flex gap-3.5 rounded-xl border border-line bg-surface p-4">
                 <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
@@ -217,7 +214,7 @@ export default function PluginsPage() {
                       <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-[12px] font-medium ${s.cls}`}>{s.label}</span>
                     </div>
                     {!broken && p.status !== "not_connected" && (
-                      <Toggle on={!!p.enabled} onChange={(v) => toggle(p, v)} label={`Use ${p.name}`} />
+                      <Toggle on={!!p.enabled} onChange={(v) => toggle(p, v)} label={`Use ${p.name}`} disabled={!edit} />
                     )}
                   </div>
                   <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{p.description}</p>
@@ -230,7 +227,7 @@ export default function PluginsPage() {
                           : "Not connected yet. Set up BSM Connector on that computer with its key."}
                     </p>
                   )}
-                  {p.pc && admin && (
+                  {p.pc && edit && (
                     <div className="mt-3 flex items-start justify-between gap-3 rounded-lg bg-paper px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-[13.5px] font-medium">Screen control</p>
@@ -245,7 +242,7 @@ export default function PluginsPage() {
                   )}
                   {(broken || removable) && (
                     <div className="mt-3 flex gap-2">
-                      {broken && (
+                      {broken && edit && (
                         <button className={`${btnGhost} inline-flex items-center gap-1.5`} onClick={() => retry(p)}>
                           <RefreshCw size={14} /> Try again
                         </button>
@@ -262,9 +259,9 @@ export default function PluginsPage() {
             );
           })}
         </ul>
-      </Section>
+      </Section>}
 
-      {later.length > 0 && (
+      {view && later.length > 0 && (
         <Section title="Coming soon">
           <ul className="flex flex-wrap gap-2">
             {later.map((p) => {
@@ -305,11 +302,13 @@ export default function PluginsPage() {
 /* ---------------------------------------------------------------------------------------------- */
 
 function DrivePanel({
+  edit,
   plugin,
   onToggle,
   onNotice,
   onChange,
 }: {
+  edit: boolean;
   plugin?: Plugin;
   onToggle: (v: boolean) => void;
   onNotice: (n: Notice) => void;
@@ -382,12 +381,12 @@ function DrivePanel({
           </p>
         </div>
         <div className="ml-[54px] flex items-center gap-3 md:ml-0">
-          {!off && (
+          {edit && !off && (
             <button className={`${btnGhost} inline-flex items-center gap-1.5`} disabled={busy || !d.connected} onClick={syncNow}>
               <RefreshCw size={14} className={busy ? "animate-spin" : ""} /> {busy ? "Syncing" : "Sync now"}
             </button>
           )}
-          {plugin && !off && <Toggle on={!!plugin.enabled} onChange={onToggle} label="Use Google Drive" />}
+          {plugin && !off && <Toggle on={!!plugin.enabled} onChange={onToggle} label="Use Google Drive" disabled={!edit} />}
         </div>
       </div>
 
@@ -406,12 +405,12 @@ function DrivePanel({
         <div className="border-t border-line p-4 md:px-5">
           <div className="flex items-center justify-between gap-3">
             <h4 className="text-[14px] font-semibold">Sheets BSM AI reads</h4>
-            <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={() => setAdding(true)}>
+            {edit && <button className="inline-flex items-center gap-1 text-[13.5px] font-medium text-indigo hover:underline" onClick={() => setAdding(true)}>
               <Plus size={15} /> Add a sheet
-            </button>
+            </button>}
           </div>
           {d.sheets.length === 0 ? (
-            <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet. Add your FMS sheet and BSM AI will answer from it.</p>
+            <p className="mt-1.5 text-[13.5px] text-ink-3">No sheets yet.{edit && " Add your FMS sheet and BSM AI will answer from it."}</p>
           ) : (
             <ul className="mt-2 divide-y divide-line">
               {d.sheets.map((s) => (
@@ -426,9 +425,9 @@ function DrivePanel({
                       {s.error ? "Could not read this sheet. Check that it is still shared with BSM AI." : `${s.rows ?? 0} rows, updated ${s.synced_at ? timeAgo(s.synced_at) : "-"}`}
                     </p>
                   </div>
-                  <button aria-label={`Remove ${s.spreadsheet ?? s.tab}`} className="grid size-8 flex-none place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-bad" onClick={() => removeSheet(s)}>
+                  {edit && <button aria-label={`Remove ${s.spreadsheet ?? s.tab}`} className="grid size-8 flex-none place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-bad" onClick={() => removeSheet(s)}>
                     <X size={16} />
-                  </button>
+                  </button>}
                 </li>
               ))}
             </ul>
@@ -1095,38 +1094,5 @@ function NoticeDialog({ notice, onClose }: { notice: Notice; onClose: () => void
         </button>
       </div>
     </Dialog>
-  );
-}
-
-/** Centred popup on desktop, bottom sheet on phones. Esc or a tap outside closes it. */
-function Dialog({ title, label, onClose, compact, children }: { title?: string; label?: string; onClose: () => void; compact?: boolean; children: React.ReactNode }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 md:items-center md:p-6"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title ?? label}
-        className={`bsm-rise max-h-[90dvh] w-full overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.5)] md:rounded-2xl md:p-6 ${compact ? "md:max-w-[380px]" : "md:max-w-[460px]"}`}
-      >
-        {title && (
-          <div className="mb-1 flex items-center justify-between gap-3">
-            <h2 className="text-[18px] font-semibold">{title}</h2>
-            <button aria-label="Close" className="grid size-8 place-items-center rounded-md text-ink-3 hover:bg-paper hover:text-ink" onClick={onClose}>
-              <X size={18} />
-            </button>
-          </div>
-        )}
-        {children}
-      </div>
-    </div>
   );
 }

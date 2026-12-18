@@ -77,7 +77,7 @@ def test_reject_writes_nothing(setup):
     io, _ = setup
     events = drive(decision="reject")
     assert io.cell("Sheet1!B2") == "75" and io.set_calls == 0
-    assert store.rows("SELECT status FROM sheet_plans WHERE user_email=%s", (WHO,))[0]["status"] == "rejected"
+    assert store.rows("SELECT status FROM sheet_plans WHERE user_email=%s", (WHO,))[0]["status"] == "rejected", events
     assert any(e["type"] == "approval_result" and e["decision"] == "reject" for e in events)
 
 

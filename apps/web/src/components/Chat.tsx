@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
+import { can, useMe } from "@/lib/access";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import {
@@ -451,6 +452,7 @@ function FileButtons({ files }: { files: AgentFile[] }) {
 }
 
 function AnswerActions({ turn, question }: { turn: Turn; question: string }) {
+  const remember = can(useMe(), "memory", "edit");
   const [rated, setRated] = useState<number | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const sql = lastSqlResult(turn);
@@ -475,7 +477,7 @@ function AnswerActions({ turn, question }: { turn: Turn; question: string }) {
       <SpeakButton text={turn.text} className={btn} />
       {sql && (
         <>
-          {sql.sql && (
+          {remember && sql.sql && (
             <button
               className={btn}
               onClick={async () => {

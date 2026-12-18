@@ -69,6 +69,10 @@ def has_my_drive(email: str) -> bool:
     return mydrive.FAKE.get() is not None or bool(email and google_login.drive_connected(email))
 
 
+class NotShared(Exception):
+    """This person has no access to the company's shared folder."""
+
+
 async def picker(email: str = "") -> dict:
     """Own Drive first (it decides a sheet's source when both can see it), then the shared folder; newest first."""
     sheets: dict[str, dict] = {}
@@ -82,13 +86,19 @@ async def picker(email: str = "") -> dict:
         except ToolInputError as e:
             mine = False
             errors.append(str(e))
-    shared = True
+    from . import access, departments  # here: departments imports the Drive connector too
+    who = access.CURRENT.get()
+    shared = who.can("company_data")
     try:
+        if not shared:
+            raise NotShared
         res = await mcp_hub.call(SERVER, "drive_list", {"limit": 500})
         for f in res.get("files", []):
-            if f.get("type") == "Google Sheet" and f["id"] not in sheets:
+            if f.get("type") == "Google Sheet" and f["id"] not in sheets and not departments.sheet_closed_to(who, f["id"]):
                 sheets[f["id"]] = {"id": f["id"], "name": f["name"], "path": f.get("path", ""),
                                    "modified": f.get("modified", ""), "owner": "", "source": SHARED}
+    except NotShared:
+        pass
     except ToolInputError as e:
         shared = False
         errors.append(str(e))
@@ -118,11 +128,16 @@ async def _info(sheet: dict, email: str) -> dict:
 async def prompt_section(sheets: list[dict] | None, email: str = "") -> str:
     if not sheets:
         return ""
+    from . import access, departments
+    who = access.CURRENT.get()
     lines = ["", "User ne is chat se ye Google Sheets jodi hain. Sawaal inhi ke baare mein hai, jab tak user kuch aur na kahe:"]
     for s in sheets:
         if s.get("source") == MINE:
             lines.append(f'- "{_one_line(s["name"])}" (user ki apni Drive; file_id: {s["id"]})')
         else:
+            if not who.can("company_data") or await asyncio.to_thread(departments.sheet_closed_to, who, s["id"]):
+                lines.append(f'- "{_one_line(s["name"])}" (this person has no access to this sheet any more: tell them to ask their admin)')
+                continue
             lines.append(f'- "{_one_line(s["name"])}" (shared BSM AI folder; spreadsheet_id: {s["id"]})')
         try:
             info = await _info(s, email)

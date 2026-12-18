@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 
-from . import auth, db, office_pc, store
+from . import access, auth, db, office_pc, store
 
 LIFE = 300
 MAX_OPEN = 5
@@ -70,8 +70,7 @@ def start(email: str, challenge: str, pc: str) -> str:
 
 
 def _full_name(email: str) -> str:
-    rows = store.rows("SELECT name FROM users WHERE email=%s", (email,))
-    return (rows[0]["name"] or "").strip() if rows else ""
+    return access.name_of(email)
 
 
 def _first_name(email: str) -> str:
@@ -90,6 +89,9 @@ def exchange(code: str, verifier: str) -> dict:
                                                                              link["challenge"]):
         raise LinkError(400, BAD_LINK)
     email = link["user_email"]
+    who = access.person(email)  # may have changed since they clicked "Yes, connect"
+    if not who or not who.can("computer"):
+        raise LinkError(403, access.NO_ACCESS)
     device = office_pc.create_device(f"{_first_name(email)}'s PC ({link['pc']})", owner=email)
     return {"device_id": device["id"], "device_key": device["key"], "token": auth.make_token(email)[0],
             "email": email, "name": device["name"], "user_name": _full_name(email)}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ExternalLink, Link2, RefreshCw, Trash2, X } from "lucide-react";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
+import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
@@ -119,6 +120,8 @@ export default function DepartmentScore() {
   const [jobs, setJobs] = useState<JobFilter | null>(null);
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState("");
+  const me = useMe();
+  const companyWide = can(me, "fms", "edit") && seesAllDepartments(me);
 
   const load = useCallback(() => {
     api<Overview>(`/api/departments${week ? `?week=${week}` : ""}`)
@@ -167,9 +170,9 @@ export default function DepartmentScore() {
           </button>
         </div>
       )}
-      <button className={btnGhost} onClick={refresh} disabled={busy}>
+      {companyWide && <button className={btnGhost} onClick={refresh} disabled={busy}>
         <span className="inline-flex items-center gap-1.5"><RefreshCw size={14} className={busy ? "animate-spin" : ""} /> Update now</span>
-      </button>
+      </button>}
     </div>
   );
 
@@ -189,9 +192,9 @@ export default function DepartmentScore() {
         data && (
           <>
             <Summary data={data} lastFull={lastFull} onOpen={setOpen} />
-            <Section title="All departments" note="Open a card for each doer's score, each system, and to add systems.">
+            <Section title="All departments" note="Open a card for each doer's score and each system.">
               {data.departments.length === 0 && (
-                <p className="text-[14px] text-ink-2">No departments yet. Type a name below to add the first one.</p>
+                <p className="text-[14px] text-ink-2">No departments yet.{companyWide && " Type a name below to add the first one."}</p>
               )}
               <div className="grid gap-3 md:grid-cols-2">
                 {data.departments.map((c) => (
@@ -220,13 +223,13 @@ export default function DepartmentScore() {
                   </button>
                 ))}
               </div>
-              <div className="mt-4 flex max-w-md gap-2">
+              {companyWide && <div className="mt-4 flex max-w-md gap-2">
                 <input className={inputCls} placeholder="New department, e.g. Production" value={newName}
                   onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addDept()} />
                 <button className={btnPrimary} onClick={addDept} disabled={!newName.trim()}>Add</button>
-              </div>
+              </div>}
             </Section>
-            <SettingsBox settings={data.settings} onSaved={load} onError={setError} />
+            {companyWide && <SettingsBox settings={data.settings} onSaved={load} onError={setError} />}
           </>
         )
       )}
@@ -275,6 +278,8 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
 }) {
   const [d, setD] = useState<Detail | null>(null);
   const [adding, setAdding] = useState(false);
+  const me = useMe();
+  const edit = can(me, "fms", "edit");
 
   const load = useCallback(() => {
     api<Detail>(`/api/departments/${id}${week ? `?week=${week}` : ""}`).then(setD).catch((e) => onError(errText(e)));
@@ -303,7 +308,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
   return (
     <div>
       <button className="mb-4 inline-flex items-center gap-1 text-[14px] text-ink-2 hover:text-ink" onClick={onBack}>
-        <ArrowLeft size={15} /> Saare departments
+        <ArrowLeft size={15} /> All departments
       </button>
       <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface p-4 md:p-5">
         <div>
@@ -315,8 +320,8 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
           {d.late_now > 0 && (
             <button className={btnGhost} onClick={() => onJobs({ title: `${d.name}: late jobs`, dept: id, late: true })}>See {d.late_now} late jobs</button>
           )}
-          <button className={btnGhost} onClick={rename}>Rename</button>
-          <button className={btnGhost} onClick={remove}><Trash2 size={14} className="inline" /> Remove</button>
+          {edit && <button className={btnGhost} onClick={rename}>Rename</button>}
+          {edit && seesAllDepartments(me) && <button className={btnGhost} onClick={remove}><Trash2 size={14} className="inline" /> Remove</button>}
         </div>
       </div>
 
@@ -377,17 +382,17 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
                     </div>
                   )}
                 </div>
-                <button className="text-ink-3 hover:text-bad" aria-label={`Remove ${s.name}`} onClick={() => removeSystem(s)}><Trash2 size={15} /></button>
+                {edit && <button className="text-ink-3 hover:text-bad" aria-label={`Remove ${s.name}`} onClick={() => removeSystem(s)}><Trash2 size={15} /></button>}
               </div>
               {s.last_error && <p className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad">{s.last_error}</p>}
             </li>
           ))}
         </ul>
-        {adding ? (
+        {edit && (adding ? (
           <SystemForm deptId={id} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} />
         ) : (
           <button className={`${btnPrimary} mt-3`} onClick={() => setAdding(true)}>+ Add system</button>
-        )}
+        ))}
       </Section>
     </div>
   );

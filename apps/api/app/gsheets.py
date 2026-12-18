@@ -21,7 +21,7 @@ from pathlib import Path
 import psycopg
 import requests
 
-from . import auth, db, google_login, store
+from . import access, db, google_login, store
 from .errors import ToolInputError
 
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
@@ -175,10 +175,11 @@ def sql_rows(sql: str) -> tuple[list[str], list[list], bool]:
     sql = str(sql or "").strip().rstrip(";").strip()
     if not re.match(r"(?is)^(select|with)\b", sql) or ";" in sql:
         raise SheetError("A sheet can only run a single SELECT or WITH query.")
-    if auth.dept_sql_blocked(sql, google_login.CURRENT_USER.get() or ""):
-        raise SheetError(auth.DEPT_REFUSED)
+    level = access.sql_level(access.CURRENT.get())
+    if not level:
+        raise SheetError(access.NO_ACCESS)
     try:
-        return db.run_readonly(sql, ROW_LIMIT)
+        return db.run_readonly(sql, ROW_LIMIT, level)
     except PermissionError as e:
         raise SheetError(str(e)) from e
     except psycopg.Error as e:

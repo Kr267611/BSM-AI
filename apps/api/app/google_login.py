@@ -1,9 +1,10 @@
 """Sign in with Google, and each person's own Drive access for the agent.
 
 Flow (all on the API's domain, so the state cookie stays first-party):
-  /api/auth/google/start     -> Google consent (company domain only, Drive read-only)
+  /api/auth/google/start     -> Google consent
   /api/auth/google/callback  -> checks state + cookie, swaps the code for tokens,
-                                reads the email, stores the refresh token encrypted,
+                                reads the email, checks that this person is in the Access
+                                list, stores the refresh token encrypted,
                                 then sends the browser back to the web app with a
                                 signed login token in the URL fragment.
 
@@ -13,8 +14,6 @@ the agent can search and read what the person can already see, never change it.
 
 Settings:
   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   OAuth client (type "Web application")
-  ALLOWED_EMAIL_DOMAIN                     e.g. bhaskarsilkmills.in (comma list allowed)
-  ALLOWED_EMAILS                           extra single addresses that may sign in
   PUBLIC_WEB_URL                           where the web app lives (to send people back)
   PUBLIC_API_URL                           this API's public address (for the redirect URI)
 """
@@ -33,6 +32,7 @@ from urllib.parse import urlencode
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
+from . import access as people
 from . import auth, store
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -68,14 +68,6 @@ def client_secret() -> str:
     return os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
 
 
-def allowed_domains() -> list[str]:
-    return [d.strip().lower().lstrip("@") for d in os.getenv("ALLOWED_EMAIL_DOMAIN", "").split(",") if d.strip()]
-
-
-def allowed_emails() -> set[str]:
-    return {e.strip().lower() for e in os.getenv("ALLOWED_EMAILS", "").split(",") if e.strip()}
-
-
 def web_url() -> str:
     return (os.getenv("PUBLIC_WEB_URL", "").strip() or "http://localhost:3000").rstrip("/")
 
@@ -83,13 +75,6 @@ def web_url() -> str:
 def redirect_uri(request_base: str) -> str:
     base = os.getenv("PUBLIC_API_URL", "").strip() or request_base
     return base.rstrip("/") + "/api/auth/google/callback"
-
-
-def email_allowed(email: str) -> bool:
-    email = email.lower()
-    if email in allowed_emails():
-        return True
-    return email.rpartition("@")[2] in allowed_domains()
 
 
 # ---- encryption of stored refresh tokens ----------------------------------
@@ -152,9 +137,6 @@ def auth_url(request_base: str, state: str, consent: bool) -> str:
         "scope": SCOPES, "access_type": "offline", "include_granted_scopes": "true", "state": state,
         "prompt": "consent select_account" if consent else "select_account",
     }
-    domains = allowed_domains()
-    if len(domains) == 1 and not allowed_emails():
-        params["hd"] = domains[0]  # Google shows only company accounts
     return f"{AUTH_URL}?{urlencode(params)}"
 
 
@@ -176,8 +158,8 @@ def finish(code: str, request_base: str) -> dict:
     email = str(me.get("email", "")).lower()
     if not email or not me.get("email_verified"):
         raise GoogleError("This Google account has no verified email.")
-    if not email_allowed(email):
-        raise GoogleError(f"{email} is not allowed. Sign in with your company account.")
+    if not people.person(email):
+        raise GoogleError(f"{email} has not been added yet. Ask your admin.")
 
     granted = set(str(tok.get("scope", "")).split())
     existing = get_user(email)

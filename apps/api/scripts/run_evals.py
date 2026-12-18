@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import db, evals, rag, seed, store, tracing  # noqa: E402
+from app import access, db, departments, evals, rag, seed, store, tracing  # noqa: E402
 
 
 def main() -> int:
@@ -30,7 +30,10 @@ def main() -> int:
     tracing.init()
     evals.init()
     rag.init()
-    db.setup_reader_role()
+    departments.init()
+    access.init()
+    db.setup_sql_logins()
+    departments.refresh_grants()
 
     ids = [i.strip() for i in args.only.split(",") if i.strip()] or None
 

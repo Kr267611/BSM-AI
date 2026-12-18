@@ -38,8 +38,8 @@ services:
         sync: false            # Sign in with Google (docs/DEPLOY.md section 5)
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: ALLOWED_EMAIL_DOMAIN
-        value: bhaskarsilkmills.in
+      - key: ADMIN_EMAILS
+        sync: false            # admins' Google emails, comma separated; they add everyone else on the Access page
       - key: PUBLIC_API_URL
         sync: false            # this service's URL, e.g. https://bsm-ai.onrender.com
       - key: PUBLIC_WEB_URL

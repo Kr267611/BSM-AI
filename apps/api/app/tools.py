@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import attached_sheets, auth, chrome_link, db, drive_edit, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
+from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_chat, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -44,23 +44,21 @@ class Tool:
         return await asyncio.to_thread(self.run, args)
 
 
-def dept_allowed() -> bool:
-    """Department scores (warehouse.dept_*) are for admins only, in chat as on the page."""
-    return auth.is_admin(google_login.CURRENT_USER.get() or "")
-
-
-def _dept_guard(sql: str) -> None:
-    if auth.dept_sql_blocked(sql, google_login.CURRENT_USER.get() or ""):
-        raise ToolInputError(auth.DEPT_REFUSED)
+def _sql_level() -> str:
+    level = access.sql_level(access.CURRENT.get())
+    if not level:
+        raise ToolInputError(access.NO_ACCESS)
+    return level
 
 
 def sql_list_tables(_: dict) -> dict:
+    level = _sql_level()
     tables = db.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = %s "
                      "AND table_type = 'BASE TABLE' ORDER BY table_name", (db.WAREHOUSE,))
     out = []
     for t in tables:
         name = t["table_name"]
-        if name.startswith("dept_") and not dept_allowed():
+        if name in db.CLOSED and level != "full":
             continue
         count = db.rows(psql.SQL("SELECT COUNT(*) AS n FROM {}.{}").format(
             psql.Identifier(db.WAREHOUSE), psql.Identifier(name)))[0]["n"]
@@ -72,12 +70,14 @@ def sql_describe(args: dict) -> dict:
     table = str(args.get("table", ""))
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
         raise ToolInputError("a table name may contain only letters, numbers and _")
-    _dept_guard(table)
+    level = _sql_level()
+    if table in db.CLOSED and level != "full":
+        raise ToolInputError(db.NO_TABLE_ACCESS)
     cols = db.rows("SELECT column_name, data_type FROM information_schema.columns "
                    "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position", (db.WAREHOUSE, table))
     if not cols:
         raise ToolInputError(f"table '{table}' not found. Check the names with sql_list_tables.")
-    _, sample, _ = db.run_readonly(f'SELECT * FROM "{table}" LIMIT 3', 3)
+    _, sample, _ = db.run_readonly(f'SELECT * FROM "{table}" LIMIT 3', 3, level)
     return {"table": table, "columns": [{"name": c["column_name"], "type": c["data_type"]} for c in cols],
             "sample_rows": sample}
 
@@ -88,10 +88,10 @@ def sql_query(args: dict) -> dict:
         raise ToolInputError("Only SELECT or WITH queries can run (read-only).")
     if ";" in sql:
         raise ToolInputError("Send one query at a time.")
-    _dept_guard(sql)
+    level = _sql_level()
     started = time.perf_counter()
     try:
-        cols, data, truncated = db.run_readonly(sql, SQL_ROW_LIMIT)
+        cols, data, truncated = db.run_readonly(sql, SQL_ROW_LIMIT, level)
     except PermissionError as e:
         raise ToolInputError(str(e)) from e
     except psycopg.Error as e:
@@ -127,8 +127,9 @@ def wa_send(args: dict) -> dict:
 def skill_read(args: dict) -> dict:
     sid = str(args.get("skill", "")).strip()
     sk = store.get_skill(sid)
-    if not sk:
-        names = ", ".join(s["id"] for s in store.skills()) or "none"
+    who = access.CURRENT.get()
+    if not sk or not departments.skill_open_to(who, sid):
+        names = ", ".join(s["id"] for s in store.skills() if departments.skill_open_to(who, s["id"])) or "none"
         raise ToolInputError(f"Skill '{sid}' not found. Available skills: {names}")
     return {"skill": sk["id"], "name": sk["name"], "text": sk["content"]}
 
@@ -364,17 +365,59 @@ DRIVE_EDIT_TOOLS: dict[str, Tool] = {
 }
 
 
+FMS_TOOLS = {"fms_scores": Tool(ToolSpec("fms_scores", fms_chat.DESCRIPTION, fms_chat.SCHEMA), fms_chat.fms_scores, plugin=None)}
+
+
+def module_for(tool: Tool) -> tuple[str, str] | None:
+    """The module and level a chat tool needs. None: part of chat itself (own Drive reading, a new sheet in it, skills)."""
+    if tool.spec.name in FMS_TOOLS:
+        return "fms", access.VIEW
+    if not tool.plugin:
+        return None
+    if tool.plugin == "drive_edit":
+        return "drive_changes", access.EDIT
+    if tool.plugin in ("chrome", office_pc.PERSONAL):
+        return tool.plugin, access.VIEW
+    return "company_data", access.VIEW
+
+
+def refusal(tool: Tool, args: dict, who: access.Person | None) -> str | None:
+    """Why this person may not run this call right now, or None. Asked before every call, not once per chat."""
+    need = module_for(tool)
+    if not who or (need and not who.can(*need)):
+        return LOST_ACCESS
+    if tool.plugin == f"mcp_{sheet_edit.SERVER}" and departments.sheet_closed_to(who, _shared_sheet(args)):
+        return FMS_SHEET_CLOSED
+    return None
+
+
+LOST_ACCESS = "This person has no access to this (any more). Tell them to ask their admin."
+FMS_SHEET_CLOSED = sheet_edit.FMS_SHEET_CLOSED
+
+
+def _shared_sheet(args: dict) -> str:
+    """The Google file id a shared-folder tool is about to open."""
+    if args.get("plan_id"):
+        plan = store.rows("SELECT spreadsheet_id FROM sheet_plans WHERE plan_id=%s", (str(args["plan_id"]),))
+        return plan[0]["spreadsheet_id"] if plan else ""
+    raw = str(args.get("spreadsheet_id") or args.get("file_id") or "").strip()
+    m = re.search(r"/d/([A-Za-z0-9_-]+)", raw)
+    return m[1] if m else raw
+
+
 def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> list[Tool]:
-    """Tools of enabled plugins; `plugins` (a bot's list) narrows it further.
+    """Tools of enabled plugins that this person (access.CURRENT) may use; `plugins` (a bot's list) narrows it further.
     A person signed in with Google also gets read-only tools for their own Drive."""
+    who = access.CURRENT.get()
     enabled = {r["id"] for r in store.rows("SELECT id FROM plugins WHERE enabled=1")}
     if plugins is not None:
         enabled &= set(plugins)
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = [*MYDRIVE_TOOLS.values(), *DRIVE_EDIT_TOOLS.values()] if has_drive else []
-    return [t for t in [*TOOLS.values(), *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
+    fms = list(FMS_TOOLS.values()) if fms_chat.offered(who) else []
+    return [t for t in [*TOOLS.values(), *fms, *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
                              *office_pc.agent_tools(user_email), *chrome_link.agent_tools(user_email)]
-            if t.plugin is None or t.plugin in enabled]
+            if (t.plugin is None or t.plugin in enabled) and ((need := module_for(t)) is None or who.can(*need))]
 
 
 def for_model(result: dict) -> str:

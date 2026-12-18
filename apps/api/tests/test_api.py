@@ -101,7 +101,7 @@ def test_google_login_replaces_unreadable_drive_token(client, fake_google, monke
 
 def test_outside_email_refused(client, fake_google):
     fake_google["email"] = "someone@gmail.com"
-    assert "not allowed" in google_login_flow(client).get("error", [""])[0]
+    assert "has not been added" in google_login_flow(client).get("error", [""])[0]
 
 
 def test_tampered_state_refused(client, fake_google):
@@ -307,7 +307,7 @@ def test_admin_sees_all_changes(client, fake_google, monkeypatch):
     frag = google_login_flow(client)
     H = {"authorization": f"Bearer {frag['token'][0]}"}
     _sheet_change(monkeypatch, "someone@bhaskarsilkmills.in")
-    monkeypatch.setattr(auth, "is_admin", lambda user: user == EMAIL)
+    monkeypatch.setenv("ADMIN_EMAILS", EMAIL)
     rows = client.get("/api/sheet-changes", headers=H).json()
     assert "someone@bhaskarsilkmills.in" in {r["user_email"] for r in rows}
     _forget_sheet("someone@bhaskarsilkmills.in")

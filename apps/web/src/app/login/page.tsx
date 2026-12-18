@@ -82,7 +82,9 @@ function LoginForm() {
       </div>
       <h1 className="mt-8 text-[26px] leading-tight font-semibold tracking-[-0.015em]">Business agent for Bhaskar Silk Mills</h1>
       <p className="mt-2 text-[15px] text-ink-2">
-        {google ? "Sign in with your company Google account. BSM AI can then read the sheets and files you can open in Drive." : "Enter your name and the company password."}
+        {google
+          ? "Sign in with the Google account your admin added. You type your password only on Google's own page; BSM AI never sees it."
+          : "Enter your name and the setup password."}
       </p>
 
       {googleError && (
@@ -107,13 +109,12 @@ function LoginForm() {
             <GoogleMark />
             Sign in with Google
           </a>
-          {config?.domain && <p className="mt-2 text-center text-[12.5px] text-ink-3">Only @{config.domain} accounts</p>}
         </>
       )}
 
       {google && password_ && (
         <details className="mt-7 text-[14px] text-ink-2">
-          <summary className="cursor-pointer select-none hover:text-ink">Use the company password instead</summary>
+          <summary className="cursor-pointer select-none hover:text-ink">Use the setup password instead</summary>
           <PasswordForm {...{ name, setName, password, setPassword, error, busy, submit }} />
         </details>
       )}

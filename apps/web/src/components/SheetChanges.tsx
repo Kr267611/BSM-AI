@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { can, useMe } from "@/lib/access";
 import { Undo2 } from "lucide-react";
 import { undoDrivePlan, undoSheetPlan } from "@/lib/api";
 import type { Turn } from "@/lib/turns";
 
 /** Undo for a sheet edit or a Drive file change, by plan id. Shows the result in place. */
 export function UndoPlanButton({ planId, done = false, drive = false }: { planId: string; done?: boolean; drive?: boolean }) {
+  const edit = can(useMe(), "drive_changes", "edit");
   const [state, setState] = useState<"idle" | "busy" | "done">(done ? "done" : "idle");
   const [note, setNote] = useState("");
 
@@ -28,6 +30,7 @@ export function UndoPlanButton({ planId, done = false, drive = false }: { planId
     }
   }
 
+  if (!edit) return done ? <span className="text-[12.5px] text-ink-3">Undone</span> : null;
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <button

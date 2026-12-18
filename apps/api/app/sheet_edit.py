@@ -173,6 +173,9 @@ def _rows_line(cells: list[dict]) -> str:
 
 # ---- preview ----------------------------------------------------------------
 
+FMS_SHEET_CLOSED = "This is an FMS sheet of a department this person has no access to. Tell them to ask their admin."
+
+
 async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "shared") -> dict:
     """source: "shared" (company folder, service account) or "mine" (the person's own Drive)."""
     run = RUN.get()
@@ -198,6 +201,9 @@ async def preview(args: dict, io: SheetIO, user_email: str = "", source: str = "
     if len(found) > 1:
         return need("sheet_ambiguous", [f["name"] for f in found], ["Several sheets have this name"])
     sheet = found[0]
+    from . import access, departments  # here: departments reads sheets through modules that import this one
+    if source == "shared" and await asyncio.to_thread(departments.sheet_closed_to, access.CURRENT.get(), sheet["id"]):
+        return {"status": "not_allowed", "message": FMS_SHEET_CLOSED, "steps": [FMS_SHEET_CLOSED]}
 
     tabs = [t["tab"] for t in await io.tabs(sheet["id"])]
     want = str(args.get("tab") or "").strip()
