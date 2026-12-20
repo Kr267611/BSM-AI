@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_chat, google_login, gsheets, mcp_hub, mydrive, office_pc, rag, sheet_edit, store
+from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_chat, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -371,6 +371,24 @@ DRIVE_EDIT_TOOLS: dict[str, Tool] = {
 }
 
 
+# The person's own memory: part of chat itself, no card (it changes nothing outside the app, shows in the chat at
+# once, and Forget undoes it). Offered only when the chat has a signed-in email.
+MEMORY_TOOLS: dict[str, Tool] = {
+    "memory_save": Tool(ToolSpec(
+        "memory_save",
+        "User ki apni memory mein ek chhoti line save karo (sirf jo user ne khud bola: pasand, kaam, department). "
+        "Har agli chat mein ye yaad rahegi.",
+        {"type": "object", "properties": {"text": {"type": "string", "description": "Ek baat, ek line, 300 akshar tak"}},
+         "required": ["text"], "additionalProperties": False}),
+        lambda a: personal_memory.save(_me(), str(a.get("text") or ""), gsheets.CONVERSATION.get()), plugin=None),
+    "memory_forget": Tool(ToolSpec(
+        "memory_forget",
+        "User ki memory se ek line hatao (id system prompt ki list mein [ ] ke andar hai).",
+        {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}),
+        lambda a: {"status": "forgotten" if personal_memory.forget(_me(), str(a.get("id") or "")) else "missing"},
+        plugin=None),
+}
+
 FMS_TOOLS = {"fms_scores": Tool(ToolSpec("fms_scores", fms_chat.DESCRIPTION, fms_chat.SCHEMA), fms_chat.fms_scores, plugin=None)}
 
 
@@ -421,7 +439,8 @@ def enabled_tools(plugins: list[str] | None = None, user_email: str = "") -> lis
     has_drive = mydrive.FAKE.get() is not None or (user_email and google_login.drive_connected(user_email))
     own = [*MYDRIVE_TOOLS.values(), *DRIVE_EDIT_TOOLS.values()] if has_drive else []
     fms = list(FMS_TOOLS.values()) if fms_chat.offered(who) else []
-    return [t for t in [*TOOLS.values(), *fms, *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
+    memory = list(MEMORY_TOOLS.values()) if user_email else []
+    return [t for t in [*TOOLS.values(), *fms, *memory, *own, *SHEET_TOOLS.values(), *ATTACHED_TOOLS.values(), *mcp_hub.agent_tools(),
                              *office_pc.agent_tools(user_email), *chrome_link.agent_tools(user_email)]
             if (t.plugin is None or t.plugin in enabled) and ((need := module_for(t)) is None or who.can(*need))]
 

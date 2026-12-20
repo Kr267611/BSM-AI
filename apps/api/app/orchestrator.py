@@ -16,7 +16,7 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import access, attached_sheets, catalog, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, router, sheet_edit, store, tools
+from . import access, attached_sheets, catalog, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, personal_memory, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
                      SCREEN_MODEL)
@@ -77,7 +77,7 @@ def _data_section() -> str:
     return f"{DATA_DICTIONARY}\n\n{sheets}" + ("" if level == "full" else f"\n\n{limited}")
 
 
-def system_prompt(bot: dict | None = None, user_name: str = "", own_drive: bool = False) -> str:
+def system_prompt(bot: dict | None = None, user_name: str = "", own_drive: bool = False, user_email: str = "") -> str:
     bot = bot or store.get_bot(None)
     memory = "\n".join(f"- {m}" for m in store.memory_texts()) or "- (kuch nahi)"
     verified = "\n".join(f"- Q: {v['question']}\n  SQL: {v['sql']}" for v in store.verified_queries()
@@ -113,9 +113,9 @@ Business rules:
 
 {_data_section()}
 {_own_drive_section(own_drive)}{_skills_section(bot)}{_bot_section(bot)}{_user_section(user_name)}
-User ki yaad rakhi hui baatein:
+Company ki yaad rakhi baatein (sab ke liye):
 {memory}
-
+{personal_memory.prompt_section(user_email)}
 Verified queries (pehle inse milta-julta dekho):
 {verified}
 
@@ -166,6 +166,31 @@ def _bot_section(bot: dict) -> str:
     if not bot.get("instructions"):
         return ""
     return f"\nTum abhi '{bot['name']}' ho. Is bot ke instructions:\n{bot['instructions']}\n"
+
+
+RESTORE_MESSAGES = 20
+
+
+def _restore_history(conv_id: str) -> list[dict]:
+    """The chat so far, from its saved messages, for a chat this server does not hold: the last RESTORE_MESSAGES
+    question/answer texts (tool steps are not kept). The newest saved message is the question being asked now
+    (saved before the run starts), so it is left out. Starts with a question and alternates, as every model needs."""
+    saved = store.rows("SELECT role, content FROM messages WHERE conversation_id=%s ORDER BY created_at, id", (conv_id,))
+    if saved and saved[-1]["role"] == "user":
+        saved = saved[:-1]
+    out: list[dict] = []
+    for m in saved:
+        text = m["content"] or ""
+        if m["role"] == "user":
+            if out and out[-1]["role"] == "user":
+                out.pop()  # that question has no saved answer (it crashed): keep the later one
+            out.append({"role": "user", "content": text})
+        elif m["role"] == "assistant" and out and out[-1]["role"] == "user":
+            out.append({"role": "assistant", "text": text, "tool_calls": [], "raw": None})
+    if out and out[-1]["role"] == "user":
+        out.pop()
+    out = out[-RESTORE_MESSAGES:]
+    return out[1:] if out and out[0]["role"] != "user" else out
 
 
 def _auto_ok(tool, args: dict) -> bool:
@@ -257,11 +282,13 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
            "model": model["id"], "model_label": model["label"], "provider": model["provider"], "reason": reason,
            "router_seconds": route.get("seconds"), "bot": bot["id"], "bot_name": bot["name"]}
 
-    history = HISTORY.setdefault(conv_id, [])
+    if conv_id not in HISTORY:  # a restart, or another server: pick the chat up from its saved messages
+        HISTORY[conv_id] = await asyncio.to_thread(_restore_history, conv_id)
+    history = HISTORY[conv_id]
     history.append({"role": "user", "content": user_text})
     active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
     by_name = {t.spec.name: t for t in active_tools}
-    base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools))
+    base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools), user_email)
     base_system += await attached_sheets.prompt_section(sheets, user_email)
     if any(t.plugin == "chrome" for t in active_tools):
         base_system += chrome_link.tab_prompt(chrome)

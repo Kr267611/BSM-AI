@@ -35,6 +35,8 @@ RULES: list[tuple[str, str, str]] = [
     (READ, "/api/memory", "memory:view"),
     (WRITE, "/api/memory*", "memory:edit"),
     (WRITE, "/api/verified-queries*", "memory:edit"),
+    (READ, "/api/my-memory", "chat:view"),  # each person's own lines only (checked in the route)
+    (WRITE, "/api/my-memory*", "chat:view"),
     (READ, "/api/bots", "chat:view|bots:view"),
     (WRITE, "/api/bots*", "bots:edit"),
     (READ, "/api/skills", "skills:view|fms:view"),

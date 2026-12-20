@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import access, access_rules, attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -48,6 +48,7 @@ async def lifespan(_: FastAPI):
     seed.build()
     store.init()
     access.init()
+    personal_memory.init()
     departments.init()
     office_pc.init()
     pc_link.init()
@@ -751,6 +752,35 @@ def add_memory(body: TextIn):
 @app.delete("/api/memory/{mem_id}")
 def delete_memory(mem_id: str):
     store.execute("DELETE FROM memory WHERE id=%s", (mem_id,))
+    return {"ok": True}
+
+
+# ---- the person's own memory (Your memory page; the AI saves with memory_save) ---------------
+
+def _own_email(request: Request) -> str:
+    email = _user(request)
+    if not email:
+        raise HTTPException(400, personal_memory.NO_EMAIL)
+    return email
+
+
+@app.get("/api/my-memory")
+def my_memory(request: Request):
+    return {"lines": personal_memory.lines(_user(request))}
+
+
+@app.post("/api/my-memory")
+def add_my_memory(body: TextIn, request: Request):
+    try:
+        return personal_memory.save(_own_email(request), body.text)
+    except ToolInputError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/my-memory/{mem_id}")
+def forget_my_memory(mem_id: str, request: Request):
+    if not personal_memory.forget(_own_email(request), mem_id):
+        raise HTTPException(404, "This line is not in your memory.")
     return {"ok": True}
 
 
