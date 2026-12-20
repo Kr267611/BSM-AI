@@ -30,7 +30,9 @@ It installs the same way in Microsoft Edge from `edge://extensions`.
   own "BSM AI" tab.
 - The address of an open banking, payment or account page is never sent to BSM AI.
 - Every request needs an approval card first (plan + sites); every Send/Submit/Pay/Delete/Save needs a separate card.
-- It never types into password, OTP, PIN or card number fields.
+- It never types into password, OTP, PIN or card number fields, or into a box from another site inside the page.
+- It types like a real keyboard (Google Sheets and Docs ignore anything else), through Chrome's debugger on its own
+  tab only. Chrome shows "BSM AI started debugging this browser" while it types; **Cancel** on that bar stops BSM AI.
 - It does not work on the BSM AI site, Google account pages, or banking and payment sites.
 - The blue bar at the top of the page, or **Stop** in the panel, stops it at once.
 

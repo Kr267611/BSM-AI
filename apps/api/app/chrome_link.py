@@ -388,7 +388,9 @@ async def _click(args):
 
 
 async def _type(args):
-    return await _call_in_session("type", {"ref": _ref(args), "text": str(args.get("text") or "")[:5000],
+    # No ref: type where the cursor already is (the selected cell in Google Sheets has no ref of its own).
+    ref = _ref(args) if str(args.get("ref") or "").strip() else ""
+    return await _call_in_session("type", {"ref": ref, "text": str(args.get("text") or "")[:5000],
                                            "clear": bool(args.get("clear"))})
 
 
@@ -464,8 +466,11 @@ def agent_tools(email: str) -> list:
          "sirf milte elements.", _obj({"query": {"type": "string"}}), _read, False, None),
         ("chrome_click", "Element pe click (link, tab, filter, 'aage'). Send/Submit/Pay/Delete/Save jaise button ke "
          "liye chrome_final_click.", _obj({"ref": REF}, ("ref",)), _click, False, None),
-        ("chrome_type", "Field mein text likho (password/OTP/card field mana hai). clear=true pehle khaali karta hai.",
-         _obj({"ref": REF, "text": {"type": "string"}, "clear": {"type": "boolean"}}, ("ref", "text")), _type, False, None),
+        ("chrome_type", "Field mein text likho, asli keyboard ki tarah (password/OTP/card field mana hai). clear=true pehle "
+         "khaali karta hai. 'ref' na do to jahan cursor hai wahan likhta hai: Google Sheets mein chuna hua cell (uska ref "
+         "nahi hota). Sheets: likho, phir chrome_key Tab (cell save, agla column) ya arrow se agla cell; nayi row ke "
+         "liye ArrowDown aur ArrowLeft.",
+         _obj({"ref": REF, "text": {"type": "string"}, "clear": {"type": "boolean"}}, ("text",)), _type, False, None),
         ("chrome_select", "Dropdown mein option chuno (option ka text ya value).",
          _obj({"ref": REF, "value": {"type": "string"}}, ("ref", "value")), _select, False, None),
         ("chrome_scroll", "Page scroll: up, down, top, bottom.", _obj({"direction": {"type": "string"}}), _scroll, False, None),

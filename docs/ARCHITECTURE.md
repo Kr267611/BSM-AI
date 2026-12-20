@@ -357,7 +357,9 @@ Nothing connects *to* the device, so no ports are opened.
   it back only to `chrome-extension://oagfbncmihdlcaafmlibdjljbfcoaaej` (`src/lib/extension.ts`); the ID is
   fixed by the public `key` in `manifest.json` (a web test checks they match). Tools: `chrome_start` (needs approval: plan + sites),
   `chrome_open/read/click/type/select/scroll/key/screenshot`, `chrome_final_click` (approval before
-  Send/Submit/Pay/Delete/Save). After changing it, run `node make-zip.js` so the website's download zip is
+  Send/Submit/Pay/Delete/Save). Typing and keys are real key presses through `chrome.debugger` (Input commands on
+  the session tab only, after the page script checked the field): Google Sheets and Docs ignore script-made keys.
+  `chrome_type` without a ref types where the cursor is (the selected Sheets cell). After changing it, run `node make-zip.js` so the website's download zip is
   rebuilt (CI checks the zip is current).
 - **PC connector** (`apps/pc_connector`, Python): read folders listed in `config.toml`, run tasks listed there
   (with approval), and screen control through Claude's computer-use toolset (one approval per question).

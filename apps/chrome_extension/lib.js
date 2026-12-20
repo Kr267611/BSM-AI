@@ -131,8 +131,63 @@
     return { error: data.error ? clip(data.error, 200) : PAIR_FAILED };
   }
 
+  // ---- real key presses (sent through Chrome's debugger) -----------------------------------------------------
+  // Google Sheets, Docs and similar apps ignore keys a page script makes, so BSM AI types like a keyboard does.
+
+  // An English (US) keyboard: character -> [code, key code, needs Shift].
+  const KEYS = {};
+  for (const c of "abcdefghijklmnopqrstuvwxyz") {
+    KEYS[c] = ["Key" + c.toUpperCase(), c.toUpperCase().charCodeAt(0), false];
+    KEYS[c.toUpperCase()] = ["Key" + c.toUpperCase(), c.toUpperCase().charCodeAt(0), true];
+  }
+  for (const [plain, shifted, code, vk] of [
+    ["1", "!", "Digit1", 49], ["2", "@", "Digit2", 50], ["3", "#", "Digit3", 51], ["4", "$", "Digit4", 52],
+    ["5", "%", "Digit5", 53], ["6", "^", "Digit6", 54], ["7", "&", "Digit7", 55], ["8", "*", "Digit8", 56],
+    ["9", "(", "Digit9", 57], ["0", ")", "Digit0", 48], [";", ":", "Semicolon", 186], ["=", "+", "Equal", 187],
+    [",", "<", "Comma", 188], ["-", "_", "Minus", 189], [".", ">", "Period", 190], ["/", "?", "Slash", 191],
+    ["`", "~", "Backquote", 192], ["[", "{", "BracketLeft", 219], ["\\", "|", "Backslash", 220],
+    ["]", "}", "BracketRight", 221], ["'", "\"", "Quote", 222],
+  ]) {
+    KEYS[plain] = [code, vk, false];
+    KEYS[shifted] = [code, vk, true];
+  }
+  KEYS[" "] = ["Space", 32, false];
+
+  function keyEvent(type, key, code, vk, shift, text) {
+    const params = { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+    if (text !== undefined) Object.assign(params, { text, unmodifiedText: text });
+    params.modifiers = shift ? 8 : 0;
+    return { method: "Input.dispatchKeyEvent", params };
+  }
+
+  // The debugger commands that type `text`. A new line is inserted as text, never as Enter (Enter can send a form).
+  function keyStrokes(text) {
+    const out = [];
+    for (const ch of String(text || "")) {
+      const k = KEYS[ch];
+      if (k) {
+        out.push(keyEvent("keyDown", ch, k[0], k[1], k[2], ch), keyEvent("keyUp", ch, k[0], k[1], k[2]));
+      } else {
+        const last = out[out.length - 1];
+        if (last && last.method === "Input.insertText") last.params.text += ch;
+        else out.push({ method: "Input.insertText", params: { text: ch } });
+      }
+    }
+    return out;
+  }
+
+  const PRESS = { Enter: 13, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+
+  // The debugger commands that press one named key, or null for a key BSM AI does not press this way.
+  function keyPress(name) {
+    const vk = PRESS[name];
+    if (!vk) return null;
+    const down = name === "Enter" ? keyEvent("keyDown", name, name, vk, false, "\r") : keyEvent("rawKeyDown", name, name, vk, false);
+    return [down, keyEvent("keyUp", name, name, vk, false)];
+  }
+
   const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens, serverSays,
-    tabInfo, sameAddress, needsPairing, pairAnswer, PAIR_FAILED };
+    tabInfo, sameAddress, needsPairing, pairAnswer, PAIR_FAILED, keyStrokes, keyPress };
   if (typeof module !== "undefined" && module.exports) module.exports = lib;
   root.BSM_LIB = lib;
 })(typeof globalThis !== "undefined" ? globalThis : this);

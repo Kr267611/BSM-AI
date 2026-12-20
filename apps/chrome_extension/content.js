@@ -111,25 +111,52 @@
     return { ok: true, clicked: nameOf(el) };
   }
 
-  function setValue(el, value) {
-    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+  // The element that has the cursor, looked for inside frames of the same site (Google Docs types in one).
+  // A frame from another site (a payment form, say) cannot be checked, so BSM AI does not type there.
+  function focused() {
+    let el = document.activeElement;
+    while (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
+      let inner = null;
+      try { inner = el.contentDocument; } catch (e) { inner = null; }
+      if (!inner) throw new Error("The cursor is in a box from another site, which BSM AI cannot check. Give the field's ref from chrome_read.");
+      el = inner.activeElement;
+    }
+    return el;
   }
 
+  const NOT_TEXT = ["checkbox", "radio", "submit", "button", "reset", "file", "image", "range", "color", "hidden"];
+
+  function takesText(el) {
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
+    return el.tagName === "INPUT" && !NOT_TEXT.includes(String(el.type || "").toLowerCase());
+  }
+
+  // Gets a field ready for typing: checks it and puts the cursor in it. The background then presses the keys through
+  // Chrome's debugger, like a real keyboard (Google Sheets and Docs ignore keys a page script makes).
+  // No ref: the field that already has the cursor, such as the selected cell in Google Sheets.
   function type(args) {
-    const el = element(args.ref);
+    const el = args.ref ? element(args.ref) : focused();
+    if (!takesText(el))
+      throw new Error(args.ref ? "Cannot type in this element."
+        : "No text box has the cursor. Give the field's ref from chrome_read, or select the cell or box first.");
     if (L.isSecretField(field(el)))
       throw new Error("This is a password/OTP/PIN/card field: BSM AI never types in it. The user must fill it in.");
-    el.focus();
+    if (args.ref) el.focus();
+    const doc = el.ownerDocument;
     if (el.isContentEditable) {
-      if (args.clear) document.execCommand("selectAll", false);
-      document.execCommand("insertText", false, String(args.text));
-    } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
-      setValue(el, (args.clear ? "" : el.value) + String(args.text));
-    } else {
-      throw new Error("Cannot type in this element.");
+      if (args.ref || args.clear) {
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        if (!args.clear) range.collapse(false); // the cursor at the end
+        const sel = doc.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } else if (args.clear) {
+      el.select();
+    } else if (args.ref) {
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* number and email boxes */ }
     }
     return { ok: true };
   }
@@ -155,19 +182,15 @@
     return { ok: true };
   }
 
+  // Checks a key press; the background then presses it through Chrome's debugger. PageUp/PageDown just scroll.
   function key(args) {
-    const el = document.activeElement || document.body;
+    if (args.key === "PageDown" || args.key === "PageUp")
+      return { ...scroll({ direction: args.key === "PageUp" ? "up" : "down" }), scrolled: true };
     if (args.key === "Enter") {
-      if (!L.isSearchField(field(el)))
+      const el = focused();
+      if (!el || !L.isSearchField(field(el)))
         throw new Error("Enter only in search boxes. To submit a form, press its button with chrome_final_click.");
-      for (const t of ["keydown", "keypress", "keyup"])
-        el.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
-      const form = el.form || el.closest?.("form");
-      if (form) form.requestSubmit ? form.requestSubmit() : form.submit();
-      return { ok: true };
     }
-    if (args.key === "PageDown" || args.key === "PageUp") return scroll({ direction: args.key === "PageUp" ? "up" : "down" });
-    for (const t of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(t, { key: args.key, bubbles: true }));
     return { ok: true };
   }
 

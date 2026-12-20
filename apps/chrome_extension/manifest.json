@@ -10,7 +10,8 @@
     "scripting",
     "storage",
     "alarms",
-    "sidePanel"
+    "sidePanel",
+    "debugger"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -145,6 +145,52 @@ async function inPage(cmd, args) {
   return out.result;
 }
 
+// ---- real key presses ------------------------------------------------------------------
+// Google Sheets, Docs and many web apps ignore keys a page script makes, so BSM AI presses keys through Chrome's
+// debugger, like a keyboard. Only on the session tab, only Input commands, and only after inPage() has checked the
+// page and the field. Chrome shows its own "debugging this browser" bar meanwhile; its Cancel stops BSM AI.
+let debugTab = null;
+let debugIdle = null;
+const DEBUG_IDLE_MS = 30000;
+
+async function press(commands) {
+  const tab = await sessionTab();
+  await checkPage(tab);
+  const target = { tabId: tab.id };
+  if (debugTab !== tab.id) {
+    await letGo();
+    try {
+      await chrome.debugger.attach(target, "1.3");
+    } catch (e) {
+      if (!/already attached/i.test(String(e && e.message))) throw new Error("Chrome did not let BSM AI type in this tab: " + (e && e.message));
+    }
+    debugTab = tab.id;
+    await chrome.debugger.sendCommand(target, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+  }
+  clearTimeout(debugIdle);
+  try {
+    for (const c of commands) await chrome.debugger.sendCommand(target, c.method, c.params);
+  } catch (e) {
+    debugTab = null;
+    throw new Error("Typing stopped: " + (e && e.message ? e.message : e) + " (another debugger or DevTools may be using this tab).");
+  } finally {
+    debugIdle = setTimeout(letGo, DEBUG_IDLE_MS);
+  }
+}
+
+async function letGo() {
+  clearTimeout(debugIdle);
+  if (debugTab == null) return;
+  const tabId = debugTab;
+  debugTab = null;
+  await chrome.debugger.detach({ tabId }).catch(() => {});
+}
+
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId === debugTab) debugTab = null;
+  if (reason === "canceled_by_user") stop(true); // Cancel on Chrome's debugging bar
+});
+
 async function afterAction(result) {
   const tab = await sessionTab();
   await new Promise((r) => setTimeout(r, 600)); // a click may start loading a page
@@ -200,6 +246,7 @@ async function stop(tellServer) {
   if (!s) return;
   s.stopped = true;
   await saveSession();
+  await letGo();
   if (s.tabId) chrome.tabs.sendMessage(s.tabId, { from: "bsm-background", cmd: "bar", args: { on: false } }).catch(() => {});
   if (tellServer && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "stopped", session: s.id }));
 }
@@ -229,10 +276,22 @@ async function run(tool, args) {
     case "read": return inPage("read", { query: args.query || "" });
     case "click": return afterAction(await inPage("click", { ref: args.ref }));
     case "final_click": return afterAction(await inPage("final_click", { ref: args.ref, button_text: args.button_text }));
-    case "type": return inPage("type", { ref: args.ref, text: args.text, clear: !!args.clear });
+    case "type": {
+      await inPage("type", { ref: args.ref || "", clear: !!args.clear });
+      await press(L.keyStrokes(String(args.text || "")));
+      return { ok: true };
+    }
     case "select": return inPage("select", { ref: args.ref, value: args.value });
     case "scroll": return inPage("scroll", { direction: args.direction });
-    case "key": return afterAction(await inPage("key", { key: args.key }));
+    case "key": {
+      const keys = L.keyPress(String(args.key || ""));
+      const checked = await inPage("key", { key: args.key });
+      if (!checked.scrolled) {
+        if (!keys) throw new Error("BSM AI does not press this key.");
+        await press(keys);
+      }
+      return afterAction(checked);
+    }
     case "screenshot": return screenshot();
     case "stop": await stop(false); return { ok: true };
     default: throw new Error("Unknown action: " + tool);

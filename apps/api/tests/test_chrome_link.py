@@ -163,6 +163,27 @@ def test_tools_only_for_owner():
     assert not by["chrome_click"].needs_approval
 
 
+def test_type_without_ref_types_where_the_cursor_is(monkeypatch):
+    """Google Sheets: the selected cell has the cursor, and no ref of its own."""
+    sent = []
+
+    async def fake(tool, args):
+        sent.append((tool, args))
+        return {"ok": True}
+
+    monkeypatch.setattr(chrome_link, "_call_in_session", fake)
+    asyncio.run(chrome_link._type({"text": "Qty 12"}))
+    asyncio.run(chrome_link._type({"ref": "e7", "text": "Ram", "clear": True}))
+    assert sent == [("type", {"ref": "", "text": "Qty 12", "clear": False}),
+                    ("type", {"ref": "e7", "text": "Ram", "clear": True})]
+    with pytest.raises(ToolInputError):
+        asyncio.run(chrome_link._type({"ref": "x1", "text": "a"}))
+    online(USER)
+    spec = next(t.spec for t in chrome_link.agent_tools(USER) if t.spec.name == "chrome_type")
+    assert spec.input_schema["required"] == ["text"]
+    assert "Sheets" in spec.description
+
+
 def test_chrome_off_by_default_and_switch_admin_only(client, monkeypatch):
     row = next(p for p in store.PLUGINS if p[0] == "chrome")
     assert row[5] == 0 and row[3] == "Browser"

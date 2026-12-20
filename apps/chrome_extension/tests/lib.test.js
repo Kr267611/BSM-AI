@@ -145,3 +145,44 @@ test("manifest: version 1.3.0 with a fixed ID key", () => {
   assert.equal(manifest.version, "1.3.0");
   assert.match(manifest.key, /^[A-Za-z0-9+/=]{300,}$/);
 });
+
+// Google Sheets, Docs and similar apps ignore key presses a page script makes (isTrusted=false), so the extension
+// types through Chrome's debugger as a real keyboard would: these are the commands it sends.
+test("keyStrokes: each key as a real key press, other letters as inserted text", () => {
+  const down = (key, code, vk, text, shift) => ({ method: "Input.dispatchKeyEvent", params: {
+    type: "keyDown", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, text, unmodifiedText: text,
+    modifiers: shift ? 8 : 0 } });
+  const up = (key, code, vk, shift) => ({ method: "Input.dispatchKeyEvent", params: {
+    type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 } });
+  assert.deepEqual(lib.keyStrokes("aB1 "), [
+    down("a", "KeyA", 65, "a"), up("a", "KeyA", 65),
+    down("B", "KeyB", 66, "B", true), up("B", "KeyB", 66, true),
+    down("1", "Digit1", 49, "1"), up("1", "Digit1", 49),
+    down(" ", "Space", 32, " "), up(" ", "Space", 32),
+  ]);
+  assert.deepEqual(lib.keyStrokes("@"), [down("@", "Digit2", 50, "@", true), up("@", "Digit2", 50, true)]);
+  assert.deepEqual(lib.keyStrokes("."), [down(".", "Period", 190, "."), up(".", "Period", 190)]);
+  // Not on an English keyboard (rupee sign, Hindi): inserted as text, neighbours joined into one command.
+  assert.deepEqual(lib.keyStrokes("₹नमस्ते"), [{ method: "Input.insertText", params: { text: "₹नमस्ते" } }]);
+  // A new line never presses Enter (Enter can send a form or a message): it is inserted as text.
+  assert.deepEqual(lib.keyStrokes("x\ny").map((c) => c.params.text ?? null),
+    ["x", null, "\n", "y", null]);
+  assert.deepEqual(lib.keyStrokes(""), []);
+});
+
+test("keyPress: the keys BSM AI may press, as real key presses", () => {
+  assert.deepEqual(lib.keyPress("Tab"), [
+    { method: "Input.dispatchKeyEvent", params: { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 0 } },
+    { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 0 } },
+  ]);
+  assert.equal(lib.keyPress("Enter")[0].params.type, "keyDown");
+  assert.equal(lib.keyPress("Enter")[0].params.text, "\r");
+  assert.equal(lib.keyPress("ArrowDown")[0].params.windowsVirtualKeyCode, 40);
+  assert.equal(lib.keyPress("Escape")[0].params.windowsVirtualKeyCode, 27);
+  assert.equal(lib.keyPress("F12"), null);
+  assert.equal(lib.keyPress("PageDown"), null); // scrolls the page instead
+});
+
+test("manifest: the debugger permission (real key presses) is there", () => {
+  assert.ok(require("../manifest.json").permissions.includes("debugger"));
+});
