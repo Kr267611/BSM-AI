@@ -1,0 +1,81 @@
+# BSM AI for Android
+
+The BSM AI chat on a phone, and the phone as a device the AI can reach: it opens apps, a WhatsApp chat, the call
+screen, a map or a website when the person asks, from the phone's chat or from BSM AI on their computer. The person
+presses Send or Call themselves. Design: `docs/superpowers/specs/2026-12-20-android-phone-control-design.md`.
+
+```
+core/   plain Kotlin, no Android: the WebSocket protocol, phone numbers, app search, intents, pairing (PKCE),
+        update versions and hashes. Tested on any computer with Java 17.
+app/    the Android app (com.bsmai.phone): chat WebView, Setup screen, pairing, the connection service,
+        opening apps, updates.
+scripts/make_signing_key.py   makes the release signing key (once).
+```
+
+## Build and test
+
+Core tests need only Java 17 and Gradle 8.14:
+
+```powershell
+cd apps/android; gradle :core:test
+```
+
+The app needs the Android SDK (Android Studio, or `ANDROID_HOME`). Without one, Gradle builds only `core`.
+
+```powershell
+cd apps/android; gradle :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
+```
+
+CI (`.github/workflows/android.yml`) runs on every push that touches `apps/android`: core tests, a debug APK
+uploaded as the artifact **bsm-ai-phone-debug** (open the run on GitHub, Actions tab, and download it), the signing
+script tests, and a release build signed with a throwaway key to prove the release setup works.
+
+## The signing key (once)
+
+Android installs an update only if it is signed with the same key as the installed app. Make the key once, on a
+computer you trust:
+
+```powershell
+uv run --no-project --with cryptography apps/android/scripts/make_signing_key.py
+```
+
+It writes `bsm-ai-android.p12` and prints two values. In GitHub: Settings, Secrets and variables, Actions, New
+repository secret, add **ANDROID_KEYSTORE_PASSWORD** and **ANDROID_KEYSTORE_B64** with those values. Keep the
+`.p12` file and the password somewhere safe (not in git, not in chat). If the key is lost, make a new one: everyone
+then uninstalls the app and installs it once more.
+
+## Release
+
+1. Set `PHONE_VERSION` in `apps/api/app/pc_link.py` to the new version (for example `0.1.1`) and push to `main`.
+2. Push a tag with the same version: `git tag android-v0.1.1; git push origin android-v0.1.1`.
+3. `.github/workflows/android-release.yml` builds the signed `BSM-AI.apk` and `BSM-AI.apk.sha256` and attaches them
+   to a release that is not marked "latest" (the desktop app's download uses the latest release).
+
+`GET /api/phone/version` names the exact release, so the website's **Get the Android app** button and the update
+check in the app both point at it. The app asks at start and then once a day; when a newer version is out it shows
+"BSM AI <version> is ready" with **Install**, downloads the APK, checks the SHA-256 and opens Android's installer.
+The first time, Android asks to allow BSM AI to install apps.
+
+A debug APK from CI is signed with a different key, so a release cannot install over it: uninstall the test build
+first.
+
+## Testing on a real phone
+
+Install the debug APK from the CI artifact (allow your browser or file manager to install apps when Android asks).
+An admin turns on **Phone control** on the Connectors page and gives the person the Phone control module.
+
+1. Open BSM AI, tap **Connect this phone**: Chrome asks you to approve; after that the app opens signed in.
+2. The chat and the mic work in the app.
+3. In the phone's chat: "WhatsApp kholo", "9876543210 pe call screen kholo", "Surat ka map dikhao" (approval card),
+   "bsm website kholo" (approval card).
+4. In the PC chat, with the phone locked or the app in the background: "mere phone pe WhatsApp kholo". A
+   notification appears on the phone; tapping it opens WhatsApp.
+5. Tap **Disconnect** on the "BSM AI is connected" notification: the phone disappears from Connectors.
+
+Also check the Setup screen steps (notifications, battery Unrestricted). Some phones (Xiaomi, Oppo, Vivo, Realme)
+also need BSM AI allowed under Auto-start to stay connected.
+
+## Later (Stage 2)
+
+Screen control (reading the screen and tapping for the person) through an Accessibility service. It gets its own
+plan after the real-phone test of this stage.

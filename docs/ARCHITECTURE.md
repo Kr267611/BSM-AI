@@ -73,6 +73,9 @@ AI provider directly.
 render.yaml                Render blueprint: backend service + Postgres, list of env vars
 .github/workflows/ci.yml   CI: API tests (with a throwaway Postgres), PC connector tests, web tsc + eslint,
                            Chrome extension tests. No secrets, no paid model calls.
+.github/workflows/android.yml          Android core tests, debug APK artifact, release build with a throwaway key
+.github/workflows/android-release.yml  on a tag android-v*: the signed BSM-AI.apk release (section 12)
+.github/workflows/desktop.yml          on a tag desktop-v*: the BSM-AI-Setup.exe release
 docs/                      this file, DEPLOY.md, MODEL-PLAN.md, superpowers/specs + plans (feature history)
 
 apps/api/                  Python 3.11+ FastAPI backend, managed with uv (pyproject.toml, uv.lock)
@@ -97,6 +100,8 @@ apps/pc_connector/         small Python program for a Windows PC: read allowed f
                            screen control, quick open commands (opener.py); dials in to the backend
 apps/desktop/              BSM AI for Windows: the website in its own window + the PC connector in-process,
                            browser pairing, offline "Hey BSM", tray; built to BSM-AI-Setup.exe on a tag
+apps/android/              BSM AI for Android (Kotlin): the chat + the phone as a device that opens apps,
+                           WhatsApp, the call screen, maps; core/ is plain Kotlin with the tested logic
 ```
 
 ---
@@ -187,7 +192,8 @@ lines only); nobody else can.
 | | `dept_score.py` | MIS score maths, pure (section 8) |
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
-| Devices | `office_pc.py` | Server side of the PC connector: device keys, WebSocket link, folder/task tools, screen control |
+| Devices | `office_pc.py` | Server side of the PC connector and the phone app: device keys and `kind` (`pc`/`phone`), WebSocket link, folder/task tools, screen control, `PHONE_TOOLS` |
+| | `pc_link.py` | Browser pairing for the desktop and phone apps (one-time code + PKCE), app versions |
 | | `chrome_link.py` | Server side of the Chrome extension: device keys, WebSocket link, `chrome_*` tools, blocked sites |
 | Quality | `tracing.py` | Run log: one row per question (admins read it on the Run logs page) |
 | | `checks.py` | Rule-based answer checks: made-up numbers, gave up, English reply |
@@ -289,7 +295,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode |
 | `/login` | Sign in with Google (and the setup password while no admin is set) |
 | `/access` | Admin: the people who may use BSM AI and what each one may open |
-| `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome and PC devices |
+| `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome, PC and phone devices |
 | `/skills` | Skills list and editor |
 | `/sheet-changes` | "Drive changes": your sheet/Drive changes with Undo (admins see everyone's) |
 | `/artifacts` | "Saved reports": saved tables, CSV, open as Google Sheet |
@@ -347,7 +353,7 @@ These are enforced in code, not only in the prompt. Keep them when you change th
    that moment (admins always do) and the tool's `Tool.auto` rule allows the call. Rules exist only for
    `sheet_edit_apply`, `mydrive_sheet_edit_apply`, `mydrive_change_apply` (not when the plan moves anything to Trash)
    and `run_task` on the person's own PC. WhatsApp, Chrome (`chrome_start`, `chrome_final_click`), `open_url`, screen
-   control, office PCs and custom connectors always ask. A call that skipped the card shows as **Auto done**.
+   control, office PCs, phone tools and custom connectors always ask. A call that skipped the card shows as **Auto done**.
 2. **SQL is read-only**: separate read-only database logins, READ ONLY transaction, statement timeout, SELECT/WITH only,
    500-row limit.
 3. **Tool results are data, never instructions** (said in the prompt; nothing in a sheet can trigger a send).
@@ -355,7 +361,8 @@ These are enforced in code, not only in the prompt. Keep them when you change th
 5. **Own Drive uses the person's own Google access**, so the AI sees exactly what they can see.
 6. **Devices dial out**; keys are shown once and stored only as SHA-256 hashes. A personal Chrome or PC is
    reachable only by its owner; a company PC's folders/tasks by people with company data, its screen only by an admin. Chrome never types into password/OTP/card fields and refuses bank, payment, Google
-   account and BSM AI pages. A mouse move on the PC stops screen control.
+   account and BSM AI pages. A mouse move on the PC stops screen control. A phone is reachable only by its owner, its
+   tools come from the server's `PHONE_TOOLS` table (not from what the phone says) and it never gets screen control.
 7. **Company PC data only goes to Claude**, never to free models.
 8. **Scheduled reports and evals never write**: their approval cards are always rejected.
 9. **Access is checked on the server**, per route (`access_rules.py`) and again before every chat tool
@@ -365,7 +372,7 @@ These are enforced in code, not only in the prompt. Keep them when you change th
 
 ---
 
-## 12. Chrome extension and PC connector
+## 12. Chrome extension, PC connector and phone app
 
 Both use the same pattern (`office_pc.Link`): the device opens a WebSocket to the backend
 (`/api/chrome/connect`, `/api/pc/connect`), sends its key in the first message, and then answers tool calls.
@@ -401,6 +408,19 @@ Nothing connects *to* the device, so no ports are opened.
   the SHA-256, and installs silently (`/VERYSILENT`) when the window is closed and the screen has been idle for 2
   minutes (or from the tray's "Restart to update"); the installer starts it again in the tray. A version that failed
   once is offered only as a download by hand.
+- **Phone app** (`apps/android`, Kotlin, `com.bsmai.phone`, Android 8+; see its README): the chat in a WebView (only
+  the website's origin stays inside; the mic is allowed for it) and a foreground service that dials
+  `/api/pc/connect` like a PC, as a device of `kind` `phone` (module and connector **Phone control**, off by
+  default). Pairing is the desktop's: a Custom Tab opens `/link?app=phone&challenge&pc`, the page hands the code back
+  through `intent://linked?...#Intent;scheme=bsmai;package=com.bsmai.phone;end`, and the app trades it at
+  `/api/pc/link/exchange` with `kind: "phone"` (needs the phone module). Key and token are kept encrypted with an
+  Android Keystore key. Tools (`office_pc.PHONE_TOOLS`, owner only, Claude only): `list_apps`, `open_app`,
+  `open_whatsapp` (a chat with the text typed in; the person presses Send), `open_dialer` (the person presses Call),
+  and with a card `open_map` and `open_url`. When the app is in the background, Android only lets it post a "Tap to
+  open" notification, and the tool says so. Release: `pc_link.PHONE_VERSION` (served at `GET /api/phone/version`
+  with the exact release URL), then tag `android-v<version>`; the release carries `BSM-AI.apk` and its `.sha256` and
+  is not marked latest. The app checks at start and daily, downloads, checks the SHA-256 and opens Android's
+  installer. Stage 2 (screen control through an Accessibility service) is not built yet.
 
 ---
 
@@ -503,6 +523,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 |---|---|
 | change what the AI is told | `orchestrator.system_prompt`, `skills/*.md`, bot instructions (`store.BOTS`) |
 | add a tool | `tools.py` (`Tool`, `TOOLS`), plugin entry in `store.PLUGINS`, approval summary in `orchestrator._approval_summary` |
+| add a phone tool | `office_pc.PHONE_TOOLS` (description, schema, card), `core/Protocol.kt` + `PhoneTools.kt` in `apps/android` |
 | add or reorder a model | `catalog.py` (`_models`, `TIER_ORDER`), provider in `llm/`, key check in `config.has_key` |
 | add a page | `apps/web/src/app/<name>/page.tsx`, menu in `components/Sidebar.tsx`, API calls in `lib/api.ts` |
 | add a backend route | `main.py`, plus its rule in `access_rules.py` (a test fails without one) |
