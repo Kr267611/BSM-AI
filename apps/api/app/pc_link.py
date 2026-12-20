@@ -17,7 +17,7 @@ from . import access, auth, db, office_pc, store
 
 LIFE = 300
 MAX_OPEN = 5
-DESKTOP_VERSION = "0.1.1"
+DESKTOP_VERSION = "0.1.2"
 DESKTOP_URL = "https://github.com/Kr267611/BSM-AI/releases/latest/download/BSM-AI-Setup.exe"
 
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")

@@ -36,7 +36,7 @@ import updater  # noqa: E402
 from updater import newer  # noqa: E402,F401  (main.newer, as before)
 from wake import WakeListener  # noqa: E402
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PC_SERVER = os.environ.get("BSM_PC_SERVER") or connector.DEFAULT_SERVER
 START_PAGE = HERE / "start.html"
