@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The website's light look: paper background, deep green accent. -->
+    <color name="paper">#F7F6F3</color>
+    <color name="accent">#1F4A3A</color>
+    <color name="ink">#1C1C1A</color>
+</resources>
