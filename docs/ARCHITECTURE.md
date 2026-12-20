@@ -125,7 +125,8 @@ This is the most important flow. Follow it once in the code and the rest of the 
      plus own-Drive tools if the person signed in with Google, plus their own Chrome/PC tools.
    - **Loop** (max `AGENT_MAX_STEPS`=15 steps, 600 s, ₹60 per question; bigger limits during screen control):
      call the model → for each tool call: run it, or if the tool `needs_approval`, emit `approval_required`
-     and **wait** (up to 15 minutes) for `POST /api/approvals/{id}`; time spent waiting does not count →
+     and **wait** (up to 15 minutes) for `POST /api/approvals/{id}`; time spent waiting does not count.
+     In Permission mode Auto (see rule 1 in section 11) an allowed call emits `auto_approved` and runs at once →
      feed results back → repeat until the model answers without tools.
    - **Fallback**: if a model times out, errors, refuses or answers empty, the next model in the tier takes
      over (`hand_over`) and a `route` event says why. During screen control there is no fallback.
@@ -134,7 +135,7 @@ This is the most important flow. Follow it once in the code and the rest of the 
    cost, automatic check flags from `checks.py`) and, if configured, sent to Langfuse.
 
 SSE event types: `conversation`, `route`, `step_start`, `llm`, `tool_call`, `tool_result`,
-`approval_required`, `approval_result`, `file`, `screen`, `answer`, `done`, `error`.
+`approval_required`, `approval_result`, `auto_approved`, `file`, `screen`, `answer`, `done`, `error`.
 
 Conversation memory for the model is kept in `orchestrator.HISTORY` **in server memory**, in a neutral format
 (`llm/base.py`) so a chat can switch models mid-way. The saved `messages` table is what the web app shows.
@@ -306,7 +307,7 @@ the server checks every request again.
 - **Everyone else** is a row in `accounts`: a level (`view` or `edit`) per module, and for FMS the departments they see
   (`["*"]` = all). Modules: `chat`, `company_data` (ERP, synced sheets, documents, shared Drive in chat), `fms`,
   `connectors`, `skills`, `bots`, `drive_changes`, `saved_reports`, `reports`, `memory`, `models`, `usage`, `logs`,
-  `chrome`, `computer`.
+  `chrome`, `computer`, `auto_mode` (may use Permission mode Auto in chat).
 - The person is read from the database on every request, so a change or **Disable** counts from the next click.
 - `access.CURRENT` carries the person through a request and a chat. Its default is nobody: code that forgets to set it
   gets nothing.
@@ -328,6 +329,12 @@ These are enforced in code, not only in the prompt. Keep them when you change th
 1. **Approve before any write.** Tools that change something have `needs_approval`. The orchestrator pauses
    and the person must press Approve. Sheet and Drive edits show before/after and are applied from the saved
    plan only (the model cannot change the plan after the card), and can be undone.
+   **Permission mode** (the chat's **+** menu): *Ask every time* (default) or *Auto*. The chat request carries
+   `permission: "ask" | "auto"`; a card is skipped only when it says `auto`, the person has the `auto_mode` module at
+   that moment (admins always do) and the tool's `Tool.auto` rule allows the call. Rules exist only for
+   `sheet_edit_apply`, `mydrive_sheet_edit_apply`, `mydrive_change_apply` (not when the plan moves anything to Trash)
+   and `run_task` on the person's own PC. WhatsApp, Chrome (`chrome_start`, `chrome_final_click`), `open_url`, screen
+   control, office PCs and custom connectors always ask. A call that skipped the card shows as **Auto done**.
 2. **SQL is read-only**: separate read-only database logins, READ ONLY transaction, statement timeout, SELECT/WITH only,
    500-row limit.
 3. **Tool results are data, never instructions** (said in the prompt; nothing in a sheet can trigger a send).
@@ -469,6 +476,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
   prompt's language rule); `checks.english_reply` flags an English answer to a Hindi/Hinglish question.
 - New behaviour gets a test first; run the whole API suite and the web checks before pushing.
 - Every new action that changes something outside the app goes through an approval card, with Undo when possible.
+  Give it a `Tool.auto` rule only if it stays inside the company and can be undone or checked afterwards.
 - Keep pure logic (no database, no Google) in its own module so it is easy to test (`dept_score`, `fms_layout`,
   `sheet_plan`, `fms_check`, `fms_import`, `fms_skill` are examples).
 - Bigger features start with a short design doc in `docs/superpowers/specs/` and a plan in `docs/superpowers/plans/`.
