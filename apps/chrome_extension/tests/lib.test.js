@@ -117,3 +117,31 @@ test("sameAddress ignores a trailing slash and the #part", () => {
   assert.equal(lib.sameAddress("https://a.com/x", "https://a.com/y"), false);
   assert.equal(lib.sameAddress("https://a.com/x?q=1", "https://a.com/x?q=2"), false);
 });
+
+test("needsPairing: no key, or a key the server refused", () => {
+  assert.equal(lib.needsPairing("No key entered (get one from BSM AI's Connectors page)", false), true);
+  assert.equal(lib.needsPairing("The key is wrong or was removed. Get a new key from the Connectors page.", true), true);
+  assert.equal(lib.needsPairing("This key is now in use in another Chrome.", true), true);
+  assert.equal(lib.needsPairing("Connected (Office Chrome)", true), false);
+  assert.equal(lib.needsPairing("Not connected (retrying)", true), false); // the server is waking up: the key is fine
+  assert.equal(lib.needsPairing("Checking the key…", true), false);
+});
+
+test("pairAnswer: a key only from the website's own frame", () => {
+  const site = "https://bsm-ai-rho.vercel.app";
+  const key = "bsmcr_" + "a".repeat(43);
+  assert.deepEqual(lib.pairAnswer({ type: "bsm-key", key }, site, site + "/"), { key });
+  assert.equal(lib.pairAnswer({ type: "bsm-key", key }, "https://evil.example", site), null);
+  assert.equal(lib.pairAnswer({ type: "bsm-tab", key }, site, site), null);
+  assert.equal(lib.pairAnswer(null, site, site), null);
+  assert.deepEqual(lib.pairAnswer({ type: "bsm-key", error: "Sign in with Google to connect Chrome." }, site, site),
+    { error: "Sign in with Google to connect Chrome." });
+  assert.deepEqual(lib.pairAnswer({ type: "bsm-key", key: "not-a-key" }, site, site), { error: lib.PAIR_FAILED });
+  assert.equal(lib.pairAnswer({ type: "bsm-key", error: "x".repeat(500) }, site, site).error.length, 200);
+});
+
+test("manifest: version 1.3.0 with a fixed ID key", () => {
+  const manifest = require("../manifest.json");
+  assert.equal(manifest.version, "1.3.0");
+  assert.match(manifest.key, /^[A-Za-z0-9+/=]{300,}$/);
+});

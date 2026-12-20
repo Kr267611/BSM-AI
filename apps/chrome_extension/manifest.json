@@ -1,12 +1,28 @@
 {
   "manifest_version": 3,
   "name": "BSM AI",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "BSM AI chat in Chrome's side panel. Works on your open tab and asks before every final action.",
   "minimum_chrome_version": "116",
-  "permissions": ["tabs", "tabGroups", "scripting", "storage", "alarms", "sidePanel"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_title": "Open BSM AI chat" },
-  "side_panel": { "default_path": "panel.html" }
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "storage",
+    "alarms",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open BSM AI chat"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAshdpSmsdaIca4XOGQaYar+eq5SMqMz+eTACIIIb3CyjR1cFnu6SvCdiFZxf9U7MMbAIbgvgqQ+kdVH9YALV+Llc/TwuXrAK0NXPJhTazM7SIgsasDoPHfdQLmT8fi7wfOoBxR0Od1PFku0Q5vu9NzuRzO865RxQ+JMUn4QfdhW91wonuxOK44IxDPI6dazK9DjCLieivXYb2IG5BKsaHmWPmBZ64nkFteZjjO3G+00i1a2m7xXdhv3gguh/4EnSydKzMfRohifcxQBNZdIudyvaZThNXOcWNmJdQqZhrAnoej9nKvFmFq856MID7DyPy6qM8d7rW6SdPAiqNxaz0HwIDAQAB"
 }

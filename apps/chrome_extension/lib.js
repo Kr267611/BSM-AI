@@ -113,8 +113,26 @@
     return norm(a) === norm(b);
   }
 
+  // Show "Connect this Chrome" when there is no key, or the server refused the one we have (not while it is waking up).
+  function needsPairing(status, hasKey) {
+    if (!hasKey) return true;
+    const s = String(status || "");
+    return s.startsWith("The key is wrong") || s.startsWith("This key is now in use");
+  }
+
+  const PAIR_FAILED = "The chat could not make a key. Sign in with Google in the chat below, then try again.";
+
+  // The chat frame's answer to "bsm-pair": a key, or why not. Only from the website this panel loaded.
+  function pairAnswer(data, origin, website) {
+    let site = "";
+    try { site = new URL(website).origin; } catch (e) { return null; }
+    if (!data || origin !== site || data.type !== "bsm-key") return null;
+    if (typeof data.key === "string" && /^bsmcr_[A-Za-z0-9_-]{20,}$/.test(data.key)) return { key: data.key };
+    return { error: data.error ? clip(data.error, 200) : PAIR_FAILED };
+  }
+
   const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens, serverSays,
-    tabInfo, sameAddress };
+    tabInfo, sameAddress, needsPairing, pairAnswer, PAIR_FAILED };
   if (typeof module !== "undefined" && module.exports) module.exports = lib;
   root.BSM_LIB = lib;
 })(typeof globalThis !== "undefined" ? globalThis : this);

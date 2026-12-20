@@ -4,12 +4,16 @@ BSM AI chat in Chrome's side panel, like Claude in Chrome. BSM AI works on the t
 
 ## Install (once)
 
-1. On the BSM AI website, go to **Connectors** → **Chrome** → "Download the extension" (zip). Unzip it into a folder.
-2. In Chrome open `chrome://extensions` → turn on **Developer mode** (top right) → **Load unpacked** → choose that folder.
-3. Sign in to the BSM AI website once in a normal tab.
-4. Click the **B** icon in the toolbar (or the puzzle icon → BSM AI): the chat opens on the right.
-5. In the panel click ⚙ → paste the key from **Connect Chrome** on the Connectors page → **Save and connect**. When the top
-   says "Connected", you are ready. An admin must turn on the "Chrome control" switch.
+1. If an older BSM AI extension is installed, remove it first in `chrome://extensions` (**Remove**).
+2. On the BSM AI website, go to **Connectors** → **Chrome** → "Download the extension" (zip). Unzip it into a folder.
+3. In Chrome open `chrome://extensions` → turn on **Developer mode** (top right) → **Load unpacked** → choose that folder.
+4. Sign in to the BSM AI website with Google once in a normal tab.
+5. Click the **B** icon in the toolbar (or the puzzle icon → BSM AI): the chat opens on the right.
+6. Click **Connect this Chrome** at the top of the panel. When the top says "Connected", you are ready. An admin must
+   turn on the "Chrome control" switch.
+
+The website hands the key only to this extension (its ID is fixed by `key` in `manifest.json`). You can still paste a
+key by hand: ⚙ → key from **Connect Chrome** on the Connectors page → **Save and connect**.
 
 ## Use
 

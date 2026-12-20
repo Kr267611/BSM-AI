@@ -5,6 +5,10 @@ const $ = (id) => document.getElementById(id);
 const frame = $("chat");
 let website = "";
 let windowId = null;
+let pairing = null; // {timer} while waiting for the chat to hand over a key
+const PAIR_WAIT_MS = 15000;
+const PAIR_NOTE = "Connect once and BSM AI can work in this Chrome.";
+const NO_ANSWER = "The chat did not answer. Click ⟳, sign in with Google in the chat, then try again.";
 
 function origin() {
   try { return new URL(website).origin; } catch (e) { return ""; }
@@ -16,11 +20,12 @@ function loadChat() {
 
 async function refresh() {
   const s = await chrome.runtime.sendMessage({ type: "status" });
-  $("status").textContent = s.status;
+  if (!pairing) $("status").textContent = s.status;
   $("dot").classList.toggle("on", s.status.startsWith("Connected"));
   $("server").value = $("server").value || s.server;
   $("key").placeholder = s.hasKey ? "A key is saved (enter a new one to change it)" : "bsmcr_…";
   $("stop").classList.toggle("hidden", !s.active);
+  if (!pairing) $("pair").classList.toggle("hidden", !L.needsPairing(s.status, s.hasKey));
   if (s.website !== website) {
     website = s.website;
     $("website").value = website;
@@ -34,9 +39,32 @@ async function sendTab() {
   frame.contentWindow?.postMessage({ type: "bsm-tab", tab: L.tabInfo(tab) }, origin());
 }
 
+// Ends a "Connect this Chrome" attempt; a reason it failed stays beside the button until the next try.
+function endPairing(problem) {
+  clearTimeout(pairing?.timer);
+  pairing = null;
+  $("connect").disabled = false;
+  if (problem) $("pairnote").textContent = problem;
+  refresh();
+}
+
+// The chat below is signed in: it makes a key for this person and hands it only to this extension.
+async function savePairedKey(key) {
+  const s = await chrome.runtime.sendMessage({ type: "status" });
+  await chrome.runtime.sendMessage({ type: "save", server: s.server, website: s.website, key });
+  $("pairnote").textContent = PAIR_NOTE;
+  endPairing();
+}
+
 // The chat says it is ready (its listener is in place) after every load: answer with the open tab.
+// It also answers "Connect this Chrome" with a key, or with why it could not make one.
 window.addEventListener("message", (e) => {
-  if (e.source === frame.contentWindow && e.origin === origin() && e.data?.type === "bsm-ready") sendTab();
+  if (e.source !== frame.contentWindow || e.origin !== origin()) return;
+  if (e.data?.type === "bsm-ready") return sendTab();
+  const answer = pairing && L.pairAnswer(e.data, e.origin, website);
+  if (!answer) return;
+  if (answer.key) savePairedKey(answer.key);
+  else endPairing(answer.error);
 });
 frame.addEventListener("load", sendTab);
 chrome.tabs.onActivated.addListener((info) => info.windowId === windowId && sendTab());
@@ -49,6 +77,14 @@ $("gear").addEventListener("click", () => {
   $("gear").setAttribute("aria-expanded", String(open));
 });
 $("reload").addEventListener("click", loadChat);
+$("connect").addEventListener("click", () => {
+  if (pairing || !origin() || !frame.contentWindow) return;
+  $("connect").disabled = true;
+  $("pairnote").textContent = PAIR_NOTE;
+  $("status").textContent = "Connecting this Chrome…";
+  pairing = { timer: setTimeout(() => endPairing(NO_ANSWER), PAIR_WAIT_MS) };
+  frame.contentWindow.postMessage({ type: "bsm-pair" }, origin());
+});
 $("stop").addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "stop" });
   refresh();
