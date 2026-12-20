@@ -403,10 +403,18 @@ function AutoDone({ turn }: { turn: Turn }) {
   return (
     <ul aria-label="Done in Auto mode" className="mt-3 space-y-1.5">
       {done.map((s, i) => (
-        <li key={i} className="flex items-start gap-2 rounded-lg border border-ok/25 bg-ok-soft px-3 py-2 text-[13px] text-ink">
-          <BadgeCheck size={15} className="mt-0.5 flex-none text-ok" />
+        <li
+          key={i}
+          className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[13px] text-ink ${
+            s.state === "failed" ? "border-bad/30 bg-bad-soft" : s.state === "done" ? "border-ok/25 bg-ok-soft" : "border-line bg-surface"
+          }`}
+        >
+          <BadgeCheck size={15} className={`mt-0.5 flex-none ${s.state === "failed" ? "text-bad" : s.state === "done" ? "text-ok" : "text-ink-3"}`} />
           <span>
-            <span className="font-medium text-ok">Auto done:</span> {s.summary}
+            <span className={`font-medium ${s.state === "failed" ? "text-bad" : s.state === "done" ? "text-ok" : "text-ink-2"}`}>
+              {s.state === "failed" ? "Auto, not done:" : s.state === "done" ? "Auto done:" : "Auto, running:"}
+            </span>{" "}
+            {s.summary}
           </span>
         </li>
       ))}

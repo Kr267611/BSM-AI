@@ -124,7 +124,7 @@ function StepRow({ step, color }: { step: StepItem; color: string }) {
       <li className="flex gap-3">
         <span className="knot" style={{ ["--knot" as string]: "var(--ok)" }} />
         <div className="-mt-0.5 text-[13px]">
-          <span className="font-medium">Auto:</span> {step.summary} <span className="text-ok">done without a card</span>
+          <span className="font-medium">Auto:</span> {step.summary} <span className="text-ok">ran without a card</span>
         </div>
       </li>
     );

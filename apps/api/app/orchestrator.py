@@ -429,8 +429,8 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 continue
             if tool.needs_approval and auto and who.can("auto_mode") and await asyncio.to_thread(_auto_ok, tool, args):
                 card = await asyncio.to_thread(tool.card, args) if tool.card else None
-                yield {"type": "auto_approved", "tool": call.name, "summary": _approval_summary(call.name, args, card),
-                       "card": card}
+                yield {"type": "auto_approved", "id": call.id, "tool": call.name,
+                       "summary": _approval_summary(call.name, args, card), "card": card}
             elif tool.needs_approval:
                 approval_id = uuid.uuid4().hex[:12]
                 fut = asyncio.get_running_loop().create_future()

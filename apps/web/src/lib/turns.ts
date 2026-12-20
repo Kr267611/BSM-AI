@@ -40,6 +40,7 @@ export type ApprovalStep = {
 /** A write that ran without a card because the person chose Permission mode Auto. */
 export type AutoStep = {
   kind: "auto";
+  id: string; // the tool call it let through
   tool: string;
   summary: string;
 };
@@ -121,7 +122,7 @@ export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
         steps: turn.steps.map((s) => (s.kind === "approval" && s.approval_id === ev.approval_id ? { ...s, decision: ev.decision } : s)),
       };
     case "auto_approved":
-      return { ...turn, steps: [...turn.steps, { kind: "auto", tool: ev.tool, summary: ev.summary }] };
+      return { ...turn, steps: [...turn.steps, { kind: "auto", id: ev.id, tool: ev.tool, summary: ev.summary }] };
     case "file": {
       const files = turn.files ?? [];
       if (files.some((f) => f.file_id === ev.file_id)) return turn;
@@ -173,9 +174,23 @@ export function pendingApproval(turn: Turn): ApprovalStep | null {
   return a ?? null;
 }
 
-/** Writes of this answer that ran in Auto, shown as "Auto done" under it. */
-export function autoDone(turn: Turn): AutoStep[] {
-  return turn.steps.filter((s): s is AutoStep => s.kind === "auto");
+/**
+ * Writes of this answer that ran in Auto, shown under it. "done" only when the write finished: sheet and Drive writes
+ * say status "applied"; a result without a status (a PC task) counts as done; any other status or an error is "failed".
+ */
+export function autoDone(turn: Turn): { summary: string; state: "running" | "done" | "failed" }[] {
+  return turn.steps.flatMap((s) => {
+    if (s.kind !== "auto") return [];
+    const call = turn.steps.find((t): t is ToolStep => t.kind === "tool" && t.id === s.id);
+    const status = call?.result?.status;
+    const state =
+      !call || call.status === "running"
+        ? "running"
+        : call.status === "ok" && (status === undefined || status === "applied")
+          ? "done"
+          : "failed";
+    return [{ summary: s.summary, state }];
+  });
 }
 
 export function providerOf(turn: Turn): Provider {

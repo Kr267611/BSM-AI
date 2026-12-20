@@ -57,7 +57,7 @@ def test_auto_runs_the_write_without_a_card(run):
     assert calls == [("write", {})]
     assert "approval_required" not in types(events)
     done = next(e for e in events if e["type"] == "auto_approved")
-    assert done["tool"] == "write" and done["summary"] == "write will run" and done["card"] is None
+    assert done["tool"] == "write" and done["id"] == "c0" and done["summary"] == "write will run" and done["card"] is None
     order = types(events)
     assert order.index("tool_call") < order.index("auto_approved") < order.index("tool_result")
 
