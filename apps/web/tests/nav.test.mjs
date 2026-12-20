@@ -24,6 +24,11 @@ test("rail for a person with chat and FMS", () => {
   assert.deepEqual(settingsItems(canOpen), []);
 });
 
+test("everyone with chat finds their own memory in settings", () => {
+  assert.deepEqual(settingsItems((h) => h === "/" || h === "/your-memory"), [{ href: "/your-memory", label: "Your memory" }]);
+  assert.equal(panelFor("/your-memory"), "settings");
+});
+
 test("settings for usage only", () => {
   assert.deepEqual(hrefs(settingsItems((h) => h === "/usage")), ["/usage"]);
 });

@@ -35,6 +35,7 @@ export const PAGES: { href: string; label: string; modules: string[] }[] = [
   { href: "/bots", label: "Bots", modules: ["bots"] },
   { href: "/plugins", label: "Connectors", modules: ["connectors", "chrome", "computer"] },
   { href: "/memory", label: "Memory", modules: ["memory"] },
+  { href: "/your-memory", label: "Your memory", modules: ["chat"] },
   { href: "/models", label: "Models & routing", modules: ["models"] },
   { href: "/usage", label: "Usage & budget", modules: ["usage"] },
   { href: "/logs", label: "Run logs & evals", modules: ["logs"] },

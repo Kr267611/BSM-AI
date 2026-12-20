@@ -29,7 +29,7 @@ export default function MemoryPage() {
   return (
     <Page title="Memory" intro="The agent reads these notes at the start of every chat. Write how you want answers, and keep correct SQL in the verified list so similar questions are faster and right.">
       {error && <ErrorNote text={error} />}
-      <Section title="My preferences">
+      <Section title="Company notes" note="Every chat of everyone reads these. Each person's own memory is on their Your memory page.">
         {edit && <form
           className="mb-4 flex gap-2"
           onSubmit={async (e) => {

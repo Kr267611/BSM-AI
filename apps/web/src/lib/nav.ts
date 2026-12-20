@@ -15,6 +15,7 @@ export const MAIN_PAGES: NavItem[] = [
 
 /** Less used pages, behind the rail's Settings icon. */
 export const SETTINGS_PAGES: NavItem[] = [
+  { href: "/your-memory", label: "Your memory" },
   { href: "/access", label: "Access" },
   { href: "/reports", label: "Reports & alerts" },
   { href: "/memory", label: "Memory" },

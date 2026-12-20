@@ -8,6 +8,7 @@ import {
   ArrowUp,
   AudioLines,
   BadgeCheck,
+  BookmarkCheck,
   BookOpen,
   Copy,
   FileDown,
@@ -22,10 +23,11 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { api, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { api, del, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
 import { applyEvent, autoDone, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
 import { modeNote, modeToSend, PERMISSION_KEY, type PermissionMode } from "@/lib/permission";
+import { remembered, type MemoryLine } from "@/lib/memory";
 import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
@@ -387,12 +389,59 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
         </div>
       )}
       <AutoDone turn={turn} />
+      <Remembered turn={turn} />
       {turn.files && turn.files.length > 0 && <FileButtons files={turn.files} />}
       <SheetCards turn={turn} />
       {turn.status === "done" && <ReportCard turn={turn} question={question} />}
       <SheetUndo turn={turn} />
       {turn.status === "done" && turn.messageId && <AnswerActions turn={turn} question={question} />}
     </article>
+  );
+}
+
+/** Lines the AI saved to the person's own memory in this answer; Forget takes one out again. */
+function Remembered({ turn }: { turn: Turn }) {
+  const lines = remembered(turn);
+  if (!lines.length) return null;
+  return (
+    <ul aria-label="Remembered" className="mt-3 space-y-1.5">
+      {lines.map((m) => (
+        <RememberedLine key={m.id} line={m} />
+      ))}
+    </ul>
+  );
+}
+
+function RememberedLine({ line }: { line: MemoryLine }) {
+  const [state, setState] = useState<"kept" | "busy" | "gone" | "error">("kept");
+  async function forget() {
+    setState("busy");
+    try {
+      await del(`/api/my-memory/${line.id}`);
+      setState("gone");
+    } catch {
+      setState("error");
+    }
+  }
+  return (
+    <li className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-ink">
+      <BookmarkCheck size={15} className="mt-0.5 flex-none text-accent" />
+      <span className={`min-w-0 flex-1 ${state === "gone" ? "text-ink-3 line-through" : ""}`}>
+        <span className="font-medium text-ink-2">Remembered:</span> {line.text}
+      </span>
+      {state === "gone" ? (
+        <span className="flex-none text-ink-3">Forgotten.</span>
+      ) : (
+        <button
+          type="button"
+          onClick={forget}
+          disabled={state === "busy"}
+          className="flex-none rounded px-1.5 text-accent hover:underline disabled:opacity-50"
+        >
+          {state === "error" ? "Could not forget. Try again" : "Forget"}
+        </button>
+      )}
+    </li>
   );
 }
 

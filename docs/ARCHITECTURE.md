@@ -120,7 +120,8 @@ This is the most important flow. Follow it once in the code and the rest of the 
      order that has a key and is not switched off on the Models page. Order lives in `catalog.TIER_ORDER`.
    - **Build the system prompt** (`orchestrator.system_prompt`): language rules, company-data rules, business
      rules, the warehouse data dictionary, the synced sheet tables, the person's own Drive note, the skills list,
-     the bot's instructions, saved memory and verified queries, today's date, attached sheets, Chrome tab.
+     the bot's instructions, the company notes (Memory page), the person's own memory (Your memory), verified
+     queries, today's date, attached sheets, Chrome tab.
    - **Tools** (`tools.enabled_tools`): only tools of plugins that are switched on (and in the bot's list),
      plus own-Drive tools if the person signed in with Google, plus their own Chrome/PC tools.
    - **Loop** (max `AGENT_MAX_STEPS`=15 steps, 600 s, ₹60 per question; bigger limits during screen control):
@@ -138,7 +139,17 @@ SSE event types: `conversation`, `route`, `step_start`, `llm`, `tool_call`, `too
 `approval_required`, `approval_result`, `auto_approved`, `file`, `screen`, `answer`, `done`, `error`.
 
 Conversation memory for the model is kept in `orchestrator.HISTORY` **in server memory**, in a neutral format
-(`llm/base.py`) so a chat can switch models mid-way. The saved `messages` table is what the web app shows.
+(`llm/base.py`) so a chat can switch models mid-way. The saved `messages` table is what the web app shows. A chat the
+server does not hold (after a restart) is rebuilt from its last 20 saved question and answer texts
+(`orchestrator._restore_history`; tool steps are not kept).
+
+**Personal memory** (`personal_memory.py`, table `user_memory`): each person's own short lines. The AI saves one with
+`memory_save` when the person says "remember …" or states a lasting preference, and removes one with `memory_forget`;
+both are part of chat (no plugin, no card: they change nothing outside the app, show at once as "Remembered" with
+Forget). Only chats with a signed-in email get them. The prompt forbids saving from tool results and saving secrets;
+code also refuses passwords, OTPs, PINs and long card or account numbers. Limits: 300 characters a line, 100 lines a
+person. The person sees and edits the list on **Your memory** (`/your-memory`, `GET/POST/DELETE /api/my-memory`, own
+lines only); nobody else can.
 
 ---
 
@@ -183,6 +194,7 @@ Conversation memory for the model is kept in `orchestrator.HISTORY` **in server 
 | | `evals.py` | Runs the fixed eval questions through the real agent on sample data |
 | | `langfuse.py` | Optional export of each run to Langfuse; question/answer text off by default |
 | Other | `store.py` | App tables and helpers: chats, messages, usage, memory, bots, skills, plugins, reports, settings |
+| | `personal_memory.py` | Each person's own memory: save, forget, list, and its part of the system prompt |
 | | `seed.py` | Creates the sample ERP warehouse (fake data) |
 | | `voice.py` | 🎤 voice input (Groq Whisper) and voice replies (ElevenLabs) |
 
@@ -197,7 +209,7 @@ Conversation memory for the model is kept in `orchestrator.HISTORY` **in server 
 | Chats | `conversations`, `messages`, `feedback`, `files` (Claude-made files, downloadable only by that chat's owner), `conversation_sheets` |
 | People | `users` (Google sign-ins, encrypted refresh tokens) |
 | Money | `usage` (every model call: tokens and ₹) |
-| Agent setup | `bots`, `skills`, `plugins`, `settings`, `memory`, `verified_queries`, `mcp_servers` |
+| Agent setup | `bots`, `skills`, `plugins`, `settings`, `memory`, `verified_queries`, `mcp_servers`, `user_memory` |
 | Saved output | `artifacts` (saved tables), `reports`, `watches`, `sheets_made`, `outbox` (WhatsApp demo) |
 | Changes + undo | `sheet_plans`, `sheet_changes`, `drive_plans`, `drive_changes` |
 | Search | `doc_files`, `doc_chunks` (text + pgvector embedding) |
@@ -283,7 +295,8 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | `/artifacts` | "Saved reports": saved tables, CSV, open as Google Sheet |
 | `/bots` | Bots: instructions, plugins, model |
 | `/reports` | Reports and Business Watch alerts ("run now") |
-| `/memory` | Memory and verified queries |
+| `/memory` | Company notes and verified queries |
+| `/your-memory` | The person's own memory: what BSM AI remembers about them (everyone with Chat) |
 | `/models` | Models and routing |
 | `/usage` | Usage and budget |
 | `/logs` | Run logs and evals |
@@ -461,7 +474,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 
 - **Run one backend instance only.** Chat history for the model (`orchestrator.HISTORY`), pending approvals
   (`orchestrator.PENDING`) and device WebSocket links live in server memory. A restart drops them: a waiting
-  approval card stops working, and the model forgets the earlier turns of a chat (the saved messages still show).
+  approval card stops working, and an open chat goes on from its saved texts only (earlier tool steps are gone).
 - **ERP data is sample data** (`seed.py`) until the real ERP export is connected.
 - **WhatsApp is a demo**: `wa_send` saves to the `outbox` table and sends nothing.
 - **Reports and alerts have a schedule field but no scheduler yet**: they run when someone presses run.
