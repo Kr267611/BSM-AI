@@ -12,8 +12,9 @@ BSM AI chat in Chrome's side panel, like Claude in Chrome. BSM AI works on the t
 6. Click **Connect this Chrome** at the top of the panel. When the top says "Connected", you are ready. An admin must
    turn on the "Chrome control" switch.
 
-The website hands the key only to this extension (its ID is fixed by `key` in `manifest.json`). You can still paste a
-key by hand: ⚙ → key from **Connect Chrome** on the Connectors page → **Save and connect**.
+The website hands the key only to this extension (its ID is fixed by `key` in `manifest.json`). To connect as another
+account, sign in to that account in the panel's chat, then ⚙ → **Connect this Chrome**. You can still paste a key by
+hand: ⚙ → key from **Make a key by hand** on the Connectors page → **Save and connect**.
 
 ## Use
 

@@ -436,6 +436,7 @@ def test_why_off_names_the_first_thing_to_fix():
         assert chrome_link.why_off(USER, access.Person(USER, modules={"chat": "view"}), None) == chrome_link.OFF_ACCESS
         assert chrome_link.why_off("", access.FULL, None) == chrome_link.OFF_GOOGLE  # the setup password
         assert chrome_link.why_off(OTHER, access.Person(OTHER, admin=True), None) == chrome_link.OFF_KEY
+        assert "Connect this Chrome" in chrome_link.OFF_KEY  # the panel's button, not a key copied by hand
         assert chrome_link.why_off(USER, CHROME_PERSON, None) == ""
         assert chrome_link.why_off(USER, CHROME_PERSON, ["chrome"]) == ""
     finally:

@@ -6,6 +6,7 @@ const frame = $("chat");
 let website = "";
 let windowId = null;
 let pairing = null; // {timer} while waiting for the chat to hand over a key
+let pairProblem = ""; // why the last "Connect this Chrome" failed, shown beside the button until the next try
 const PAIR_WAIT_MS = 15000;
 const PAIR_NOTE = "Connect once and BSM AI can work in this Chrome.";
 const NO_ANSWER = "The chat did not answer. Click ⟳, sign in with Google in the chat, then try again.";
@@ -25,7 +26,7 @@ async function refresh() {
   $("server").value = $("server").value || s.server;
   $("key").placeholder = s.hasKey ? "A key is saved (enter a new one to change it)" : "bsmcr_…";
   $("stop").classList.toggle("hidden", !s.active);
-  if (!pairing) $("pair").classList.toggle("hidden", !L.needsPairing(s.status, s.hasKey));
+  if (!pairing) $("pair").classList.toggle("hidden", !pairProblem && !L.needsPairing(s.status, s.hasKey));
   if (s.website !== website) {
     website = s.website;
     $("website").value = website;
@@ -43,8 +44,9 @@ async function sendTab() {
 function endPairing(problem) {
   clearTimeout(pairing?.timer);
   pairing = null;
-  $("connect").disabled = false;
-  if (problem) $("pairnote").textContent = problem;
+  pairProblem = problem || "";
+  $("connect").disabled = $("again").disabled = false;
+  $("pairnote").textContent = pairProblem || PAIR_NOTE;
   refresh();
 }
 
@@ -52,7 +54,6 @@ function endPairing(problem) {
 async function savePairedKey(key) {
   const s = await chrome.runtime.sendMessage({ type: "status" });
   await chrome.runtime.sendMessage({ type: "save", server: s.server, website: s.website, key });
-  $("pairnote").textContent = PAIR_NOTE;
   endPairing();
 }
 
@@ -77,14 +78,18 @@ $("gear").addEventListener("click", () => {
   $("gear").setAttribute("aria-expanded", String(open));
 });
 $("reload").addEventListener("click", loadChat);
-$("connect").addEventListener("click", () => {
+// "Connect this Chrome": at the top when there is no usable key, and in settings to change the account.
+function startPairing() {
   if (pairing || !origin() || !frame.contentWindow) return;
-  $("connect").disabled = true;
+  $("connect").disabled = $("again").disabled = true;
+  $("pair").classList.remove("hidden");
   $("pairnote").textContent = PAIR_NOTE;
   $("status").textContent = "Connecting this Chrome…";
   pairing = { timer: setTimeout(() => endPairing(NO_ANSWER), PAIR_WAIT_MS) };
   frame.contentWindow.postMessage({ type: "bsm-pair" }, origin());
-});
+}
+$("connect").addEventListener("click", startPairing);
+$("again").addEventListener("click", startPairing);
 $("stop").addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "stop" });
   refresh();

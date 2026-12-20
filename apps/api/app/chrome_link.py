@@ -265,8 +265,9 @@ OFF_ACCESS = "This person's access does not include Chrome control. An admin can
 OFF_GOOGLE = ("Chrome control needs a Google sign-in, and this person signed in with the setup password. "
               "Sign out and sign in with Google.")
 OFF_KEY = ("This Google account has no Chrome key, so the key in the panel was made by another account (or removed). "
-           "Signed in with this account, open Connectors, Chrome control, Connect Chrome, make a key, and paste it in "
-           "the panel's settings (the gear).")
+           "Signed in with this account in the panel's chat, open the panel's settings (the gear) and click "
+           "\"Connect this Chrome\". An older extension without that button: remove it and install the new one from "
+           "Connectors, Chrome control.")
 NEEDS_CLAUDE = ("Chrome control works only on Claude models, so this model has no Chrome tools: ignore any Chrome "
                 "instructions above. If the user asks about their Chrome tab or for anything in Chrome, tell them to "
                 "choose a Claude model in the model picker.")

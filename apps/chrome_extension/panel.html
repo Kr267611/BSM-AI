@@ -27,6 +27,8 @@
   input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
           background: var(--paper); color: var(--ink); font: inherit; }
   #save { margin-top: 10px; padding: 7px 12px; background: var(--accent); color: #fff; }
+  #again { margin-top: 10px; padding: 7px 12px; background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  #again:disabled { opacity: .6; cursor: default; }
   iframe { flex: 1; width: 100%; border: 0; background: var(--paper); }
   .hidden { display: none !important; }
 </style>
@@ -51,6 +53,7 @@
     <label for="website">Website</label>
     <input id="website" type="url">
     <button id="save">Save and connect</button>
+    <button id="again" title="Makes a new key for the account signed in to the chat below">Connect this Chrome</button>
   </section>
   <iframe id="chat" title="BSM AI chat" allow="microphone; clipboard-write"></iframe>
   <script src="lib.js"></script>

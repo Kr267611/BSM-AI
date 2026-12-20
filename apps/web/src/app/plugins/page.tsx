@@ -686,6 +686,7 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
       </div>
 
       <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-ink-2">
+        <li>If an older BSM AI extension is installed, remove it in <code>chrome://extensions</code> first.</li>
         <li>
           <a className="inline-flex items-center gap-1 font-medium text-accent hover:underline" href="/bsm-ai-chrome.zip" download>
             <Download size={14} /> Download the extension
@@ -695,7 +696,10 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
         <li>
           In Chrome open <code>chrome://extensions</code>, turn on <b>Developer mode</b>, and choose that folder with <b>Load unpacked</b>.
         </li>
-        <li>Click <b>Connect Chrome</b>, copy the key and paste it into the extension&apos;s popup.</li>
+        <li>
+          Click the BSM AI icon in Chrome&apos;s toolbar, then <b>Connect this Chrome</b> at the top of the side panel. When it
+          says &ldquo;Connected&rdquo;, you are ready.
+        </li>
       </ol>
 
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
@@ -722,7 +726,7 @@ function ChromePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bool
       <div className="mt-4">
         {google ? (
           <button className={`${btnPrimary} inline-flex items-center gap-1.5`} onClick={() => setAdding(true)}>
-            <Plus size={16} /> Connect Chrome
+            <Plus size={16} /> Make a key by hand
           </button>
         ) : (
           <p className="text-[13px] text-ink-3">Sign in with Google to connect Chrome (a password sign-in cannot connect it).</p>
@@ -757,7 +761,7 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
   if (key) {
     return (
       <Dialog title="Chrome key" onClose={onClose}>
-        <p className="text-[13.5px] text-ink-2">This key is shown only now. Copy it, paste it into the extension&apos;s popup and click Save.</p>
+        <p className="text-[13.5px] text-ink-2">This key is shown only now. Copy it, then in the extension&apos;s side panel click ⚙, paste it and click Save and connect.</p>
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
           <code className="min-w-0 flex-1 break-all text-[12.5px]">{key}</code>
           <button
@@ -767,7 +771,7 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
             {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
           </button>
         </div>
-        <p className="mt-3 text-[13px] text-ink-3">Treat the key like a password. When the popup says &ldquo;Connected&rdquo;, you are ready.</p>
+        <p className="mt-3 text-[13px] text-ink-3">Treat the key like a password. When the panel says &ldquo;Connected&rdquo;, you are ready.</p>
         <div className="mt-6 flex justify-end">
           <button className={btnPrimary} onClick={onClose}>
             Done
@@ -778,7 +782,7 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title="Connect Chrome" onClose={onClose}>
+    <Dialog title="Make a Chrome key" onClose={onClose}>
       <form onSubmit={submit}>
         <label className="grid gap-1.5 text-[13px] font-medium text-ink-2">
           Name (which computer)
