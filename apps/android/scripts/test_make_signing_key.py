@@ -44,3 +44,15 @@ def test_never_overwrites_a_key(tmp_path):
     with pytest.raises(SystemExit):
         make_signing_key.make(out)
     assert out.read_bytes() == b"old"
+
+
+def test_printed_password_line_is_exactly_the_password(tmp_path, monkeypatch, capsys):
+    # The person copies the line under ANDROID_KEYSTORE_PASSWORD into GitHub: no stray spaces on it.
+    out = tmp_path / "k.p12"
+    monkeypatch.setattr(sys, "argv", ["make_signing_key.py", str(out)])
+    make_signing_key.main()
+    lines = capsys.readouterr().out.splitlines()
+    password = lines[lines.index("ANDROID_KEYSTORE_PASSWORD") + 1]
+    assert password == password.strip() and len(password) >= 32
+    pkcs12.load_key_and_certificates(out.read_bytes(), password.encode())
+    assert lines[lines.index("ANDROID_KEYSTORE_B64") + 1] == lines[lines.index("ANDROID_KEYSTORE_B64") + 1].strip()

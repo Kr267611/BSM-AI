@@ -62,7 +62,8 @@ def main() -> None:
     print(f"Wrote {out}. Keep it and the password safe; never commit them.\n")
     print("Add these two secrets in GitHub: Settings > Secrets and variables > Actions > New repository secret\n")
     print("ANDROID_KEYSTORE_PASSWORD")
-    print(password, "\n")
+    print(password)
+    print()
     print("ANDROID_KEYSTORE_B64")
     print(base64.b64encode(out.read_bytes()).decode())
 
