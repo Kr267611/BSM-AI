@@ -426,8 +426,8 @@ Nothing connects *to* the device, so no ports are opened.
   Send), `open_dialer` (the person presses Call), and with a card `open_map` and `open_url`. When the app is in the
   background and its Accessibility service is off, Android only lets it post a "Tap to open" notification, and the tool
   says so. Release: `pc_link.PHONE_VERSION` (served at `GET /api/phone/version`
-  with the exact release URL), then tag `android-v<version>`; the release carries `BSM-AI.apk` and its `.sha256` and
-  is not marked latest. The app checks at start and daily, downloads, checks the SHA-256 and opens Android's
+  with the exact release URL); a push to `main` with a new version makes the tag `android-v<version>` and the release
+  (`android-release.yml`), which carries `BSM-AI.apk` and its `.sha256` and is not marked latest. The app checks at start and daily, downloads, checks the SHA-256 and opens Android's
   installer.
 - **Phone screen control** (design: `docs/superpowers/specs/2026-12-20-phone-screen-control-design.md`): the app's
   Accessibility service (`ScreenService`) turns the window in front into a short element list with refs, like the

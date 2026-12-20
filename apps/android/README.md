@@ -10,6 +10,7 @@ core/   plain Kotlin, no Android: the WebSocket protocol, phone numbers, app sea
 app/    the Android app (com.bsmai.phone): chat WebView, Setup screen, pairing, the connection service,
         opening apps, updates.
 scripts/make_signing_key.py   makes the release signing key (once).
+scripts/release_version.py    which version a release run builds (a tag, or PHONE_VERSION on main).
 ```
 
 ## Build and test
@@ -56,9 +57,10 @@ then uninstalls the app and installs it once more.
 ## Release
 
 1. Set `PHONE_VERSION` in `apps/api/app/pc_link.py` to the new version (now `0.2.0`) and push to `main`.
-2. Push a tag with the same version: `git tag android-v0.2.0; git push origin android-v0.2.0`.
-3. `.github/workflows/android-release.yml` builds the signed `BSM-AI.apk` and `BSM-AI.apk.sha256` and attaches them
-   to a release that is not marked "latest" (the desktop app's download uses the latest release).
+2. `.github/workflows/android-release.yml` sees the new version (`scripts/release_version.py`) and, when there is no
+   release `android-v<version>` yet, builds the signed `BSM-AI.apk` and `BSM-AI.apk.sha256`, makes the tag and
+   attaches them to a release that is not marked "latest" (the desktop app's download uses the latest release).
+   Pushing the tag by hand (`git tag android-v0.2.0; git push origin android-v0.2.0`) still works too.
 
 `GET /api/phone/version` names the exact release, so the website's **Get the Android app** button and the update
 check in the app both point at it. The app asks at start and then once a day; when a newer version is out it shows
