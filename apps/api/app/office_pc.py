@@ -51,6 +51,8 @@ MAX_TOOLS = 20
 TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 REVOKED = 4401  # close code: key unknown or removed
 REPLACED = 4000  # close code: the same PC connected again
+PHONE_OFFLINE = ("The phone is offline (the BSM AI app is not connected, or the phone has no internet). Open BSM AI "
+                 "on the phone and ask again.")
 OFFLINE = "The PC is offline (BSM AI is not running there, or it has no internet). Start BSM AI on that PC and ask again."
 
 DESCRIPTION = "Files in the folders you allowed on this office computer, and the tasks set up there. Claude models only."
@@ -339,6 +341,52 @@ async def serve(ws: WebSocket, device: dict) -> None:
 AUTO_ON_OWN_PC = ("run_task",)
 
 
+def _text(description: str) -> dict:
+    return {"type": "string", "description": description}
+
+
+# Phone control (Stage 1): the server, not the phone, decides each phone tool's words, input and card.
+# name -> (description for the AI, input schema, needs an approval card)
+PHONE_TOOLS: dict[str, tuple[str, dict, bool]] = {
+    "list_apps": ("Phone pe installed apps ki list (naam aur package). query do to sirf milte-julte naam.",
+                  {"type": "object", "properties": {"query": _text("App ke naam ka hissa (khaali = sab)")}}, False),
+    "open_app": ("Phone pe app kholo naam se. camera, gallery/photos, files, contacts aur settings bhi khulte hain.",
+                 {"type": "object", "required": ["name"], "properties": {"name": _text("App ka naam, jaise WhatsApp")}},
+                 False),
+    "open_whatsapp": ("Phone pe is number ki WhatsApp chat kholo; text ho to draft mein likh do, bhejna user khud dabayega.",
+                      {"type": "object", "required": ["number"], "properties": {
+                          "number": _text("Mobile number, jaise 98765 43210"),
+                          "text": _text("Draft message (bheja nahi jayega)")}}, False),
+    "open_dialer": ("Phone pe call screen kholo, number bhar ke; call user khud lagayega.",
+                    {"type": "object", "required": ["number"], "properties": {"number": _text("Mobile number")}}, False),
+    "open_map": ("Phone pe Maps mein jagah ya rasta dhoondo (search phone se bahar jaata hai, isliye card lagta hai).",
+                 {"type": "object", "required": ["query"], "properties": {"query": _text("Jagah ya address")}}, True),
+    "open_url": ("Phone ke browser mein website kholo (card lagta hai).",
+                 {"type": "object", "required": ["url"], "properties": {"url": _text("Poora address, https://...")}}, True),
+}
+
+
+def _phone_tools(device_id: str, link: "Link") -> list:
+    from .tools import Tool
+
+    out = []
+    label = f"[Aapka phone: {link.device.get('name') or 'Phone'}]"
+    for t in link.tools:
+        if t["name"] not in PHONE_TOOLS:
+            continue  # only tools the server knows; the phone's own words and flags are ignored
+        description, schema, card = PHONE_TOOLS[t["name"]]
+
+        async def run(args: dict, _name=t["name"], _card=card) -> dict:
+            current = LINKS.get(device_id)
+            if not current or current.closed:
+                raise ToolInputError(PHONE_OFFLINE)
+            return await current.call(_name, args, TASK_TIMEOUT if _card else CALL_TIMEOUT)
+
+        out.append(Tool(ToolSpec(f"pc_{device_id}__{t['name']}", f"{label} {description}"[:1024], schema), run=None,
+                        arun=run, needs_approval=card, fixed_input=card, plugin=PHONE, claude_only=True))
+    return out
+
+
 def agent_tools(user_email: str = "") -> list:
     """Company PCs: files/tasks for everyone, screen only for an admin. Personal PCs: only their owner."""
     from . import access
@@ -352,6 +400,10 @@ def agent_tools(user_email: str = "") -> list:
         owner = link.device.get("user_email")
         if owner and owner != me:
             continue  # someone else's own PC
+        if kind_of(link.device) == PHONE:
+            if owner:  # a phone always has an owner; never a screen tool in Stage 1
+                out.extend(_phone_tools(device_id, link))
+            continue
         plugin = PERSONAL if owner else f"pc_{device_id}"
         label = "Aapka PC" if owner else "Office PC"
         for t in link.tools:

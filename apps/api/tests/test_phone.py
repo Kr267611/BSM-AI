@@ -54,3 +54,67 @@ def test_only_pc_or_phone_kinds(client):
 def test_phone_tools_belong_to_the_phone_module():
     t = tools.Tool(tools.ToolSpec("pc_x__open_app", "d", {"type": "object"}), run=None, plugin="phone")
     assert tools.module_for(t) == ("phone", access.VIEW)
+
+
+# ---- phone tools come from the server's table ------------------------------------------------
+
+def tool(name, ro=True):
+    return {"name": name, "description": "the phone's own words", "read_only": ro,
+            "input_schema": {"type": "object", "properties": {"x": {"type": "string"}}}}
+
+
+def phone_online(device_id, owner, tools_, screen=None, name="Ramesh's phone"):
+    office_pc.LINKS[device_id] = office_pc.Link(
+        None, {"id": device_id, "name": name, "user_email": owner, "kind": "phone"}, "Pixel 8", tools_, screen)
+
+
+def phone_tools(email, device_id, plugin_on=True):
+    store.execute("UPDATE plugins SET enabled=%s WHERE id='phone'", (1 if plugin_on else 0,))
+    return {t.spec.name: t for t in tools.enabled_tools(None, email) if t.spec.name.startswith(f"pc_{device_id}__")}
+
+
+def test_phone_tools_come_from_the_server_table(client):
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    phone_online(p["id"], A, [tool("open_app"), tool("open_url", ro=True), tool("wipe_phone")])
+    got = phone_tools(A, p["id"])
+    assert set(got) == {f"pc_{p['id']}__open_app", f"pc_{p['id']}__open_url"}
+    url, app = got[f"pc_{p['id']}__open_url"], got[f"pc_{p['id']}__open_app"]
+    assert url.needs_approval and url.fixed_input and not app.needs_approval  # the phone said open_url was read-only
+    assert all(t.plugin == "phone" and t.claude_only and t.auto is None for t in got.values())
+    assert app.spec.description.startswith("[Aapka phone: Ramesh's phone]")
+    assert "the phone's own words" not in app.spec.description
+    assert app.spec.input_schema == office_pc.PHONE_TOOLS["open_app"][1]
+
+
+def test_every_phone_tool_has_the_cards_the_design_names():
+    cards = {name: card for name, (_, _, card) in office_pc.PHONE_TOOLS.items()}
+    assert cards == {"list_apps": False, "open_app": False, "open_whatsapp": False, "open_dialer": False,
+                     "open_map": True, "open_url": True}
+
+
+def test_phone_tools_only_in_owner_chat(client):
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    phone_online(p["id"], A, [tool("open_app"), tool("open_dialer")])
+    assert len(phone_tools(A, p["id"])) == 2
+    assert phone_tools(B, p["id"]) == {}
+
+
+def test_phone_switch_off_hides_phone_tools(client):
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    phone_online(p["id"], A, [tool("open_app")])
+    assert phone_tools(A, p["id"], plugin_on=False) == {}
+
+
+def test_phone_never_offers_screen_control_in_stage_one(client):
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    phone_online(p["id"], A, [tool("open_app")], screen={"width": 576, "height": 1280, "off": []})
+    assert f"pc_{p['id']}__screen_control" not in phone_tools(A, p["id"])
+
+
+def test_person_without_phone_access_is_refused(client):
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    phone_online(p["id"], A, [tool("open_app")])
+    t = phone_tools(A, p["id"])[f"pc_{p['id']}__open_app"]
+    without = access.Person(A, False, {"chat": access.VIEW, "computer": access.VIEW}, ())
+    with_phone = access.Person(A, False, {"chat": access.VIEW, "phone": access.VIEW}, ())
+    assert tools.refusal(t, {}, without) and tools.refusal(t, {}, with_phone) is None
