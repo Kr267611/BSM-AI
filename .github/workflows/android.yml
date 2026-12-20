@@ -36,10 +36,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Signing key script tests
         run: uv run --no-project --python 3.12 --with cryptography --with pytest pytest -q apps/android/scripts
-      - name: Release build signed with a throwaway key
+      - name: Release build signed with a throwaway key, pasted the way Windows pastes it
         run: |
           password=$(uv run --no-project --python 3.12 --with cryptography python -c "import pathlib, sys; sys.path.insert(0, 'apps/android/scripts'); import make_signing_key; print(make_signing_key.make(pathlib.Path(sys.argv[1])))" "$RUNNER_TEMP/throwaway.p12")
-          ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/throwaway.p12" ANDROID_KEYSTORE_PASSWORD="$password" \
+          export KEYSTORE_B64="$(base64 -w 76 "$RUNNER_TEMP/throwaway.p12" | sed 's/$/\r/')"
+          export KEYSTORE_PASSWORD="$password"$' \r'
+          bash apps/android/scripts/decode_keystore.sh "$RUNNER_TEMP/decoded.p12"
+          ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/decoded.p12" ANDROID_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
             gradle -p apps/android --no-daemon :app:assembleRelease -PappVersion=0.1.1
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
           "$apksigner" verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk

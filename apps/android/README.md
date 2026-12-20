@@ -39,9 +39,18 @@ computer you trust:
 uv run --no-project --with cryptography apps/android/scripts/make_signing_key.py
 ```
 
-It writes `bsm-ai-android.p12` and prints two values. In GitHub: Settings, Secrets and variables, Actions, New
-repository secret, add **ANDROID_KEYSTORE_PASSWORD** and **ANDROID_KEYSTORE_B64** with those values. Keep the
-`.p12` file and the password somewhere safe (not in git, not in chat). If the key is lost, make a new one: everyone
+Run it outside the repository folder or give it a path there, for example
+`... make_signing_key.py "$HOME\bsm-ai-android.p12"`, so the key can never be committed. It prints the password
+under **ANDROID_KEYSTORE_PASSWORD** (double-click the line to copy it). The long **ANDROID_KEYSTORE_B64** value is
+easiest to copy with:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\bsm-ai-android.p12")) | Set-Clipboard
+```
+
+In GitHub: Settings, Secrets and variables, Actions, New repository secret, add **ANDROID_KEYSTORE_PASSWORD** and
+**ANDROID_KEYSTORE_B64**. Spaces and line breaks from the paste do not matter; the release checks that the password
+opens the key and says so if not. Keep the `.p12` file and the password somewhere safe (not in git, not in chat). If the key is lost, make a new one: everyone
 then uninstalls the app and installs it once more.
 
 ## Release
