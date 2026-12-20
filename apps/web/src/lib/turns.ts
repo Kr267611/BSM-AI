@@ -37,7 +37,14 @@ export type ApprovalStep = {
   decision?: string;
 };
 
-export type StepItem = LlmStep | ToolStep | ApprovalStep;
+/** A write that ran without a card because the person chose Permission mode Auto. */
+export type AutoStep = {
+  kind: "auto";
+  tool: string;
+  summary: string;
+};
+
+export type StepItem = LlmStep | ToolStep | ApprovalStep | AutoStep;
 
 export type Route = Extract<AgentEvent, { type: "route" }>;
 
@@ -113,6 +120,8 @@ export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
         ...turn,
         steps: turn.steps.map((s) => (s.kind === "approval" && s.approval_id === ev.approval_id ? { ...s, decision: ev.decision } : s)),
       };
+    case "auto_approved":
+      return { ...turn, steps: [...turn.steps, { kind: "auto", tool: ev.tool, summary: ev.summary }] };
     case "file": {
       const files = turn.files ?? [];
       if (files.some((f) => f.file_id === ev.file_id)) return turn;
@@ -162,6 +171,11 @@ export function sheetsMade(turn: Turn): SheetMade[] {
 export function pendingApproval(turn: Turn): ApprovalStep | null {
   const a = turn.steps.find((s): s is ApprovalStep => s.kind === "approval" && !s.decision);
   return a ?? null;
+}
+
+/** Writes of this answer that ran in Auto, shown as "Auto done" under it. */
+export function autoDone(turn: Turn): AutoStep[] {
+  return turn.steps.filter((s): s is AutoStep => s.kind === "auto");
 }
 
 export function providerOf(turn: Turn): Provider {

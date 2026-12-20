@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import { api, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
-import { applyEvent, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
+import { applyEvent, autoDone, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
+import { modeNote, modeToSend, PERMISSION_KEY, type PermissionMode } from "@/lib/permission";
 import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
@@ -70,6 +71,10 @@ export function Chat() {
   const [input, setInput] = useState("");
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [model, setModel] = useState("auto");
+  // Permission mode: the choice is kept in this browser; Auto is used only while an admin allows it (the server checks).
+  const autoAllowed = can(useMe(), "auto_mode");
+  const [savedMode, setSavedMode] = useState<string | null>(null);
+  const mode = modeToSend(savedMode, autoAllowed);
   const panel = usePanel();
   useEffect(() => {
     if (panel) listenForPanelTab(); // the Chrome side panel then tells us which tab is open beside it
@@ -91,6 +96,7 @@ export function Chat() {
     api<Health>("/api/health").then(setHealth).catch(() => setOffline(true));
     const saved = localStorage.getItem("bsm:model");
     if (saved) setModel(saved);
+    setSavedMode(localStorage.getItem(PERMISSION_KEY));
   }, []);
 
   // Load a saved chat when the URL points at one we didn't just create.
@@ -143,7 +149,7 @@ export function Chat() {
       try {
         await streamChat(
           { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets,
-            tab: panelTab() ?? undefined },
+            tab: panelTab() ?? undefined, permission: mode },
           (ev) => {
             if (ev.type === "conversation") {
               setConvBot(ev.bot);
@@ -171,7 +177,7 @@ export function Chat() {
       }
       return latest;
     },
-    [model, router, running, botId, sheets],
+    [model, router, running, botId, sheets, mode],
   );
 
   const attach = {
@@ -179,6 +185,16 @@ export function Chat() {
     onAdd: (s: AttachedSheet) => setSheets((prev) => (prev.some((x) => x.id === s.id) || prev.length >= MAX_SHEETS ? prev : [...prev, s])),
     onRemove: (id: string) => setSheets((prev) => prev.filter((x) => x.id !== id)),
   };
+
+  const permission = autoAllowed
+    ? {
+        mode,
+        onChange: (m: PermissionMode) => {
+          setSavedMode(m);
+          localStorage.setItem(PERMISSION_KEY, m);
+        },
+      }
+    : undefined;
 
   function pickModel(id: string) {
     setModel(id);
@@ -247,6 +263,8 @@ export function Chat() {
               onStop={() => abort.current?.abort()}
               running={running}
               attach={attach}
+              permission={permission}
+              mode={mode}
               onVoice={() => setVoiceOpen(true)}
               centered
               starters={<Starters onPick={send} />}
@@ -271,6 +289,8 @@ export function Chat() {
             onStop={() => abort.current?.abort()}
             running={running}
             attach={attach}
+            permission={permission}
+            mode={mode}
             onVoice={() => setVoiceOpen(true)}
           />
         </>
@@ -366,12 +386,31 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
           <Markdown text={turn.text} />
         </div>
       )}
+      <AutoDone turn={turn} />
       {turn.files && turn.files.length > 0 && <FileButtons files={turn.files} />}
       <SheetCards turn={turn} />
       {turn.status === "done" && <ReportCard turn={turn} question={question} />}
       <SheetUndo turn={turn} />
       {turn.status === "done" && turn.messageId && <AnswerActions turn={turn} question={question} />}
     </article>
+  );
+}
+
+/** Writes that ran without a card because Permission mode is Auto, so the person still sees what changed. */
+function AutoDone({ turn }: { turn: Turn }) {
+  const done = autoDone(turn);
+  if (!done.length) return null;
+  return (
+    <ul aria-label="Done in Auto mode" className="mt-3 space-y-1.5">
+      {done.map((s, i) => (
+        <li key={i} className="flex items-start gap-2 rounded-lg border border-ok/25 bg-ok-soft px-3 py-2 text-[13px] text-ink">
+          <BadgeCheck size={15} className="mt-0.5 flex-none text-ok" />
+          <span>
+            <span className="font-medium text-ok">Auto done:</span> {s.summary}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -494,6 +533,8 @@ function Composer(props: {
   onStop: () => void;
   running: boolean;
   attach: { sheets: AttachedSheet[]; onAdd: (s: AttachedSheet) => void; onRemove: (id: string) => void };
+  permission?: { mode: PermissionMode; onChange: (mode: PermissionMode) => void };
+  mode: PermissionMode;
   onVoice: () => void;
   centered?: boolean;
   starters?: ReactNode;
@@ -525,7 +566,7 @@ function Composer(props: {
         </p>
       )}
       <div className="flex items-end gap-1.5">
-        <SheetPicker selected={props.attach.sheets} onAdd={props.attach.onAdd} />
+        <SheetPicker selected={props.attach.sheets} onAdd={props.attach.onAdd} permission={props.permission} />
         <label htmlFor="composer" className="sr-only">
           Ask a question
         </label>
@@ -581,7 +622,7 @@ function Composer(props: {
       </div>
       {props.starters && <div className="hidden md:block">{props.starters}</div>}
       <p className={`mx-auto mt-2 max-w-[860px] text-[12px] text-ink-3 ${props.centered ? "text-center" : ""}`}>
-        BSM AI can make mistakes. It asks for your approval before sending or writing anything.
+        {modeNote(props.mode)}
       </p>
     </div>
   );

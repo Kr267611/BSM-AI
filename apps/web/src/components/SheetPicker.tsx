@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, FileSpreadsheet, Plus, Search, X } from "lucide-react";
 import { api, timeAgo, type AttachedSheet } from "@/lib/api";
+import { MODES, type PermissionMode } from "@/lib/permission";
 
 export const MAX_SHEETS = 3;
 
@@ -19,15 +20,21 @@ type PickerResponse = {
 };
 const SHOW_AT_ONCE = 200; // the rest are a search away
 
-/** The + button in the question box: every Google Sheet in the person's own Drive and the shared folder, newest first. */
+/**
+ * The + button in the question box: every Google Sheet in the person's own Drive and the shared folder, newest first.
+ * With `permission` (people who may use Auto) it first opens a small menu: add a sheet, or pick the Permission mode.
+ */
 export function SheetPicker({
   selected,
   onAdd,
+  permission,
 }: {
   selected: AttachedSheet[];
   onAdd: (s: AttachedSheet) => void;
+  permission?: { mode: PermissionMode; onChange: (mode: PermissionMode) => void };
 }) {
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"menu" | "sheets">("sheets");
   const [data, setData] = useState<PickerResponse | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -47,17 +54,22 @@ export function SheetPicker({
     };
   }, [open]);
 
+  function showSheets() {
+    setView("sheets");
+    setQuery("");
+    // Fetched on every open, so a sheet added to Drive a minute ago shows up.
+    setFailed(null);
+    api<PickerResponse>("/api/drive/sheet-picker")
+      .then(setData)
+      .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
+  }
+
   function toggle() {
     const next = !open;
     setOpen(next);
-    setQuery("");
-    if (next) {
-      // Fetched on every open, so a sheet added to Drive a minute ago shows up.
-      setFailed(null);
-      api<PickerResponse>("/api/drive/sheet-picker")
-        .then(setData)
-        .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
-    }
+    if (!next) return;
+    if (permission) setView("menu");
+    else showSheets();
   }
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -73,15 +85,63 @@ export function SheetPicker({
       <button
         type="button"
         onClick={toggle}
-        aria-label="Add a sheet from Drive"
-        title="Add a sheet from Drive"
+        aria-label={permission ? "Add a sheet or change the permission mode" : "Add a sheet from Drive"}
+        title={permission ? `Add a sheet · Permission mode: ${permission.mode === "auto" ? "Auto" : "Ask every time"}` : "Add a sheet from Drive"}
         aria-expanded={open}
-        className={`grid size-10 place-items-center rounded-xl text-ink-2 transition hover:bg-line hover:text-ink ${open ? "bg-line text-ink" : ""}`}
+        className={`relative grid size-10 place-items-center rounded-xl text-ink-2 transition hover:bg-line hover:text-ink ${open ? "bg-line text-ink" : ""}`}
       >
         <Plus size={20} />
+        {permission?.mode === "auto" && (
+          <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-ok" aria-hidden />
+        )}
       </button>
 
-      {open && (
+      {open && view === "menu" && permission && (
+        <div
+          role="menu"
+          aria-label="Add or change the permission mode"
+          className="absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-2rem))] rounded-xl border border-line bg-surface p-1.5 shadow-[0_8px_24px_rgba(28,31,29,0.10)]"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            autoFocus
+            onClick={showSheets}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14px] text-ink hover:bg-paper"
+          >
+            <FileSpreadsheet size={17} className="flex-none text-ok/80" />
+            Add a sheet from Drive
+          </button>
+          <div className="my-1 border-t border-line" />
+          <p className="px-2 pt-1 pb-0.5 text-[12px] font-medium text-ink-3">Permission mode</p>
+          {MODES.map((m) => {
+            const on = permission.mode === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                onClick={() => {
+                  permission.onChange(m.id);
+                  setOpen(false);
+                }}
+                className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-paper"
+              >
+                <span className="mt-0.5 grid size-4 flex-none place-items-center">
+                  {on && <Check size={15} className="text-accent" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] text-ink">{m.label}</span>
+                  <span className="block text-[12px] text-ink-3">{m.help}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {open && view === "sheets" && (
         <div
           role="dialog"
           aria-label="Add a sheet from Drive"

@@ -200,6 +200,7 @@ export type AgentEvent =
   | { type: "tool_result"; id: string; ok: boolean; result?: Record<string, unknown>; rows?: number; ms?: number; error?: string }
   | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | DriveCard | null }
   | { type: "approval_result"; approval_id: string; decision: string }
+  | { type: "auto_approved"; tool: string; summary: string; card?: SheetCard | DriveCard | null } // ran without a card (Auto)
   | { type: "file"; step: number; file_id: string; name: string; mime: string }
   | { type: "screen"; step: number; pc?: string; image?: string }
   | { type: "answer"; text: string }
@@ -332,6 +333,7 @@ export async function streamChat(
     user_name?: string;
     sheets?: AttachedSheet[];
     tab?: PanelTab; // the tab open beside the Chrome side panel
+    permission?: "ask" | "auto"; // Permission mode; the server checks who may use Auto
   },
   onEvent: (ev: AgentEvent) => void,
   signal?: AbortSignal,
