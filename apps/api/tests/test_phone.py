@@ -1,8 +1,12 @@
 """Phone control: each person pairs their own Android phone; BSM AI opens apps, chats and the call screen on it."""
 
+import base64
+import hashlib
+import uuid
+
 import pytest
 
-from app import access, auth, office_pc, store, tools
+from app import access, auth, office_pc, pc_link, store, tools
 
 pytestmark = pytest.mark.db
 
@@ -24,6 +28,7 @@ def forget_test_devices(client):  # client: app start-up makes the tables
             office_pc.LINKS.pop(r["id"], None)
             store.execute("DELETE FROM pc_devices WHERE id=%s", (r["id"],))
     store.execute("UPDATE plugins SET enabled=0 WHERE id='phone'")
+    store.execute("DELETE FROM pc_links")
 
 
 # ---- device kind, module and connector -----------------------------------------------------
@@ -118,3 +123,60 @@ def test_person_without_phone_access_is_refused(client):
     without = access.Person(A, False, {"chat": access.VIEW, "computer": access.VIEW}, ())
     with_phone = access.Person(A, False, {"chat": access.VIEW, "phone": access.VIEW}, ())
     assert tools.refusal(t, {}, without) and tools.refusal(t, {}, with_phone) is None
+
+
+# ---- pairing a phone, and the app version ---------------------------------------------------
+
+VERIFIER = "p" * 64
+CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).decode().rstrip("=")
+
+
+def link(client, email=A, **extra):
+    r = client.post("/api/pc/link", json={"challenge": CHALLENGE, "pc": "Pixel 8", **extra}, headers=H(email))
+    assert r.status_code == 200, r.text
+    return client.post("/api/pc/link/exchange", json={"code": r.json()["code"], "verifier": VERIFIER})
+
+
+def device(device_id):
+    return store.rows("SELECT name, kind, user_email FROM pc_devices WHERE id=%s", (device_id,))[0]
+
+
+def test_phone_link_makes_a_phone_device(client):
+    r = link(client, kind="phone")
+    assert r.status_code == 200, r.text
+    assert device(r.json()["device_id"]) == {"name": "Ramesh's phone (Pixel 8)", "kind": "phone", "user_email": A}
+
+
+def test_pc_link_is_unchanged(client):
+    r = link(client)
+    assert r.status_code == 200, r.text
+    assert device(r.json()["device_id"]) == {"name": "Ramesh's PC (Pixel 8)", "kind": "pc", "user_email": A}
+
+
+@pytest.fixture
+def staff_with_computer_only(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", BOSS)
+    email = f"p{uuid.uuid4().hex[:8]}@bhaskarsilkmills.in"
+    access.create(email, "Ramesh", {"chat": "view", "computer": "view"}, [], BOSS)
+    yield email
+    store.execute("DELETE FROM accounts WHERE email=%s", (email,))
+
+
+def test_phone_link_needs_phone_access_not_computer(client, staff_with_computer_only):
+    assert link(client, staff_with_computer_only, kind="phone").status_code == 403
+    assert link(client, staff_with_computer_only).status_code == 200  # the same person may still pair a PC
+
+
+def test_link_kind_must_be_pc_or_phone(client):
+    r = client.post("/api/pc/link", json={"challenge": CHALLENGE, "pc": "X", "kind": "tablet"}, headers=H(A))
+    assert r.status_code == 422
+
+
+def test_phone_version_names_the_exact_release(client):
+    r = client.get("/api/phone/version")  # no sign-in: the app asks before anyone is signed in
+    assert r.status_code == 200
+    out = r.json()
+    assert out["version"] == pc_link.PHONE_VERSION
+    assert out["url"] == f"https://github.com/Kr267611/BSM-AI/releases/download/android-v{out['version']}/BSM-AI.apk"
+    assert out["sha256_url"] == out["url"] + ".sha256"
+    assert client.get("/api/desktop/version").json()["url"].endswith("/releases/latest/download/BSM-AI-Setup.exe")

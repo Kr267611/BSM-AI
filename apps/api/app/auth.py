@@ -32,7 +32,7 @@ RENEW_AFTER = 3600
 TOKEN_HEADER = "X-BSM-Token"
 
 OPEN_PATHS = {"/api/health", "/api/login", "/api/auth/config", "/api/auth/google/start", "/api/auth/google/callback",
-              "/api/pc/link/exchange", "/api/desktop/version"}
+              "/api/pc/link/exchange", "/api/desktop/version", "/api/phone/version"}
 
 
 def google_enabled() -> bool:

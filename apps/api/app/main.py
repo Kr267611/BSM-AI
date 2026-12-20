@@ -1364,6 +1364,7 @@ def add_pc_device(body: PcDeviceIn, request: Request):
 class PcLinkIn(BaseModel):
     challenge: str
     pc: str
+    kind: Literal["pc", "phone"] = "pc"
 
 
 class PcLinkExchangeIn(BaseModel):
@@ -1378,7 +1379,7 @@ def start_pc_link(body: PcLinkIn, request: Request):
     if not user:
         raise HTTPException(400, "Sign in with Google to connect a PC.")
     try:
-        return {"code": pc_link.start(user, body.challenge, body.pc)}
+        return {"code": pc_link.start(user, body.challenge, body.pc, body.kind)}
     except pc_link.LinkError as e:
         raise HTTPException(e.status, e.message)
 
@@ -1395,6 +1396,12 @@ def exchange_pc_link(body: PcLinkExchangeIn):
 @app.get("/api/desktop/version")
 def desktop_version():
     return {"version": pc_link.DESKTOP_VERSION, "url": pc_link.DESKTOP_URL}
+
+
+@app.get("/api/phone/version")
+def phone_version():
+    url = pc_link.phone_url()
+    return {"version": pc_link.PHONE_VERSION, "url": url, "sha256_url": url + ".sha256"}
 
 
 @app.post("/api/pc/mine")
