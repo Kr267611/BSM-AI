@@ -19,6 +19,6 @@ export function modeToSend(saved: string | null, allowed: boolean): PermissionMo
 /** The line under the question box. */
 export function modeNote(mode: PermissionMode): string {
   return mode === "auto"
-    ? "Auto mode: sheet edits, Drive changes and tasks on your PC run without asking. Messages, new websites and Trash still ask."
+    ? "Auto mode: sheet edits, Drive changes, tasks on your PC and WhatsApp messages from your phone run without asking. Other messages, new websites and Trash still ask."
     : "BSM AI can make mistakes. It asks for your approval before sending or writing anything.";
 }

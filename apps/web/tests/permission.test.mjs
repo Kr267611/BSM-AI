@@ -17,7 +17,7 @@ test("the note under the question box says which mode is on", () => {
   assert.equal(modeNote("ask"), "BSM AI can make mistakes. It asks for your approval before sending or writing anything.");
   assert.equal(
     modeNote("auto"),
-    "Auto mode: sheet edits, Drive changes and tasks on your PC run without asking. Messages, new websites and Trash still ask.",
+    "Auto mode: sheet edits, Drive changes, tasks on your PC and WhatsApp messages from your phone run without asking. Other messages, new websites and Trash still ask.",
   );
 });
 

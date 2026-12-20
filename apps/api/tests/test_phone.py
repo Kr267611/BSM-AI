@@ -135,8 +135,22 @@ def test_screen_tools_need_the_screen_switch(client):
     office_pc.set_screen(p["id"], True)
     got = phone_tools(A, p["id"])
     assert set(got) == {f"pc_{p['id']}__{n}" for n in NEW}
-    assert all(t.auto is None and t.claude_only and t.plugin == "phone" for t in got.values())
+    assert all(t.claude_only and t.plugin == "phone" for t in got.values())
+    assert {n for n, t in got.items() if t.auto is not None} == {f"pc_{p['id']}__send_whatsapp"}
     assert f"pc_{p['id']}__screen_control" not in got  # the PC computer toolset never reaches a phone
+
+
+def test_auto_mode_sends_a_whatsapp_message_without_a_card(client):
+    # The owner chose Auto: one WhatsApp message from their own phone goes without a card. Screen control and its
+    # final taps still ask.
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    office_pc.set_screen(p["id"], True)
+    phone_online(p["id"], A, [tool(n) for n in NEW], screen=dict(SCREEN))
+    got = phone_tools(A, p["id"])
+    send = got[f"pc_{p['id']}__send_whatsapp"]
+    assert send.needs_approval and send.auto({"number": "98765 43210", "text": "hi", "name": "Ramesh"}) is True
+    assert got[f"pc_{p['id']}__screen_start"].auto is None
+    assert got[f"pc_{p['id']}__screen_final_tap"].auto is None
 
 
 def test_screen_tools_need_accessibility_on_the_phone(client):

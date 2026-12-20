@@ -379,7 +379,7 @@ PHONE_TOOLS: dict[str, tuple[str, dict, bool]] = {
                  {"type": "object", "required": ["url"], "properties": {"url": _text("Poora address, https://...")}}, True),
     # Stage 2: the phone lists these only while its Accessibility service is on.
     "send_whatsapp": ("Phone se WhatsApp message bhejo: chat khulti hai aur phone khud Send dabata hai (card lagta hai, "
-                      "user exact message dekhta hai). Naam diya ho to number pehle find_contact se lo; 'name' sirf card "
+                      "user exact message dekhta hai; Auto mode mein bina card ke jata hai). Naam diya ho to number pehle find_contact se lo; 'name' sirf card "
                       "pe dikhane ke liye. Kai contact milein to pehle user se poochho kaunsa.",
                       {"type": "object", "required": ["number", "text"], "properties": {
                           "number": _text("Mobile number, jaise 98765 43210 (find_contact se)"),
@@ -447,9 +447,12 @@ def _phone_tools(device_id: str, link: "Link") -> list:
         precheck = None
         if t["name"] in ("screen_start", "screen_final_tap"):  # a card that cannot work is never shown
             precheck = lambda a, _name=t["name"]: phone_screen.refusal(device_id, _name, a)
+        # Permission mode Auto: one WhatsApp message from the person's own phone may go without a card (the chat still
+        # shows what went to whom). Screen control and its final taps always ask.
+        auto = (lambda a: True) if t["name"] == "send_whatsapp" else None
         out.append(Tool(ToolSpec(f"pc_{device_id}__{t['name']}", f"{label} {description}"[:1024], schema), run=None,
                         arun=run, needs_approval=card, fixed_input=card, precheck=precheck, plugin=PHONE,
-                        claude_only=True))
+                        claude_only=True, auto=auto))
     return out
 
 

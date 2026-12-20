@@ -98,7 +98,8 @@ Design: `docs/superpowers/specs/2026-12-20-phone-screen-control-design.md`.
    saying "Accessibility is off on the phone".
 2. On Connectors, turn on **Screen** for the phone (new phones start with it off).
 3. "Ramesh ko WhatsApp pe hi bhejo": one card with the number and "hi"; after Approve WhatsApp opens, "hi" is sent
-   and the chat says it was sent. Without Accessibility the AI only opens the chat with "hi" typed.
+   and the chat says it was sent. In Permission mode Auto there is no card: the chat shows "Auto" with the number and
+   the text. Without Accessibility the AI only opens the chat with "hi" typed.
 4. A screen job, for example "WhatsApp mein Ramesh ki chat kholo aur last message batao": a plan card, then the bar
    "BSM AI is using your phone" with **Stop** at the top. A Send-type tap asks its own card; when you chat from the
    phone, the bar says "Waiting for your OK in BSM AI" and **Open** brings the chat to the front.

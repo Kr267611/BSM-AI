@@ -1010,8 +1010,8 @@ function PhonePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boole
             <h3 className="text-[15px] font-semibold">Phone control</h3>
             <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
               BSM AI opens apps, chats and the call screen on your own Android phone, and with Screen on (and Accessibility
-              on in the app) it can read the screen and tap and type for you. Sending, paying or calling always asks you
-              first. Claude models only.
+              on in the app) it can read the screen and tap and type for you. Sending, paying or calling asks you first
+              (in Auto mode a WhatsApp message goes without asking). Claude models only.
             </p>
             <p className="mt-1 text-[13px] text-ink-3">{on ? "On." : admin ? "Off: turn the switch on." : "Off: an admin needs to turn it on."}</p>
           </div>

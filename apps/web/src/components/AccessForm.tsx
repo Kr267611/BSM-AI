@@ -38,7 +38,7 @@ const HELP: Record<string, string> = {
   computer: "The AI works on their own PC, after they approve. Needed for the desktop app.",
   phone: "The AI opens apps, chats and the call screen on their own Android phone. Needed for the Android app.",
   auto_mode:
-    "May switch chat to Auto: sheet edits, Drive changes and tasks on their own PC run without a card. Messages, new websites and Trash still ask.",
+    "May switch chat to Auto: sheet edits, Drive changes, tasks on their own PC and WhatsApp messages from their own phone run without a card. Other messages, new websites and Trash still ask.",
 };
 
 type Draft = { email: string; name: string; modules: Record<string, Level>; departments: string[] };
