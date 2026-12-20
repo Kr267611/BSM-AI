@@ -252,7 +252,8 @@ MODULE_LABELS = {
     "chat": "Chat", "company_data": "Company data in chat", "fms": "FMS", "connectors": "Connectors", "skills": "Skills",
     "bots": "Bots", "drive_changes": "Drive changes", "saved_reports": "Saved reports", "reports": "Reports & alerts",
     "memory": "Memory", "models": "Models & routing", "usage": "Usage & budget", "logs": "Run logs & evals",
-    "chrome": "Chrome control", "computer": "Computer control", "auto_mode": "Auto mode in chat"}
+    "chrome": "Chrome control", "computer": "Computer control", "phone": "Phone control",
+    "auto_mode": "Auto mode in chat"}
 
 
 class PersonIn(BaseModel):

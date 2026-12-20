@@ -20,7 +20,7 @@ ON_OFF, VIEW_ONLY, BOTH = (VIEW,), (VIEW,), (VIEW, EDIT)
 MODULES: dict[str, tuple[str, ...]] = {
     "chat": ON_OFF, "company_data": ON_OFF, "fms": BOTH, "connectors": BOTH, "skills": BOTH, "bots": BOTH,
     "drive_changes": BOTH, "saved_reports": BOTH, "reports": BOTH, "memory": BOTH, "models": BOTH, "usage": VIEW_ONLY,
-    "logs": BOTH, "chrome": ON_OFF, "computer": ON_OFF,
+    "logs": BOTH, "chrome": ON_OFF, "computer": ON_OFF, "phone": ON_OFF,
     "auto_mode": ON_OFF}  # may switch chat to Auto: some writes run without a card (Tool.auto)
 ALL_DEPARTMENTS = "*"
 # People who signed in with Google before the panel existed, added once at the first start.

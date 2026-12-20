@@ -39,8 +39,11 @@ CREATE TABLE IF NOT EXISTS pc_devices (id TEXT PRIMARY KEY, name TEXT, key_hash 
     last_seen DOUBLE PRECISION, revoked INTEGER DEFAULT 0);
 ALTER TABLE pc_devices ADD COLUMN IF NOT EXISTS screen_enabled INTEGER DEFAULT 0;
 ALTER TABLE pc_devices ADD COLUMN IF NOT EXISTS user_email TEXT;
+ALTER TABLE pc_devices ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'pc';
 """
 KEY_PREFIX = "bsmpc_"
+PHONE = "phone"  # a person's own Android phone: device kind, plugin and access module (Phone control)
+KINDS = ("pc", PHONE)
 HELLO_WAIT = 10
 CALL_TIMEOUT = 60  # list / read
 TASK_TIMEOUT = 320  # run_task: the PC caps a task at 300 s
@@ -150,20 +153,29 @@ def _set_plugin(device_id: str, status: str, tools: list[dict] | None = None) ->
     store.execute(f"UPDATE plugins SET {fields} WHERE id=%s", (*params, f"pc_{device_id}"))
 
 
-def create_device(name: str, owner: str | None = None) -> dict:
+def create_device(name: str, owner: str | None = None, kind: str = "pc") -> dict:
     """A company PC (owner None, admin pairs it, shown as a connector card) or a person's own PC
-    (owner = their Google email; no card for everyone; its screen switch starts on, the owner chose it)."""
+    (owner = their Google email; no card for everyone; its screen switch starts on, the owner chose it).
+    kind "phone": a person's own Android phone (Phone control); a phone always has an owner."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown device kind: {kind}")
     owner = (owner or "").strip().lower() or None
     name = _one_line(name) or ("Mera PC" if owner else "Office PC")
     device_id = secrets.token_hex(4)
     key = KEY_PREFIX + secrets.token_urlsafe(32)
     now = time.time()
-    store.execute("INSERT INTO pc_devices (id, name, key_hash, created_at, last_seen, revoked, screen_enabled, user_email) "
-                  "VALUES (%s,%s,%s,%s,%s,0,%s,%s)", (device_id, name, _hash(key), now, None, 1 if owner else 0, owner))
+    store.execute("INSERT INTO pc_devices (id, name, key_hash, created_at, last_seen, revoked, screen_enabled, user_email, "
+                  "kind) VALUES (%s,%s,%s,%s,%s,0,%s,%s,%s)",
+                  (device_id, name, _hash(key), now, None, 1 if owner else 0, owner, kind))
     if not owner:
         store.execute("INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
                       (f"pc_{device_id}", name, DESCRIPTION, "Office PC", "offline", 1, "[]", "[]", "{}"))
     return {"id": device_id, "name": name, "key": key}
+
+
+def kind_of(device: dict) -> str:
+    """"phone" or "pc", from the device row (never from what the device says about itself)."""
+    return PHONE if device.get("kind") == PHONE else "pc"
 
 
 def owner_of(device_id: str) -> str | None:
@@ -236,7 +248,7 @@ def status(device_id: str) -> dict:
 
 def list_devices(email: str | None = None) -> list[dict]:
     """None = every PC with its owner (admin); otherwise that person's own PCs only."""
-    sql = "SELECT id, name, created_at, user_email FROM pc_devices WHERE revoked=0"
+    sql = "SELECT id, name, created_at, user_email, kind FROM pc_devices WHERE revoked=0"
     rows = store.rows(sql + " ORDER BY created_at") if email is None else \
         store.rows(sql + " AND user_email=%s ORDER BY created_at", (email.lower(),))
     out = []

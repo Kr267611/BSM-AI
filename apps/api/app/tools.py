@@ -400,7 +400,7 @@ def module_for(tool: Tool) -> tuple[str, str] | None:
         return None
     if tool.plugin == "drive_edit":
         return "drive_changes", access.EDIT
-    if tool.plugin in ("chrome", office_pc.PERSONAL):
+    if tool.plugin in ("chrome", office_pc.PERSONAL, office_pc.PHONE):
         return tool.plugin, access.VIEW
     return "company_data", access.VIEW
 

@@ -93,6 +93,9 @@ PLUGINS = [
     ("computer", "Computer control", "Staff connect their own PC and let BSM AI use its screen (mouse and keyboard), "
      "on their own PC only. Every request needs an approval card. Only an admin can turn it on.", "Computer", "connected", 0,
      [], []),
+    ("phone", "Phone control", "Staff connect their own Android phone; BSM AI opens apps, chats and the call screen on it, "
+     "and with the person's permission uses its screen. Every action that sends or changes something needs an approval "
+     "card. Only an admin can turn it on.", "Phone", "connected", 0, [], []),
     ("database", "Company software", "FMS-BSM, visitor management and the inventory app.", "Data",
      "not_connected", 0, [], []),
     ("file_export", "Tally and Excel exports", "Files exported from Tally and other software.", "Data",
