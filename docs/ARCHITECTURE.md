@@ -101,7 +101,8 @@ apps/pc_connector/         small Python program for a Windows PC: read allowed f
 apps/desktop/              BSM AI for Windows: the website in its own window + the PC connector in-process,
                            browser pairing, offline "Hey BSM", tray; built to BSM-AI-Setup.exe on a tag
 apps/android/              BSM AI for Android (Kotlin): the chat + the phone as a device that opens apps,
-                           WhatsApp, the call screen, maps; core/ is plain Kotlin with the tested logic
+                           WhatsApp, the call screen, maps, and with Accessibility on reads and uses the
+                           screen; core/ is plain Kotlin with the tested logic
 ```
 
 ---
@@ -193,6 +194,7 @@ lines only); nobody else can.
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
 | Devices | `office_pc.py` | Server side of the PC connector and the phone app: device keys and `kind` (`pc`/`phone`), WebSocket link, folder/task tools, screen control, `PHONE_TOOLS` |
+| | `phone_screen.py` | Phone screen control on the server: the phone session of a question, `send_whatsapp` and `screen_*` calls, their card lines, `screen_ask` / `screen_end` |
 | | `pc_link.py` | Browser pairing for the desktop and phone apps (one-time code + PKCE), app versions |
 | | `chrome_link.py` | Server side of the Chrome extension: device keys, WebSocket link, `chrome_*` tools, blocked sites |
 | Quality | `tracing.py` | Run log: one row per question (admins read it on the Run logs page) |
@@ -247,7 +249,8 @@ text filter takes their place; `/api/health` shows which one is in use (`sql_gua
   tools are hidden from non-Claude models (`Tool.claude_only`).
 - Effort: `low` for chat, `medium` normally, `high` when complex.
 - Every model call writes tokens and ₹ to `usage` (`catalog.cost_inr`, `USD_INR`=88). The Usage page sums it.
-- Limits per question: 15 steps, 10 minutes, ₹60 (screen/Chrome sessions: 50 steps, 15 minutes, ₹150).
+- Limits per question: 15 steps, 10 minutes, ₹60 (PC screen, Chrome and phone screen sessions: 50 steps, 15 minutes,
+  ₹150).
   Monthly limit `MONTHLY_BUDGET_INR` (₹16,000) blocks new questions when reached.
 - Rows sent to the model are capped at 40 per result (`ROWS_TO_MODEL`); the web app gets the full preview.
   Totals must come from SQL `SUM/COUNT`, never from the model adding numbers.
@@ -361,8 +364,11 @@ These are enforced in code, not only in the prompt. Keep them when you change th
 5. **Own Drive uses the person's own Google access**, so the AI sees exactly what they can see.
 6. **Devices dial out**; keys are shown once and stored only as SHA-256 hashes. A personal Chrome or PC is
    reachable only by its owner; a company PC's folders/tasks by people with company data, its screen only by an admin. Chrome never types into password/OTP/card fields and refuses bank, payment, Google
-   account and BSM AI pages. A mouse move on the PC stops screen control. A phone is reachable only by its owner, its
-   tools come from the server's `PHONE_TOOLS` table (not from what the phone says) and it never gets screen control.
+   account and BSM AI pages. A mouse move on the PC stops screen control. A phone is reachable only by its owner and
+   its tools come from the server's `PHONE_TOOLS` table (not from what the phone says). Phone screen control needs
+   Accessibility on in the app and the phone's Screen switch, a plan card per question (one phone per question), and a
+   card for every Send/Pay/Delete/Call-type tap (`screen_final_tap`) and for `send_whatsapp`; the phone refuses bank,
+   UPI and wallet apps, Settings and BSM AI itself, never types into password/OTP/PIN fields, and shows a bar with Stop.
 7. **Company PC data only goes to Claude**, never to free models.
 8. **Scheduled reports and evals never write**: their approval cards are always rejected.
 9. **Access is checked on the server**, per route (`access_rules.py`) and again before every chat tool
@@ -417,11 +423,24 @@ Nothing connects *to* the device, so no ports are opened.
   Android Keystore key. Tools (`office_pc.PHONE_TOOLS`, owner only, Claude only): `list_apps`, `find_contact` (up to 5
   contacts matching a name, with numbers; needs the phone's contacts permission, never the whole list), `open_app`,
   `open_whatsapp` (a chat with the text typed in, or without a number WhatsApp's "Send to" list; the person presses
-  Send), `open_dialer` (the person presses Call), and with a card `open_map` and `open_url`. When the app is in the background, Android only lets it post a "Tap to
-  open" notification, and the tool says so. Release: `pc_link.PHONE_VERSION` (served at `GET /api/phone/version`
+  Send), `open_dialer` (the person presses Call), and with a card `open_map` and `open_url`. When the app is in the
+  background and its Accessibility service is off, Android only lets it post a "Tap to open" notification, and the tool
+  says so. Release: `pc_link.PHONE_VERSION` (served at `GET /api/phone/version`
   with the exact release URL), then tag `android-v<version>`; the release carries `BSM-AI.apk` and its `.sha256` and
   is not marked latest. The app checks at start and daily, downloads, checks the SHA-256 and opens Android's
-  installer. Stage 2 (screen control through an Accessibility service) is not built yet.
+  installer.
+- **Phone screen control** (design: `docs/superpowers/specs/2026-12-20-phone-screen-control-design.md`): the app's
+  Accessibility service (`ScreenService`) turns the window in front into a short element list with refs, like the
+  Chrome extension (`e7 button "Send" [final]`, at most 150 elements, about 6,000 characters; the server caps it at
+  8,000). The phone lists the new tools, and sends `screen` in its hello, only while Accessibility is on; it says hello
+  again when that changes, and the server takes a later hello on the same link. Tools: `send_whatsapp` (card with the
+  exact number and text; the app opens the chat, checks the box holds that text, presses Send and checks the box
+  emptied), `screen_start` (card: the plan; answers with the first list and the rules), `screen_read`, `screen_tap`,
+  `screen_type`, `screen_swipe`, `screen_key`, `screen_shot` (Android 11+, long side 1280 px), and `screen_final_tap`
+  (card naming the button). The `screen_` tools need the phone's Screen switch (off for new phones). `phone_screen.py`
+  keeps one phone session per question, sends `screen_ask` while a card waits (the bar then offers **Open**) and
+  `screen_end` when the answer finishes for any reason. A ref whose view now shows something else is refused. The bar
+  hides after Stop, `screen_end` or 2 minutes without an action.
 
 ---
 
@@ -525,6 +544,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 | change what the AI is told | `orchestrator.system_prompt`, `skills/*.md`, bot instructions (`store.BOTS`) |
 | add a tool | `tools.py` (`Tool`, `TOOLS`), plugin entry in `store.PLUGINS`, approval summary in `orchestrator._approval_summary` |
 | add a phone tool | `office_pc.PHONE_TOOLS` (description, schema, card), `core/Protocol.kt` + `PhoneTools.kt` in `apps/android` |
+| add a phone screen tool | `office_pc.PHONE_TOOLS`, `phone_screen.py` (run, card line), `core/ScreenTools.kt` + `Protocol.SCREEN_TOOLS`, `ScreenService.kt` |
 | add or reorder a model | `catalog.py` (`_models`, `TIER_ORDER`), provider in `llm/`, key check in `config.has_key` |
 | add a page | `apps/web/src/app/<name>/page.tsx`, menu in `components/Sidebar.tsx`, API calls in `lib/api.ts` |
 | add a backend route | `main.py`, plus its rule in `access_rules.py` (a test fails without one) |

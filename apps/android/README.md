@@ -55,8 +55,8 @@ then uninstalls the app and installs it once more.
 
 ## Release
 
-1. Set `PHONE_VERSION` in `apps/api/app/pc_link.py` to the new version (for example `0.1.1`) and push to `main`.
-2. Push a tag with the same version: `git tag android-v0.1.1; git push origin android-v0.1.1`.
+1. Set `PHONE_VERSION` in `apps/api/app/pc_link.py` to the new version (now `0.2.0`) and push to `main`.
+2. Push a tag with the same version: `git tag android-v0.2.0; git push origin android-v0.2.0`.
 3. `.github/workflows/android-release.yml` builds the signed `BSM-AI.apk` and `BSM-AI.apk.sha256` and attaches them
    to a release that is not marked "latest" (the desktop app's download uses the latest release).
 
@@ -87,7 +87,20 @@ An admin turns on **Phone control** on the Connectors page and gives the person 
 Also check the Setup screen steps (notifications, contacts, battery Unrestricted). Some phones (Xiaomi, Oppo, Vivo, Realme)
 also need BSM AI allowed under Auto-start to stay connected.
 
-## Later (Stage 2)
+## Testing screen control (0.2.0)
 
-Screen control (reading the screen and tapping for the person) through an Accessibility service. It gets its own
-plan after the real-phone test of this stage.
+Design: `docs/superpowers/specs/2026-12-20-phone-screen-control-design.md`.
+
+1. Setup screen, on Android 13 or newer: **Allow restricted settings** (App info, the ⋮ menu, Allow restricted
+   settings), then **Turn on BSM AI in Accessibility**. The step shows ✓ and the phone's row on Connectors stops
+   saying "Accessibility is off on the phone".
+2. On Connectors, turn on **Screen** for the phone (new phones start with it off).
+3. "Ramesh ko WhatsApp pe hi bhejo": one card with the number and "hi"; after Approve WhatsApp opens, "hi" is sent
+   and the chat says it was sent. Without Accessibility the AI only opens the chat with "hi" typed.
+4. A screen job, for example "WhatsApp mein Ramesh ki chat kholo aur last message batao": a plan card, then the bar
+   "BSM AI is using your phone" with **Stop** at the top. A Send-type tap asks its own card; when you chat from the
+   phone, the bar says "Waiting for your OK in BSM AI" and **Open** brings the chat to the front.
+5. Press **Stop** during a job: the AI stops and says what was done.
+6. Ask it to open a bank or UPI app and read it: refused ("... is open; BSM AI does not read or use it").
+7. Lock the phone and ask for a screen job: "The phone is locked. Ask the person to unlock it."
+8. Leave a job without an action for 2 minutes: the bar goes away.

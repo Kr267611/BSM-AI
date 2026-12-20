@@ -27,18 +27,33 @@ object Protocol {
         "open_map" to false, "open_url" to false,
     )
 
+    /** Listed only while the phone's Accessibility service is on (Stage 2: screen control and the WhatsApp send). */
+    val SCREEN_TOOLS = linkedMapOf(
+        "send_whatsapp" to false, "screen_start" to false, "screen_read" to true, "screen_tap" to true,
+        "screen_type" to true, "screen_swipe" to true, "screen_key" to true, "screen_shot" to true,
+        "screen_final_tap" to false,
+    )
+
     sealed interface Incoming {
         data class Call(val id: String, val tool: String, val args: JsonObject) : Incoming
         data object Pong : Incoming
         data object Other : Incoming
     }
 
-    fun hello(phone: String, version: String): String = buildJsonObject {
+    /** `screen`: the screenshot size (width to height) while Accessibility is on; null = off. */
+    fun hello(phone: String, version: String, screen: Pair<Int, Int>? = null): String = buildJsonObject {
         put("type", "hello")
         put("version", version)
         put("pc", phone)
+        if (screen != null) {
+            putJsonObject("screen") {
+                put("width", screen.first)
+                put("height", screen.second)
+                putJsonArray("off") {}
+            }
+        }
         putJsonArray("tools") {
-            TOOLS.forEach { (name, readOnly) ->
+            (if (screen != null) TOOLS + SCREEN_TOOLS else TOOLS).forEach { (name, readOnly) ->
                 addJsonObject {
                     put("name", name)
                     put("description", "")

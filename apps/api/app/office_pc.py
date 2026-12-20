@@ -158,7 +158,8 @@ def _set_plugin(device_id: str, status: str, tools: list[dict] | None = None) ->
 def create_device(name: str, owner: str | None = None, kind: str = "pc") -> dict:
     """A company PC (owner None, admin pairs it, shown as a connector card) or a person's own PC
     (owner = their Google email; no card for everyone; its screen switch starts on, the owner chose it).
-    kind "phone": a person's own Android phone (Phone control); a phone always has an owner."""
+    kind "phone": a person's own Android phone (Phone control); a phone always has an owner, and its screen switch
+    starts off: screen control needs Accessibility on the phone and this switch."""
     if kind not in KINDS:
         raise ValueError(f"unknown device kind: {kind}")
     owner = (owner or "").strip().lower() or None
@@ -168,7 +169,7 @@ def create_device(name: str, owner: str | None = None, kind: str = "pc") -> dict
     now = time.time()
     store.execute("INSERT INTO pc_devices (id, name, key_hash, created_at, last_seen, revoked, screen_enabled, user_email, "
                   "kind) VALUES (%s,%s,%s,%s,%s,0,%s,%s,%s)",
-                  (device_id, name, _hash(key), now, None, 1 if owner else 0, owner, kind))
+                  (device_id, name, _hash(key), now, None, 1 if owner and kind != PHONE else 0, owner, kind))
     if not owner:
         store.execute("INSERT INTO plugins VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
                       (f"pc_{device_id}", name, DESCRIPTION, "Office PC", "offline", 1, "[]", "[]", "{}"))
@@ -324,6 +325,10 @@ async def serve(ws: WebSocket, device: dict) -> None:
                 await ws.send_text(json.dumps({"type": "pong"}))
             elif kind in ("result", "error"):
                 link.answer(msg)
+            elif kind == "hello":  # a phone says hello again when Accessibility is turned on or off
+                link.tools = _clean_tools(msg.get("tools"))
+                link.screen = _clean_screen(msg.get("screen"))
+                _set_plugin(device_id, "connected", link.tools)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
@@ -345,7 +350,7 @@ def _text(description: str) -> dict:
     return {"type": "string", "description": description}
 
 
-# Phone control (Stage 1): the server, not the phone, decides each phone tool's words, input and card.
+# Phone control: the server, not the phone, decides each phone tool's words, input and card.
 # name -> (description for the AI, input schema, needs an approval card)
 PHONE_TOOLS: dict[str, tuple[str, dict, bool]] = {
     "list_apps": ("Phone pe installed apps ki list (naam aur package). query do to sirf milte-julte naam.",
@@ -359,6 +364,7 @@ PHONE_TOOLS: dict[str, tuple[str, dict, bool]] = {
                  {"type": "object", "required": ["name"], "properties": {"name": _text("App ka naam, jaise WhatsApp")}},
                  False),
     "open_whatsapp": ("Phone pe is number ki WhatsApp chat kholo; text ho to draft mein likh do, Send user khud dabayega. "
+                      "Message bhejna ho to send_whatsapp use karo; ye sirf chat kholne ke liye. "
                       "Naam diya ho to number pehle find_contact se lo. Number na ho (\"kisi ko bhi\") to sirf text do: "
                       "WhatsApp ki 'Send to' list khulti hai, contact user chunega.",
                       {"type": "object", "properties": {
@@ -371,27 +377,79 @@ PHONE_TOOLS: dict[str, tuple[str, dict, bool]] = {
                  {"type": "object", "required": ["query"], "properties": {"query": _text("Jagah ya address")}}, True),
     "open_url": ("Phone ke browser mein website kholo (card lagta hai).",
                  {"type": "object", "required": ["url"], "properties": {"url": _text("Poora address, https://...")}}, True),
+    # Stage 2: the phone lists these only while its Accessibility service is on.
+    "send_whatsapp": ("Phone se WhatsApp message bhejo: chat khulti hai aur phone khud Send dabata hai (card lagta hai, "
+                      "user exact message dekhta hai). Naam diya ho to number pehle find_contact se lo; 'name' sirf card "
+                      "pe dikhane ke liye. Kai contact milein to pehle user se poochho kaunsa.",
+                      {"type": "object", "required": ["number", "text"], "properties": {
+                          "number": _text("Mobile number, jaise 98765 43210 (find_contact se)"),
+                          "text": _text("Poora message jo jayega"),
+                          "name": _text("Contact ka naam (sirf card pe dikhta hai)")}}, True),
+    "screen_start": ("Phone ki screen padhna aur chalana shuru karo (approval card lagta hai). Plan 1-3 line mein, user ki "
+                     "bhasha mein: kaunsa app khologe aur kya karoge. Approval ke baad screen_read, screen_tap waghaira "
+                     "chalte hain. Sirf WhatsApp message bhejna ho to send_whatsapp behtar hai (ek hi card).",
+                     {"type": "object", "required": ["plan"], "properties": {
+                         "plan": _text("Kya karoge, 1-3 line mein, user ki bhasha mein")}}, True),
+    "screen_read": ("Phone ki screen padho: aage khula app aur uske elements, har ek ka ref (e7). Pehle yahi, screenshot "
+                    "nahi. 'query' do to sirf milte elements.",
+                    {"type": "object", "properties": {"query": _text("Sirf ye shabd wale elements (khaali = sab)")}}, False),
+    "screen_tap": ("Element pe tap: 'ref' (aakhri list se), ya 'x'/'y' aakhri screen_shot ke hisaab se. Send/Pay/Delete/"
+                   "Call/Post/Order jaise button ke liye screen_final_tap. Nayi screen ki list wapas aati hai.",
+                   {"type": "object", "properties": {
+                       "ref": _text("Element ka ref, jaise e7"),
+                       "x": {"type": "integer", "description": "Screenshot mein x (sirf ref na ho to)"},
+                       "y": {"type": "integer", "description": "Screenshot mein y (sirf ref na ho to)"}}}, False),
+    "screen_type": ("Field ka poora text set karo (purana text hat jata hai). 'ref' na do to jis field mein cursor hai. "
+                    "Password, OTP ya PIN kabhi nahi.",
+                    {"type": "object", "required": ["text"], "properties": {
+                        "ref": _text("Field ka ref, jaise e3"), "text": _text("Field mein kya likhna hai")}}, False),
+    "screen_swipe": ("Scroll karo: down = neeche ka aur dikhao, up = upar ka. 'ref' do to sirf us list mein.",
+                     {"type": "object", "required": ["direction"], "properties": {
+                         "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+                         "ref": _text("Scroll hone wali list ka ref (optional)")}}, False),
+    "screen_key": ("Phone ka button: Back, Home, Recents (khule apps). Enter sirf search box mein.",
+                   {"type": "object", "required": ["key"], "properties": {
+                       "key": {"type": "string", "enum": ["Back", "Home", "Recents", "Enter"]}}}, False),
+    "screen_shot": ("Screen ki photo (mehenga hai): sirf tab jab screen_read ki list se baat samajh na aaye, jaise photo, "
+                    "map ya game. Android 11+.", {"type": "object", "properties": {}}, False),
+    "screen_final_tap": ("Pakka kaam wala button dabao: Send, Pay, Delete, Call, Post, Order, Confirm, Save. Har baar user "
+                         "ka approval card. 'button_text' button par likha text, 'what' kya hoga (user ki bhasha mein).",
+                         {"type": "object", "required": ["ref", "button_text", "what"], "properties": {
+                             "ref": _text("Button ka ref, jaise e7"),
+                             "button_text": _text("Button par likha text, jaise Send"),
+                             "what": _text("Dabane se kya hoga")}}, True),
 }
+PHONE_SCREEN_TOOLS = frozenset(n for n in PHONE_TOOLS if n.startswith("screen_"))
 
 
 def _phone_tools(device_id: str, link: "Link") -> list:
+    from . import phone_screen
     from .tools import Tool
 
     out = []
     label = f"[Aapka phone: {link.device.get('name') or 'Phone'}]"
+    screen_on = bool(link.screen) and screen_switch(device_id)  # Accessibility on the phone and the Screen switch
     for t in link.tools:
         if t["name"] not in PHONE_TOOLS:
             continue  # only tools the server knows; the phone's own words and flags are ignored
+        if t["name"] in PHONE_SCREEN_TOOLS and not screen_on:
+            continue
         description, schema, card = PHONE_TOOLS[t["name"]]
 
         async def run(args: dict, _name=t["name"], _card=card) -> dict:
+            if _name in PHONE_SCREEN_TOOLS or _name == "send_whatsapp":
+                return await phone_screen.run(device_id, _name, args)
             current = LINKS.get(device_id)
             if not current or current.closed:
                 raise ToolInputError(PHONE_OFFLINE)
             return await current.call(_name, args, TASK_TIMEOUT if _card else CALL_TIMEOUT)
 
+        precheck = None
+        if t["name"] in ("screen_start", "screen_final_tap"):  # a card that cannot work is never shown
+            precheck = lambda a, _name=t["name"]: phone_screen.refusal(device_id, _name, a)
         out.append(Tool(ToolSpec(f"pc_{device_id}__{t['name']}", f"{label} {description}"[:1024], schema), run=None,
-                        arun=run, needs_approval=card, fixed_input=card, plugin=PHONE, claude_only=True))
+                        arun=run, needs_approval=card, fixed_input=card, precheck=precheck, plugin=PHONE,
+                        claude_only=True))
     return out
 
 

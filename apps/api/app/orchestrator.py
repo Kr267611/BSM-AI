@@ -16,7 +16,7 @@ import uuid
 from datetime import date
 from typing import AsyncIterator
 
-from . import access, attached_sheets, catalog, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, personal_memory, router, sheet_edit, store, tools
+from . import access, attached_sheets, catalog, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, personal_memory, phone_screen, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
                      SCREEN_MODEL)
@@ -205,7 +205,7 @@ def _auto_ok(tool, args: dict) -> bool:
 
 
 def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
-    chrome_line = chrome_link.summary(name, args)
+    chrome_line = chrome_link.summary(name, args) or phone_screen.summary(name, args)
     if chrome_line:
         return chrome_line
     if name == "sheet_edit_apply" and card:
@@ -251,6 +251,18 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
               auto: bool = False) -> AsyncIterator[dict]:
     """auto: the person chose Permission mode Auto. A write then skips its card only if they have auto_mode at that
     moment and the tool allows that call (Tool.auto)."""
+    phone = phone_screen.new_session()  # filled in when the user approves screen_start on their phone
+    phone_screen.SESSION.set(phone)
+    try:
+        async for ev in _run(conv_id, user_text, model_choice, bot_id, user_name, user_email, sheets, tab, person, auto):
+            yield ev
+    finally:
+        phone_screen.end(phone)  # however the answer ends, the phone's bar goes away
+
+
+async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | None, user_name: str, user_email: str,
+               sheets: list[dict] | None, tab: dict | None, person: access.Person | None,
+               auto: bool) -> AsyncIterator[dict]:
     if person is not None:
         access.CURRENT.set(person)  # what the tools, the SQL and the prompt allow
     # Tools that read the person's own Drive find out who they are from this.
@@ -327,7 +339,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                        "bot": bot["id"], "bot_name": bot["name"]}
                 model, provider = target, get_provider(target["provider"])
                 tried.add(target["id"])
-        long_run = on_screen or bool(chrome["device"])
+        long_run = on_screen or bool(chrome["device"]) or bool((phone_screen.SESSION.get() or {}).get("device"))
         step_limit = SCREEN_MAX_STEPS if long_run else MAX_STEPS
         time_limit = SCREEN_MAX_SECONDS if long_run else MAX_SECONDS
         cost_limit = SCREEN_MAX_COST_INR if long_run else MAX_COST_INR_PER_RUN
@@ -463,8 +475,10 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 fut = asyncio.get_running_loop().create_future()
                 PENDING[approval_id] = (fut, access.CURRENT.get().email)
                 card = tool.card(args) if tool.card else None
+                summary = _approval_summary(call.name, args, card)
                 yield {"type": "approval_required", "approval_id": approval_id, "tool": call.name, "input": args,
-                       "summary": _approval_summary(call.name, args, card), "card": card}
+                       "summary": summary, "card": card}
+                phone_screen.ask(phone_screen.SESSION.get(), summary)  # shown on the phone's bar while it is in use
                 wait_start = time.monotonic()
                 try:
                     decision = await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT)
@@ -472,6 +486,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                     decision = {"decision": "reject", "reason": "timeout"}
                 finally:
                     PENDING.pop(approval_id, None)
+                    phone_screen.ask(phone_screen.SESSION.get(), "")
                 started += time.monotonic() - wait_start  # time spent waiting for a human doesn't count
                 yield {"type": "approval_result", "approval_id": approval_id, "decision": decision["decision"]}
                 if decision["decision"] != "approve":
@@ -505,7 +520,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                                {"type": "text", "text": json.dumps(shown)}]
                     results.append({"id": call.id, "name": call.name, "content": content, "is_error": False})
                     yield {"type": "tool_result", "id": call.id, "ok": True, "result": shown, "ms": ms}
-                    yield {"type": "screen", "step": steps, "pc": "Chrome",
+                    yield {"type": "screen", "step": steps, "pc": out.get("label") or "Chrome",
                            "image": "data:image/jpeg;base64," + (out.get("thumb") or pic)}
                     continue
                 results.append({"id": call.id, "name": call.name, "content": tools.for_model(out), "is_error": False})

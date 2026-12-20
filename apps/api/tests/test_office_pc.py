@@ -99,6 +99,20 @@ def test_hello_makes_agent_tools(client):
     assert wait_tools(d["id"], 0) == {}
 
 
+def test_a_later_hello_updates_tools_and_screen(client):
+    """A phone says hello again when Accessibility is turned on or off; the same link takes the new tools."""
+    d = new_device(client)
+    with connect(client, d["key"]) as ws:
+        ws.send_json(hello())
+        wait_tools(d["id"])
+        ws.send_json({**hello(), "tools": HELLO_TOOLS[:2], "screen": {"width": 576, "height": 1280}})
+        assert set(wait_tools(d["id"], 2)) == {f"pc_{d['id']}__list_files", f"pc_{d['id']}__read_file"}
+        assert office_pc.LINKS[d["id"]].screen == {"width": 576, "height": 1280, "off": []}
+        ws.send_json(hello())
+        assert len(wait_tools(d["id"], 3)) == 3
+        assert office_pc.LINKS[d["id"]].screen is None
+
+
 def test_call_round_trip(client):
     d = new_device(client)
     with connect(client, d["key"]) as ws:

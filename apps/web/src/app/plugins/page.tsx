@@ -989,6 +989,15 @@ function PhonePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boole
     }
   }
 
+  async function setScreen(d: PcDevice, enabled: boolean) {
+    try {
+      await put(`/api/pc/devices/${d.id}/screen`, { enabled });
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
   const on = !!plugin?.enabled;
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
@@ -1000,8 +1009,9 @@ function PhonePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boole
           <div className="min-w-0">
             <h3 className="text-[15px] font-semibold">Phone control</h3>
             <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
-              BSM AI opens apps, WhatsApp chats and the call screen on your own Android phone, from any of your chats. It
-              never sends a message or places a call: you press Send or Call. Maps and websites ask first. Claude models only.
+              BSM AI opens apps, chats and the call screen on your own Android phone, and with Screen on (and Accessibility
+              on in the app) it can read the screen and tap and type for you. Sending, paying or calling always asks you
+              first. Claude models only.
             </p>
             <p className="mt-1 text-[13px] text-ink-3">{on ? "On." : admin ? "Off: turn the switch on." : "Off: an admin needs to turn it on."}</p>
           </div>
@@ -1037,12 +1047,17 @@ function PhonePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boole
                 <p className="truncate font-medium">{d.name}</p>
                 <p className="text-[12.5px] text-ink-3">
                   {d.online ? "Connected" : d.last_seen ? `Offline, last seen ${timeAgo(d.last_seen)}` : "Not connected yet"}
+                  {d.online && !d.screen_ready ? ", Accessibility is off on the phone" : ""}
                   {admin && d.user_email ? `, ${d.user_email}` : ""}
                 </p>
               </div>
-              <button aria-label={`Remove ${d.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(d)}>
-                Remove
-              </button>
+              <div className="flex items-center gap-2">
+                <span className="text-[12.5px] text-ink-3">Screen</span>
+                <Toggle on={d.screen_enabled} onChange={(v) => setScreen(d, v)} label={`Screen control for ${d.name}`} />
+                <button aria-label={`Remove ${d.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(d)}>
+                  Remove
+                </button>
+              </div>
             </li>
           ))}
         </ul>

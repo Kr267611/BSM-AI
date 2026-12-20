@@ -25,7 +25,10 @@ import com.bsmai.phone.core.LinkUrls
 import com.bsmai.phone.core.Pkce
 import com.bsmai.phone.core.Versions
 
-/** First start and settings: connect this phone, notifications, contacts, battery unrestricted, updates, disconnect. */
+/**
+ * First start and settings: connect this phone, notifications, contacts, battery unrestricted, screen control
+ * (Accessibility), updates, disconnect.
+ */
 class SetupActivity : ComponentActivity() {
     private lateinit var list: LinearLayout
     private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
@@ -112,7 +115,7 @@ class SetupActivity : ComponentActivity() {
         val signedIn = paired && vault[Vault.TOKEN] != null
         text("BSM AI on this phone", 24f, bold = true)
         text("BSM AI opens apps, WhatsApp chats and the call screen on this phone when you ask it, from this app or from " +
-            "BSM AI on your computer. You press Send or Call yourself.", 15f, top = 8)
+            "BSM AI on your computer. Sending, paying or calling always needs your OK in the chat.", 15f, top = 8)
         intent.getStringExtra(EXTRA_MESSAGE)?.let { text(it, 15f, bold = true, top = 16) }
         Updater.offered(this)?.let { offer ->
             step(
@@ -157,6 +160,23 @@ class SetupActivity : ComponentActivity() {
             done = power.isIgnoringBatteryOptimizations(packageName),
             detail = "Keeps BSM AI connected when the screen is off. Some phones also need BSM AI allowed under Auto-start.",
             action = "Open the battery setting" to ::battery,
+        )
+        val screenOn = ScreenService.on(this)
+        if (Build.VERSION.SDK_INT >= 33 && !screenOn) {
+            step(
+                "Allow restricted settings",
+                done = false,
+                detail = "Android blocks the next step for apps not from the Play Store until you allow it: open App " +
+                    "info, tap the ⋮ menu, then Allow restricted settings.",
+                action = "Open App info" to ::appSettings,
+            )
+        }
+        step(
+            "Turn on BSM AI in Accessibility",
+            done = screenOn,
+            detail = "Lets BSM AI read the screen and tap and type for you after you approve a plan. A bar with Stop " +
+                "shows while it works. Sending or paying always asks you first.",
+            action = "Open Accessibility settings" to ::accessibility,
         )
 
         if (signedIn) {
@@ -209,6 +229,10 @@ class SetupActivity : ComponentActivity() {
 
     private fun appSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+    }
+
+    private fun accessibility() {
+        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
     }
 
     private fun battery() {

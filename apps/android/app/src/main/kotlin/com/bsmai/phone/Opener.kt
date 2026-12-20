@@ -74,12 +74,13 @@ object Opener {
     }
 
     /**
-     * Opens `intent` now when BSM AI is in front (true), otherwise posts a notification the person taps (false);
-     * null when it can do neither (in the background with notifications off).
+     * Opens `intent` now when BSM AI is in front or its Accessibility service is on (Android lets an app with a bound
+     * Accessibility service open apps from the background) (true), otherwise posts a notification the person taps
+     * (false); null when it can do neither (in the background with notifications off).
      */
     fun present(context: Context, intent: Intent, title: String, text: String): Boolean? {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (App.foreground) {
+        if (App.foreground || ScreenService.instance != null) {
             Handler(Looper.getMainLooper()).post { context.startActivity(intent) }
             return true
         }

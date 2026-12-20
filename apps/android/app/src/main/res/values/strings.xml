@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BSM AI</string>
+    <string name="screen_service_description">Lets BSM AI read this phone\'s screen and tap and type for you, after you approve a plan in the chat. A bar with Stop shows while it works. Sending, paying, calling or deleting always asks you first. Bank, UPI and wallet apps and Settings are never read.</string>
 </resources>

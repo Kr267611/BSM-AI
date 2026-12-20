@@ -19,6 +19,7 @@ import com.bsmai.phone.core.Backoff
 import com.bsmai.phone.core.PhoneError
 import com.bsmai.phone.core.PhoneTools
 import com.bsmai.phone.core.Protocol
+import com.bsmai.phone.core.ScreenTools
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -52,11 +53,18 @@ class PhoneService : Service() {
     }
     private val reconnect = Runnable { connect() }
 
+    /** Accessibility turned on or off: a new hello, so the server's tool list follows. */
+    private val rehello: () -> Unit = {
+        val name = Vault(this)[Vault.DEVICE_NAME] ?: "Phone"
+        socket?.send(hello(name))
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         Channels.create(this)
+        ScreenService.listeners += rehello
         // A new app version: ask at start, then hourly whether a day has passed since the last answer.
         updates.schedule(Runnable { runCatching { Updater.check(this) } }, 10, TimeUnit.SECONDS)
         updates.scheduleWithFixedDelay(Runnable { runCatching { Updater.checkIfDue(this) } }, 1, 1, TimeUnit.HOURS)
@@ -85,6 +93,7 @@ class PhoneService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        ScreenService.listeners -= rehello
         main.removeCallbacksAndMessages(null)
         socket?.close(1000, "bye")
         socket = null
@@ -103,7 +112,7 @@ class PhoneService : Service() {
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 attempt = 0
-                webSocket.send(Protocol.hello(name, BuildConfig.VERSION_NAME))
+                webSocket.send(hello(name))
                 main.post {
                     main.removeCallbacks(pinger)
                     main.postDelayed(pinger, 25_000)
@@ -131,6 +140,10 @@ class PhoneService : Service() {
         })
     }
 
+    /** The screen tools are listed only while the Accessibility service is on. */
+    private fun hello(name: String): String =
+        Protocol.hello(name, BuildConfig.VERSION_NAME, if (ScreenService.on(this)) ScreenService.shotSize(this) else null)
+
     private fun closed(webSocket: WebSocket, code: Int) {
         if (socket !== webSocket) return  // an old connection (replaced by a new key) ending
         socket = null
@@ -153,8 +166,13 @@ class PhoneService : Service() {
 
     private fun answer(webSocket: WebSocket, call: Protocol.Incoming.Call) {
         val reply = try {
-            val step = PhoneTools.plan(call.tool, call.args) { Opener.installedApps(this) }
-            Protocol.result(call.id, Opener.run(this, step))
+            val result = if (call.tool in ScreenTools.NAMES) {
+                val screen = ScreenService.instance ?: throw PhoneError(ScreenService.OFF)
+                screen.handle(ScreenTools.plan(call.tool, call.args))
+            } else {
+                Opener.run(this, PhoneTools.plan(call.tool, call.args) { Opener.installedApps(this) })
+            }
+            Protocol.result(call.id, result)
         } catch (e: PhoneError) {
             Protocol.error(call.id, e.message ?: "The phone could not do that.")
         } catch (e: Exception) {

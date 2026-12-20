@@ -93,6 +93,20 @@
                 android:value="Keeps the person's own phone connected to their BSM AI assistant, which opens apps when they ask." />
         </service>
 
+        <!-- Screen control. Only the system holds BIND_ACCESSIBILITY_SERVICE, so only Android can bind it. -->
+        <service
+            android:name=".ScreenService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/screen_service" />
+        </service>
+
         <receiver
             android:name=".BootReceiver"
             android:exported="false">

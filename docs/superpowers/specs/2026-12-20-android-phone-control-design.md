@@ -23,7 +23,8 @@ always with a plan card first and a Stop button on screen.
   - open the call screen with a number filled in (the person presses Call);
   - open maps with a search (approval card, because the search leaves the phone);
   - open a website (approval card; Permission mode Auto never skips it).
-- **Stage 2, control** (after the person turns on the app's Accessibility permission):
+- **Stage 2, control** (after the person turns on the app's Accessibility permission; built to its own design,
+  `2026-12-20-phone-screen-control-design.md`, which replaces the Stage 2 bullets in this file):
   - the AI looks at the screen, taps, swipes and types, after one plan card per question;
   - a bar "BSM AI is using your phone" with a **Stop** button stays on screen the whole time;
   - it never acts inside bank, UPI or payment apps, the Settings app, app installers or the BSM AI app itself;
@@ -183,8 +184,8 @@ Two Gradle modules:
    and Connectors row; the Android app with chat, pairing, the foreground service, the six opening tools, setup screen and
    updates; the workflow and signing script; docs.
 2. The person tests Stage 1 on a real phone and tells us what broke.
-3. **Stage 2** (its own plan, after step 2): the Accessibility service, screen control tool, `final_tap`, overlay bar,
-   blocked apps and secret fields on the phone, `PHONE_RULES`.
+3. **Stage 2** (its own plan, after step 2): built from `2026-12-20-phone-screen-control-design.md` (an element list
+   with refs, like Chrome, instead of the screenshot tool and `final_tap` named here).
 
 ## Testing
 

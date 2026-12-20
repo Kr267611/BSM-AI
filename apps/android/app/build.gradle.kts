@@ -6,7 +6,7 @@ plugins {
 }
 
 // The version comes from the release tag (android-v0.1.2 -> -PappVersion=0.1.2); 0.1.2 -> versionCode 102.
-val appVersion = (findProperty("appVersion") as String?) ?: "0.1.0"
+val appVersion = (findProperty("appVersion") as String?) ?: "0.2.0"
 val versionParts = appVersion.split(".").map { it.toInt() }
 require(versionParts.size == 3) { "appVersion must look like 0.1.0" }
 

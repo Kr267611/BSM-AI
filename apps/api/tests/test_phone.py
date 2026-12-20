@@ -94,7 +94,9 @@ def test_phone_tools_come_from_the_server_table(client):
 def test_every_phone_tool_has_the_cards_the_design_names():
     cards = {name: card for name, (_, _, card) in office_pc.PHONE_TOOLS.items()}
     assert cards == {"list_apps": False, "find_contact": False, "open_app": False, "open_whatsapp": False,
-                     "open_dialer": False, "open_map": True, "open_url": True}
+                     "open_dialer": False, "open_map": True, "open_url": True, "send_whatsapp": True,
+                     "screen_start": True, "screen_read": False, "screen_tap": False, "screen_type": False,
+                     "screen_swipe": False, "screen_key": False, "screen_shot": False, "screen_final_tap": True}
 
 
 def test_a_message_by_name_goes_through_find_contact():
@@ -120,10 +122,45 @@ def test_phone_switch_off_hides_phone_tools(client):
     assert phone_tools(A, p["id"], plugin_on=False) == {}
 
 
-def test_phone_never_offers_screen_control_in_stage_one(client):
+SCREEN = {"width": 576, "height": 1280, "off": []}
+NEW = ["send_whatsapp", "screen_start", "screen_read", "screen_tap", "screen_type", "screen_swipe", "screen_key",
+       "screen_shot", "screen_final_tap"]
+
+
+def test_screen_tools_need_the_screen_switch(client):
     p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
-    phone_online(p["id"], A, [tool("open_app")], screen={"width": 576, "height": 1280, "off": []})
-    assert f"pc_{p['id']}__screen_control" not in phone_tools(A, p["id"])
+    phone_online(p["id"], A, [tool(n) for n in NEW], screen=dict(SCREEN))
+    got = phone_tools(A, p["id"])
+    assert set(got) == {f"pc_{p['id']}__send_whatsapp"}  # switch off: only the WhatsApp shortcut
+    office_pc.set_screen(p["id"], True)
+    got = phone_tools(A, p["id"])
+    assert set(got) == {f"pc_{p['id']}__{n}" for n in NEW}
+    assert all(t.auto is None and t.claude_only and t.plugin == "phone" for t in got.values())
+    assert f"pc_{p['id']}__screen_control" not in got  # the PC computer toolset never reaches a phone
+
+
+def test_screen_tools_need_accessibility_on_the_phone(client):
+    p = office_pc.create_device("Ramesh's phone", owner=A, kind="phone")
+    office_pc.set_screen(p["id"], True)
+    phone_online(p["id"], A, [tool(n) for n in NEW], screen=None)  # no screen in the hello: Accessibility is off
+    assert set(phone_tools(A, p["id"])) == {f"pc_{p['id']}__send_whatsapp"}
+
+
+def test_send_whatsapp_is_the_way_to_send_a_message():
+    words, schema, card = office_pc.PHONE_TOOLS["send_whatsapp"]
+    assert card and schema["required"] == ["number", "text"] and set(schema["properties"]) == {"number", "text", "name"}
+    assert "find_contact" in words
+    assert "send_whatsapp" in office_pc.PHONE_TOOLS["open_whatsapp"][0]  # open_whatsapp says when to use the other
+
+
+def test_screen_tool_schemas():
+    t = office_pc.PHONE_TOOLS
+    assert t["screen_start"][1]["required"] == ["plan"]
+    assert t["screen_final_tap"][1]["required"] == ["ref", "button_text", "what"]
+    assert t["screen_swipe"][1]["properties"]["direction"]["enum"] == ["up", "down", "left", "right"]
+    assert t["screen_key"][1]["properties"]["key"]["enum"] == ["Back", "Home", "Recents", "Enter"]
+    assert set(t["screen_tap"][1]["properties"]) == {"ref", "x", "y"}
+    assert t["screen_type"][1]["required"] == ["text"]
 
 
 def test_person_without_phone_access_is_refused(client):
@@ -190,3 +227,28 @@ def test_phone_version_names_the_exact_release(client):
     assert out["url"] == f"https://github.com/Kr267611/BSM-AI/releases/download/android-v{out['version']}/BSM-AI.apk"
     assert out["sha256_url"] == out["url"] + ".sha256"
     assert client.get("/api/desktop/version").json()["url"].endswith("/releases/latest/download/BSM-AI-Setup.exe")
+
+
+@pytest.fixture
+def staff_with_phone_only(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", BOSS)
+    email = f"p{uuid.uuid4().hex[:8]}@bhaskarsilkmills.in"
+    access.create(email, "Ramesh", {"chat": "view", "phone": "view"}, [], BOSS)
+    yield email
+    store.execute("DELETE FROM accounts WHERE email=%s", (email,))
+
+
+def test_phone_only_staff_pair_list_switch_and_remove_their_phone(client, staff_with_phone_only):
+    who = staff_with_phone_only
+    r = link(client, who, kind="phone")
+    assert r.status_code == 200, r.text
+    pid = r.json()["device_id"]
+    assert [d["id"] for d in client.get("/api/pc/devices", headers=H(who)).json()] == [pid]
+    assert client.put(f"/api/pc/devices/{pid}/screen", json={"enabled": True}, headers=H(who)).status_code == 200
+    assert office_pc.screen_switch(pid)
+    assert client.get("/api/plugins", headers=H(who)).status_code == 200  # the Connectors page with the phone panel
+    assert client.delete(f"/api/pc/devices/{pid}", headers=H(who)).status_code == 200
+
+
+def test_phone_version_is_0_2_0(client):
+    assert client.get("/api/phone/version").json()["version"] == "0.2.0"
