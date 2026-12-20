@@ -376,6 +376,11 @@ Nothing connects *to* the device, so no ports are opened.
   listener, a 401 shows the app's own start page (Google refuses sign-in inside an embedded window).
   Esc twice stops screen control; a yellow click-through border shows while it acts. Release: same version in
   `main.py` and `pc_link.DESKTOP_VERSION` (served at `GET /api/desktop/version`), then tag `desktop-v<version>`.
+  The release carries `BSM-AI-Setup.exe` and its `.sha256`. From 0.1.2 the app updates itself (`updater.py`): it
+  checks at start and every 6 hours, downloads only from this repository's release for that exact version, checks
+  the SHA-256, and installs silently (`/VERYSILENT`) when the window is closed and the screen has been idle for 2
+  minutes (or from the tray's "Restart to update"); the installer starts it again in the tray. A version that failed
+  once is offered only as a download by hand.
 
 ---
 

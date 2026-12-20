@@ -13,8 +13,10 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from ctypes import wintypes
@@ -220,7 +222,9 @@ class App:
         self.settings = self.store.settings()
         self.window = None
         self.tray = None
-        self.update_url: str | None = None
+        self.update_url: str | None = None  # a version that failed to install itself: downloaded by hand
+        self.update_ready: str | None = None  # downloaded and checked, installs when the window is closed
+        self.visible = False
         self.quitting = False
         self.mic_done = False
         self.watch = None
@@ -229,6 +233,10 @@ class App:
         self.bridge = Bridge(self.store, self.listener, self.show_start_page, on_paired=self.paired,
                              allowed=self.own_page, wake_on=lambda: self.wake_on)
         self.conn = ConnectorThread(self.make_cfg, self.connector_ended)
+        self.auto = updater.AutoUpdate(
+            current=VERSION, latest=lambda: http_json("GET", "/api/desktop/version").get("version"),
+            fetch=updater.download, ready=self.ready_to_update, install=self.install_update, note=self.note,
+            settings=self.store.settings, save=self.save, offer=self.offer_update, manual=self.manual_update)
 
     # settings
     @property
@@ -267,6 +275,7 @@ class App:
 
     def show(self) -> None:
         if self.window:
+            self.visible = True
             self.window.show()
             try:
                 self.window.restore()
@@ -375,8 +384,10 @@ class App:
             item("Listen for \"Hey BSM\"", lambda: self.toggle_wake(), checked=lambda i: self.wake_on),
             item("Start with Windows", lambda: self.toggle_autostart(), enabled=frozen,
                  checked=lambda i: self.settings.get("autostart", False)),
+            item(lambda i: f"Restart to update ({self.update_ready})", lambda: self.restart_to_update(),
+                 visible=lambda i: bool(self.update_ready)),
             item("Download the new version", lambda: webbrowser.open(self.update_url or ""),
-                 visible=lambda i: bool(self.update_url)),
+                 visible=lambda i: bool(self.update_url) and not self.update_ready),
             menu.SEPARATOR,
             item("Remove this PC", lambda: self.unlink()),
             item("Sign out", lambda: self.logout()),
@@ -392,16 +403,59 @@ class App:
             if k.WaitForSingleObject(h, 1000) == 0:
                 self.show()
 
-    def check_version(self) -> None:
-        try:
-            info = http_json("GET", "/api/desktop/version")
-        except Exception:
+    # updates (updater.py): download, check, install when the person is not using the app
+    def ready_to_update(self) -> bool:
+        return updater.ready_to_install(self.visible, bool(self.watch and self.watch.busy()))
+
+    def offer_update(self, version: str) -> None:
+        self.update_ready = version
+        if self.tray:
+            self.tray.update_menu()
+
+    def manual_update(self, version: str) -> None:
+        if self.update_url:
             return
-        if newer(VERSION, info.get("version")):
-            self.update_url = info.get("url")
-            if self.tray:
-                self.tray.update_menu()
-            self.note(f"BSM AI {info.get('version')} is available. Download it from the tray menu.")
+        self.update_url = updater.release_url(version)
+        if self.tray:
+            self.tray.update_menu()
+        self.note(f"BSM AI {version} is available. Download it from the tray menu.")
+
+    def restart_to_update(self) -> None:
+        if self.watch and self.watch.busy():
+            self.note("BSM AI is using the screen. Try again when it is done.")
+            return
+        self.auto.install_now()
+
+    def install_update(self, path: Path, version: str) -> None:
+        """Starts the installer on its own and quits; the installer starts the app again in the tray."""
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        try:
+            subprocess.Popen(updater.install_args(path, updater.FOLDER / "install.log"), creationflags=flags,
+                             close_fds=True)
+        except OSError as e:
+            log.warning("update did not start: %s", e)
+            self.auto.waiting, self.update_ready = None, None
+            self.save(updating_to=None, update_failed=version)
+            self.manual_update(version)
+            return
+        log.info("updating to %s", version)
+        self.note(f"Updating BSM AI to {version}. It starts again in a minute.")
+        self.quit()
+
+    def update_loop(self) -> None:
+        changes, note = updater.after_start(self.store.settings(), VERSION)
+        if changes:
+            self.save(**changes)
+        if note:
+            self.note(note)
+        next_check = 0.0
+        while not self.quitting:
+            if time.monotonic() >= next_check:
+                self.auto.check()
+                next_check = time.monotonic() + updater.CHECK_EVERY
+            if self.auto.tick():
+                return
+            time.sleep(30)
 
     def allow_microphone(self) -> None:
         """WebView2 asks every time in a private window; allow the mic for BSM AI's own site only."""
@@ -446,6 +500,7 @@ class App:
     def on_closing(self):
         if self.quitting:
             return True
+        self.visible = False
         threading.Thread(target=self.window.hide, daemon=True).start()
         return False  # keep running in the tray
 
@@ -479,12 +534,13 @@ class App:
             self.listener.pause()  # before start, so a switched-off listener never touches the mic
         self.listener.start()
         threading.Thread(target=self.wait_for_show_requests, daemon=True).start()
-        threading.Thread(target=self.check_version, daemon=True).start()
+        threading.Thread(target=self.update_loop, name="bsm-update", daemon=True).start()
 
     def run(self, hidden: bool) -> None:
         import webview
 
         self.opener = None
+        self.visible = not hidden
         self.window = webview.create_window("BSM AI", self.home_url(), js_api=self.bridge, width=1200, height=820,
                                             min_size=(420, 500), hidden=hidden)
         self.window.events.closing += self.on_closing

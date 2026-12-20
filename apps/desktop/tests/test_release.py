@@ -19,3 +19,15 @@ def test_installer_is_per_user_and_cleans_up():
                  "OutputBaseFilename=BSM-AI-Setup", "uninsdeletevalue", r'Name: "{userappdata}\BSM AI"'):
         assert line in iss
     assert '"""{app}\\BSM AI.exe"" --tray"' in iss
+
+
+def test_silent_update_starts_the_app_again():
+    iss = (HERE / "installer.iss").read_text(encoding="utf-8")
+    assert 'Filename: "{app}\\BSM AI.exe"; Parameters: "--tray"; Flags: nowait; Check: WizardSilent' in iss
+
+
+def test_release_publishes_the_checksum_the_app_checks():
+    build = (HERE / "build.ps1").read_text(encoding="utf-8")
+    assert "Get-FileHash" in build and "BSM-AI-Setup.exe.sha256" in build
+    flow = (HERE.parents[1] / ".github" / "workflows" / "desktop.yml").read_text(encoding="utf-8")
+    assert "apps/desktop/dist/BSM-AI-Setup.exe.sha256" in flow

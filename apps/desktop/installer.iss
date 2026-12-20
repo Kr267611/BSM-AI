@@ -38,6 +38,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\BSM AI.exe"; Description: "Open BSM AI now"; Flags: nowait postinstall skipifsilent
+; After the app's own silent update (updater.py), start it again in the tray.
+Filename: "{app}\BSM AI.exe"; Parameters: "--tray"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ""BSM AI.exe"""; Flags: runhidden; RunOnceId: "StopBsmAi"

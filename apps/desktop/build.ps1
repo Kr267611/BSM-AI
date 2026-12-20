@@ -56,4 +56,8 @@ $iscc = @(
 if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) not found" }
 & $iscc (Join-Path $here "installer.iss") "/DAppVersion=$Version"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-Get-Item (Join-Path $here "dist\BSM-AI-Setup.exe") | Select-Object Name, Length
+# The app checks its download against this file before installing it (updater.py).
+$setup = Join-Path $here "dist\BSM-AI-Setup.exe"
+$hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path (Join-Path $here "dist\BSM-AI-Setup.exe.sha256") -Value "$hash  BSM-AI-Setup.exe" -Encoding ascii -NoNewline
+Get-Item $setup, (Join-Path $here "dist\BSM-AI-Setup.exe.sha256") | Select-Object Name, Length

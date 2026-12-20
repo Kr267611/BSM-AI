@@ -125,3 +125,52 @@ def should_install(current: str, latest, failed) -> bool:
 def ready_to_install(window_visible: bool, screen_busy: bool) -> bool:
     """Only when the window is closed (the app is in the tray) and BSM AI is not acting on the screen."""
     return not window_visible and not screen_busy
+
+
+class AutoUpdate:
+    """One update at a time: check() finds and downloads a newer version, tick() installs it once the person is not
+    using the app, install_now() is the tray's "Restart to update". Everything outside is passed in, for tests."""
+
+    def __init__(self, current: str, latest: Callable[[], str], fetch: Callable[[str], Path],
+                 ready: Callable[[], bool], install: Callable[[Path, str], None], note: Callable[[str], None],
+                 settings: Callable[[], dict], save: Callable[..., None], offer: Callable[[str], None],
+                 manual: Callable[[str], None]):
+        self.current = current
+        self._latest, self._fetch, self._ready, self._install = latest, fetch, ready, install
+        self._note, self._settings, self._save, self._offer, self._manual = note, settings, save, offer, manual
+        self.waiting: tuple[Path, str] | None = None  # (installer, version) downloaded and checked
+        self._told: str | None = None
+
+    def check(self) -> None:
+        try:
+            latest = self._latest()
+        except Exception:
+            return  # offline or the server is waking up: next check
+        failed = self._settings().get("update_failed")
+        if isinstance(latest, str) and VERSION.fullmatch(latest) and newer(self.current, latest) and latest == failed:
+            self._manual(latest)  # it failed here before: the tray's "Download the new version"
+            return
+        if not should_install(self.current, latest, failed) or (self.waiting and self.waiting[1] == latest):
+            return
+        try:
+            path = self._fetch(latest)
+        except Exception:
+            return  # the release may still be building: next check
+        self.waiting = (path, latest)
+        self._offer(latest)
+        if not self._ready() and self._told != latest:
+            self._told = latest
+            self._note(f"BSM AI {latest} is ready. It installs when you close this window, "
+                       "or choose Restart to update in the tray.")
+
+    def tick(self) -> bool:
+        """Installs the waiting update if the person is not using the app. True once the installer has started."""
+        return bool(self.waiting) and self._ready() and self.install_now()
+
+    def install_now(self) -> bool:
+        if not self.waiting:
+            return False
+        path, version = self.waiting
+        self._save(updating_to=version)
+        self._install(path, version)
+        return True

@@ -29,4 +29,6 @@ jobs:
           ./apps/desktop/build.ps1 -Version $version
       - uses: softprops/action-gh-release@v2
         with:
-          files: apps/desktop/dist/BSM-AI-Setup.exe
+          files: |
+            apps/desktop/dist/BSM-AI-Setup.exe
+            apps/desktop/dist/BSM-AI-Setup.exe.sha256

@@ -27,17 +27,26 @@ class EscEsc:
 class ScreenWatch:
     """Wraps connector's Screen: notices every call (for the border) and can stop the session using it."""
 
-    def __init__(self, screen, on_action: Callable[[], None]):
+    def __init__(self, screen, on_action: Callable[[], None], clock=time.monotonic):
         self._screen = screen
         self._on_action = on_action
+        self._clock = clock
         self._session: str | None = None
+        self._last: float | None = None
         self._lock = threading.Lock()
 
     def call(self, member: str, args: dict, session: str) -> dict:
         with self._lock:
             self._session = session
+            self._last = self._clock()
         self._on_action()
         return self._screen.call(member, args, session)
+
+    def busy(self, within: float = 120.0) -> bool:
+        """BSM AI used the screen in the last `within` seconds (an update must not cut it off)."""
+        with self._lock:
+            last = self._last
+        return last is not None and self._clock() - last < within
 
     def stop(self) -> bool:
         with self._lock:

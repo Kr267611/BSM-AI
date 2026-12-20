@@ -113,3 +113,87 @@ def test_installs_only_when_the_person_is_not_using_it():
 
 def test_main_still_has_newer():
     assert main.newer is updater.newer
+
+
+class Run:
+    """AutoUpdate with fakes: a server, a download, the person's window and the installer."""
+
+    def __init__(self, latest="0.1.2", settings=None, visible=False, busy=False, fail_download=False):
+        self.latest, self.visible, self.busy = latest, visible, busy
+        self.settings = dict(settings or {})
+        self.notes, self.installed, self.offers, self.manual = [], [], [], []
+        self.fail_download = fail_download
+        self.auto = updater.AutoUpdate(
+            current="0.1.1", latest=self.server, fetch=self.fetch, ready=self.ready, install=self.install,
+            note=self.notes.append, settings=lambda: self.settings, save=self.save,
+            offer=self.offers.append, manual=self.manual.append)
+
+    def server(self):
+        if isinstance(self.latest, Exception):
+            raise self.latest
+        return self.latest
+
+    def fetch(self, version):
+        if self.fail_download:
+            raise updater.UpdateError("404")
+        return f"/updates/BSM-AI-Setup-{version}.exe"
+
+    def ready(self):
+        return updater.ready_to_install(self.visible, self.busy)
+
+    def install(self, path, version):
+        self.installed.append((path, version))
+
+    def save(self, **kw):
+        self.settings.update(kw)
+
+
+def test_update_installs_when_the_window_is_closed():
+    r = Run()
+    r.auto.check()
+    assert r.offers == ["0.1.2"] and r.installed == []
+    assert r.auto.tick() is True
+    assert r.installed == [("/updates/BSM-AI-Setup-0.1.2.exe", "0.1.2")]
+    assert r.settings["updating_to"] == "0.1.2"  # so the next start can tell whether it worked
+
+
+def test_update_waits_while_the_person_uses_the_app():
+    r = Run(visible=True)
+    r.auto.check()
+    assert r.auto.tick() is False and r.installed == []
+    assert len(r.notes) == 1 and "Restart to update" in r.notes[0]
+    r.auto.check()  # a later check does not repeat the note
+    assert len(r.notes) == 1
+    r.visible, r.busy = False, True
+    assert r.auto.tick() is False  # BSM AI is acting on the screen
+    r.busy = False
+    assert r.auto.tick() is True
+
+
+def test_restart_to_update_from_the_tray():
+    r = Run(visible=True)
+    r.auto.check()
+    assert r.auto.install_now() is True and r.installed
+    assert Run(visible=True).auto.install_now() is False  # nothing downloaded yet
+
+
+def test_no_update_when_up_to_date_or_server_down():
+    for latest in ("0.1.1", "0.1.0", "junk", OSError("offline")):
+        r = Run(latest=latest)
+        r.auto.check()
+        assert r.auto.tick() is False and r.offers == [] and r.manual == [] and r.notes == []
+
+
+def test_a_failed_download_tries_again_next_check():
+    r = Run(fail_download=True)
+    r.auto.check()
+    assert r.auto.tick() is False and r.notes == []
+    r.fail_download = False
+    r.auto.check()
+    assert r.auto.tick() is True
+
+
+def test_a_version_that_failed_is_offered_by_hand_only():
+    r = Run(settings={"update_failed": "0.1.2"})
+    r.auto.check()
+    assert r.manual == ["0.1.2"] and r.offers == [] and r.auto.tick() is False

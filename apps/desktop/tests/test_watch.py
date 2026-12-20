@@ -85,3 +85,14 @@ def test_border_timer_hides_after_three_seconds():
     t.touch(10)
     assert t.visible(10) and t.visible(12.9)
     assert t.visible(13.1) is False
+
+
+def test_busy_while_bsm_ai_used_the_screen_lately():
+    clock = Clock()
+    w = watch.ScreenWatch(screen_mod.Screen(FakeBackend()), on_action=lambda: None, clock=clock)
+    assert w.busy() is False
+    w.call("wait", {"duration": 0}, "s1")
+    clock.t += 119
+    assert w.busy() is True
+    clock.t += 2
+    assert w.busy() is False

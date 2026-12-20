@@ -187,3 +187,77 @@ def test_closing_hides_to_tray_but_lets_windows_shut_down(monkeypatch, tmp_path)
     assert app.on_closing() is False  # the window goes to the tray
     app.session_ending()  # Windows is shutting down or signing out
     assert app.on_closing() is True
+
+
+class FakeTray:
+    def __init__(self):
+        self.updates = 0
+        self.notes = []
+
+    def update_menu(self):
+        self.updates += 1
+
+    def notify(self, text, title):
+        self.notes.append(text)
+
+
+def bare_app(tmp_path):
+    """The App's update wiring without a window, tray icon, microphone or connector."""
+    import secrets_store
+    import updater
+
+    app = object.__new__(main.App)
+    app.store = secrets_store.Store(tmp_path)
+    app.settings = app.store.settings()
+    app.tray, app.window, app.watch = FakeTray(), None, None
+    app.update_url = app.update_ready = None
+    app.visible = False
+    app.quits = 0
+    app.quit = lambda: setattr(app, "quits", app.quits + 1)
+    app.auto = updater.AutoUpdate(current="0.1.1", latest=lambda: "0.1.2", fetch=lambda v: tmp_path / "setup.exe",
+                                  ready=app.ready_to_update, install=app.install_update, note=app.note,
+                                  settings=app.store.settings, save=app.save, offer=app.offer_update,
+                                  manual=app.manual_update)
+    return app
+
+
+def test_update_starts_the_installer_on_its_own_and_quits(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(main.subprocess, "Popen", lambda args, **kw: started.append((args, kw)))
+    app = bare_app(tmp_path)
+    app.visible = True
+    app.auto.check()
+    assert app.update_ready == "0.1.2" and app.tray.updates == 1 and app.auto.tick() is False
+    app.visible = False
+    assert app.auto.tick() is True
+    (args, kw), = started
+    assert args[0] == str(tmp_path / "setup.exe") and "/VERYSILENT" in args and kw["close_fds"] is True
+    assert app.quits == 1 and app.store.settings()["updating_to"] == "0.1.2"
+
+
+def test_update_that_cannot_start_falls_back_to_download_by_hand(tmp_path, monkeypatch):
+    def popen(args, **kw):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(main.subprocess, "Popen", popen)
+    app = bare_app(tmp_path)
+    app.auto.check()
+    assert app.auto.tick() is True
+    assert app.quits == 0 and app.update_ready is None and app.auto.waiting is None
+    assert app.update_url.endswith("/desktop-v0.1.2/BSM-AI-Setup.exe")
+    s = app.store.settings()
+    assert s["update_failed"] == "0.1.2" and not s.get("updating_to")
+
+
+def test_restart_to_update_waits_while_bsm_ai_uses_the_screen(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(main.subprocess, "Popen", lambda args, **kw: started.append(args))
+    app = bare_app(tmp_path)
+    app.visible = True
+    app.auto.check()
+    app.watch = type("W", (), {"busy": lambda self: True})()
+    app.restart_to_update()
+    assert started == [] and "using the screen" in app.tray.notes[-1]
+    app.watch = None
+    app.restart_to_update()
+    assert len(started) == 1
