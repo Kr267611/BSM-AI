@@ -46,7 +46,7 @@ function setStatus(text) {
 async function connect() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const { server, key } = await settings();
-  if (!key) return setStatus("No key entered (get one from BSM AI's Connectors page)");
+  if (!key) return setStatus("Not connected yet: click Connect this Chrome");
   const url = server.replace(/^http/, "ws") + "/api/chrome/connect";
   setStatus("Connecting…");
   const sock = new WebSocket(url);

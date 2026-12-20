@@ -119,7 +119,7 @@ test("sameAddress ignores a trailing slash and the #part", () => {
 });
 
 test("needsPairing: no key, or a key the server refused", () => {
-  assert.equal(lib.needsPairing("No key entered (get one from BSM AI's Connectors page)", false), true);
+  assert.equal(lib.needsPairing("Not connected yet: click Connect this Chrome", false), true);
   assert.equal(lib.needsPairing("The key is wrong or was removed. Get a new key from the Connectors page.", true), true);
   assert.equal(lib.needsPairing("This key is now in use in another Chrome.", true), true);
   assert.equal(lib.needsPairing("Connected (Office Chrome)", true), false);
