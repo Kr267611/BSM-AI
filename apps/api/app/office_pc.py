@@ -350,14 +350,22 @@ def _text(description: str) -> dict:
 PHONE_TOOLS: dict[str, tuple[str, dict, bool]] = {
     "list_apps": ("Phone pe installed apps ki list (naam aur package). query do to sirf milte-julte naam.",
                   {"type": "object", "properties": {"query": _text("App ke naam ka hissa (khaali = sab)")}}, False),
+    "find_contact": ("Phone ke contacts mein naam se number dhundho (sirf milte-julte 5 contact). Kisi ko naam se "
+                     "WhatsApp ya call karna ho to pehle ye, phir open_whatsapp / open_dialer us number se. Kai mile to "
+                     "user se poochho kaunsa.",
+                     {"type": "object", "required": ["query"], "properties": {"query": _text("Naam ya naam ka hissa")}},
+                     False),
     "open_app": ("Phone pe app kholo naam se. camera, gallery/photos, files, contacts aur settings bhi khulte hain.",
                  {"type": "object", "required": ["name"], "properties": {"name": _text("App ka naam, jaise WhatsApp")}},
                  False),
-    "open_whatsapp": ("Phone pe is number ki WhatsApp chat kholo; text ho to draft mein likh do, bhejna user khud dabayega.",
-                      {"type": "object", "required": ["number"], "properties": {
-                          "number": _text("Mobile number, jaise 98765 43210"),
+    "open_whatsapp": ("Phone pe is number ki WhatsApp chat kholo; text ho to draft mein likh do, Send user khud dabayega. "
+                      "Naam diya ho to number pehle find_contact se lo. Number na ho (\"kisi ko bhi\") to sirf text do: "
+                      "WhatsApp ki 'Send to' list khulti hai, contact user chunega.",
+                      {"type": "object", "properties": {
+                          "number": _text("Mobile number, jaise 98765 43210 (find_contact se)"),
                           "text": _text("Draft message (bheja nahi jayega)")}}, False),
-    "open_dialer": ("Phone pe call screen kholo, number bhar ke; call user khud lagayega.",
+    "open_dialer": ("Phone pe call screen kholo, number bhar ke; call user khud lagayega. Naam diya ho to number pehle "
+                    "find_contact se lo.",
                     {"type": "object", "required": ["number"], "properties": {"number": _text("Mobile number")}}, False),
     "open_map": ("Phone pe Maps mein jagah ya rasta dhoondo (search phone se bahar jaata hai, isliye card lagta hai).",
                  {"type": "object", "required": ["query"], "properties": {"query": _text("Jagah ya address")}}, True),

@@ -75,6 +75,34 @@ class AppMatchTest {
     }
 }
 
+class ContactMatchTest {
+    private val book = listOf(
+        Contact("Ramesh Patel", "+91 98765 43210"),
+        Contact("Ramesh Patel", "098765 43210"),  // the same number saved twice
+        Contact("ramesh patel", "+91 91234 56789"),
+        Contact("Suresh Kumar", "9123456780"),
+        Contact("Balance check", "*121#"),
+    )
+
+    @Test fun `a name finds its contact with clean numbers`() = assertEquals(
+        listOf(ContactHit("Ramesh Patel", listOf("919876543210", "919123456789"))),
+        ContactMatch.search("ramesh", book),
+    )
+
+    @Test fun `bhai, ji and sir after a name are ignored`() {
+        assertEquals("Ramesh Patel", ContactMatch.search("Ramesh bhai", book).single().name)
+        assertEquals("Ramesh Patel", ContactMatch.search("patel ji", book).single().name)
+        assertEquals("Suresh Kumar", ContactMatch.search("Suresh sir", book).single().name)
+    }
+
+    @Test fun `never the whole book, at most five, and no unusable numbers`() {
+        assertEquals(emptyList(), ContactMatch.search("  ", book))
+        assertEquals(emptyList(), ContactMatch.search("balance", book))
+        val many = (1..8).map { Contact("Amit $it", "98765 4321$it") }
+        assertEquals(5, ContactMatch.search("amit", many).size)
+    }
+}
+
 class PlanTest {
     private val apps = listOf(AppEntry("WhatsApp", "com.whatsapp"), AppEntry("Google Maps", "com.google.android.apps.maps"))
 
@@ -97,6 +125,30 @@ class PlanTest {
         assertEquals("https://wa.me/919876543210?text=Hi", chat.spec.data)
         assertEquals("com.whatsapp.w4b", chat.fallbackPkg)
         assertFailsWith<PhoneError> { PhoneTools.plan("open_dialer", obj("number" to "abc")) { apps } }
+    }
+
+    @Test fun `find contact needs a name`() {
+        assertEquals("Ramesh", assertIs<Step.FindContact>(PhoneTools.plan("find_contact", obj("query" to " Ramesh ")) { apps }).query)
+        assertFailsWith<PhoneError> { PhoneTools.plan("find_contact", obj()) { apps } }
+    }
+
+    @Test fun `whatsapp without a number opens its send-to list with the text`() {
+        val share = assertIs<Step.Open>(PhoneTools.plan("open_whatsapp", obj("text" to "hi")) { apps })
+        assertEquals(IntentSpec("android.intent.action.SEND", pkg = "com.whatsapp", type = "text/plain", text = "hi"), share.spec)
+        assertEquals("com.whatsapp.w4b", share.fallbackPkg)
+        val e = assertFailsWith<PhoneError> { PhoneTools.plan("open_whatsapp", obj()) { apps } }
+        assertTrue("find_contact" in e.message!!, e.message)
+    }
+
+    @Test fun `contact results say when to ask the person`() {
+        val none = PhoneTools.contactsResult("Tally", emptyList())
+        assertEquals(0, none["count"]!!.jsonPrimitive.content.toInt())
+        assertTrue("Ask the person" in none["note"]!!.jsonPrimitive.content)
+        val two = PhoneTools.contactsResult("Ramesh", listOf(ContactHit("Ramesh Patel", listOf("919876543210")),
+            ContactHit("Ramesh Shah", listOf("919123456789"))))
+        assertEquals("919876543210", two["contacts"]!!.jsonArray[0].jsonObject["numbers"]!!.jsonArray[0].jsonPrimitive.content)
+        assertTrue("which" in two["note"]!!.jsonPrimitive.content)
+        assertNull(PhoneTools.contactsResult("Ramesh", listOf(ContactHit("Ramesh Patel", listOf("919876543210"))))["note"])
     }
 
     @Test fun `list apps answers with names and packages`() {
@@ -129,12 +181,12 @@ class ProtocolTest {
         assertIs<Protocol.Incoming.Other>(Protocol.parse("not json"))
     }
 
-    @Test fun `hello names the phone and the six tools, with cards for maps and websites`() {
+    @Test fun `hello names the phone and its tools, with cards for maps and websites`() {
         val hello = kotlinx.serialization.json.Json.parseToJsonElement(Protocol.hello("Ramesh's phone", "0.1.0")).jsonObject
         assertEquals("hello", hello["type"]!!.jsonPrimitive.content)
         assertEquals("Ramesh's phone", hello["pc"]!!.jsonPrimitive.content)
         val tools = hello["tools"]!!.jsonArray.associate { it.jsonObject["name"]!!.jsonPrimitive.content to it.jsonObject["read_only"]!!.jsonPrimitive.content }
-        assertEquals(mapOf("list_apps" to "true", "open_app" to "true", "open_whatsapp" to "true", "open_dialer" to "true",
-            "open_map" to "false", "open_url" to "false"), tools)
+        assertEquals(mapOf("list_apps" to "true", "find_contact" to "true", "open_app" to "true", "open_whatsapp" to "true",
+            "open_dialer" to "true", "open_map" to "false", "open_url" to "false"), tools)
     }
 }

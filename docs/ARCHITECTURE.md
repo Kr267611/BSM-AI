@@ -414,9 +414,10 @@ Nothing connects *to* the device, so no ports are opened.
   default). Pairing is the desktop's: a Custom Tab opens `/link?app=phone&challenge&pc`, the page hands the code back
   through `intent://linked?...#Intent;scheme=bsmai;package=com.bsmai.phone;end`, and the app trades it at
   `/api/pc/link/exchange` with `kind: "phone"` (needs the phone module). Key and token are kept encrypted with an
-  Android Keystore key. Tools (`office_pc.PHONE_TOOLS`, owner only, Claude only): `list_apps`, `open_app`,
-  `open_whatsapp` (a chat with the text typed in; the person presses Send), `open_dialer` (the person presses Call),
-  and with a card `open_map` and `open_url`. When the app is in the background, Android only lets it post a "Tap to
+  Android Keystore key. Tools (`office_pc.PHONE_TOOLS`, owner only, Claude only): `list_apps`, `find_contact` (up to 5
+  contacts matching a name, with numbers; needs the phone's contacts permission, never the whole list), `open_app`,
+  `open_whatsapp` (a chat with the text typed in, or without a number WhatsApp's "Send to" list; the person presses
+  Send), `open_dialer` (the person presses Call), and with a card `open_map` and `open_url`. When the app is in the background, Android only lets it post a "Tap to
   open" notification, and the tool says so. Release: `pc_link.PHONE_VERSION` (served at `GET /api/phone/version`
   with the exact release URL), then tag `android-v<version>`; the release carries `BSM-AI.apk` and its `.sha256` and
   is not marked latest. The app checks at start and daily, downloads, checks the SHA-256 and opens Android's

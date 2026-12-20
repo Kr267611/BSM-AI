@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- find_contact: a name to a number; only the matching contacts go to BSM AI, never the whole list. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Updates: Android's installer still asks the person, and only installs a version signed with the same key. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

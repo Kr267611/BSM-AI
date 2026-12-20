@@ -106,8 +106,9 @@ for screen control (`_screen_tool`, `screen_call`). A phone is a personal device
   | Tool | Card | What the phone does |
   |------|------|---------------------|
   | `list_apps {query?}` | no | Installed apps with a launcher icon: name and package, at most 50 |
+  | `find_contact {query}` | no | Up to 5 contacts whose name matches, with their numbers (added after the first phone test) |
   | `open_app {name}` | no | Opens the best-matching app; `camera`, `gallery`/`photos`, `files`, `contacts`, `settings` open the system screens |
-  | `open_whatsapp {number, text?}` | no | WhatsApp chat with that number, `text` as an unsent draft |
+  | `open_whatsapp {number?, text?}` | no | WhatsApp chat with that number, `text` as an unsent draft; no number: WhatsApp's own "Send to" list with `text` ready |
   | `open_dialer {number}` | no | The call screen with the number filled in |
   | `open_map {query}` | yes | Maps searching for `query` |
   | `open_url {url}` | yes | The link in the phone's browser (http and https only) |
@@ -155,7 +156,12 @@ Two Gradle modules:
   and swipes, `ACTION_SET_TEXT` typing, global Back/Home/Recents, the overlay bar with Stop).
 - **Keys.** The device key and the login token are stored encrypted with an Android Keystore key, in app-private storage.
 - **App id** `com.bsmai.phone`. `minSdk 26`, screen control only on 30+.
-- **Setup screen** in the app, in order: Connect this phone; Allow notifications; Battery: Unrestricted; then, for Stage 2,
+- **Contacts** (added after the first phone test, when "Ramesh ko hi bhejo" could not work without a number): the app
+  asks for `READ_CONTACTS`, reads the saved numbers on the phone and sends only the up to 5 contacts that match the name
+  (`core/ContactMatch.kt`, which ignores "bhai", "ji", "sir"), never the whole list. Without the permission, the call
+  asks the person (the Setup screen opens over the chat, or a notification) and tells the AI to try again after.
+  Pressing Send stays with the person until Stage 2, where it takes an approval card.
+- **Setup screen** in the app, in order: Connect this phone; Allow notifications; Allow contacts; Battery: Unrestricted; then, for Stage 2,
   Allow restricted settings and Turn on BSM AI in Accessibility. Each step shows done or a button.
 
 ### Builds and releases

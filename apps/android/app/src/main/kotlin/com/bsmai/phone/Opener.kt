@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.bsmai.phone.core.AppEntry
+import com.bsmai.phone.core.ContactMatch
 import com.bsmai.phone.core.IntentSpec
 import com.bsmai.phone.core.PhoneError
 import com.bsmai.phone.core.PhoneTools
@@ -42,6 +43,7 @@ object Opener {
             show(context, intent, step.app.name)
         }
         is Step.Open -> show(context, intentFor(context, step), step.what)
+        is Step.FindContact -> PhoneTools.contactsResult(step.query, ContactMatch.search(step.query, Contacts.read(context)))
     }
 
     private fun build(spec: IntentSpec, pkg: String?): Intent {
@@ -50,6 +52,8 @@ object Opener {
         } else {
             Intent(spec.action, spec.data?.let(Uri::parse))
         }
+        if (spec.type != null) intent.type = spec.type  // a share: no data, so nothing is cleared
+        spec.text?.let { intent.putExtra(Intent.EXTRA_TEXT, it) }
         if (pkg != null) intent.setPackage(pkg)
         return intent
     }
@@ -63,30 +67,38 @@ object Opener {
     }
 
     private fun show(context: Context, intent: Intent, what: String): JsonElement {
+        val shown = present(context, intent, "Tap to open $what", "BSM AI wants to open $what for you.")
+            ?: throw PhoneError("BSM AI is in the background on the phone and its notifications are off, so it cannot open " +
+                "$what. Ask the person to open BSM AI on the phone and ask again.")
+        return PhoneTools.outcome(what, shown)
+    }
+
+    /**
+     * Opens `intent` now when BSM AI is in front (true), otherwise posts a notification the person taps (false);
+     * null when it can do neither (in the background with notifications off).
+     */
+    fun present(context: Context, intent: Intent, title: String, text: String): Boolean? {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (App.foreground) {
             Handler(Looper.getMainLooper()).post { context.startActivity(intent) }
-            return PhoneTools.outcome(what, shown = true)
+            return true
         }
         val allowed = Build.VERSION.SDK_INT < 33 ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!allowed || !manager.areNotificationsEnabled()) {
-            throw PhoneError("BSM AI is in the background on the phone and its notifications are off, so it cannot open $what. " +
-                "Ask the person to open BSM AI on the phone and ask again.")
-        }
+        if (!allowed || !manager.areNotificationsEnabled()) return null
         val request = synchronized(this) { nextRequest++ }
         val tap = PendingIntent.getActivity(context, request, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val note = NotificationCompat.Builder(context, Channels.OPEN)
             .setSmallIcon(R.drawable.ic_stat_bsm)
-            .setContentTitle("Tap to open $what")
-            .setContentText("BSM AI wants to open $what for you.")
+            .setContentTitle(title)
+            .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(tap)
             .build()
         manager.notify(request, note)
-        return PhoneTools.outcome(what, shown = false)
+        return false
     }
 }

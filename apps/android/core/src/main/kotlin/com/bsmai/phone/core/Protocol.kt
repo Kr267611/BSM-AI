@@ -23,7 +23,7 @@ object Protocol {
 
     /** The phone's tools and whether each may run without a card (the server keeps its own table and wins). */
     val TOOLS = linkedMapOf(
-        "list_apps" to true, "open_app" to true, "open_whatsapp" to true, "open_dialer" to true,
+        "list_apps" to true, "find_contact" to true, "open_app" to true, "open_whatsapp" to true, "open_dialer" to true,
         "open_map" to false, "open_url" to false,
     )
 

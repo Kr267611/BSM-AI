@@ -25,10 +25,22 @@ import com.bsmai.phone.core.LinkUrls
 import com.bsmai.phone.core.Pkce
 import com.bsmai.phone.core.Versions
 
-/** First start and settings: connect this phone, allow notifications, battery unrestricted, updates, disconnect. */
+/** First start and settings: connect this phone, notifications, contacts, battery unrestricted, updates, disconnect. */
 class SetupActivity : ComponentActivity() {
     private lateinit var list: LinearLayout
     private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    private var askedFromChat = false  // opened only to ask for contacts: go back to the chat after
+    private var contactsBlocked = false  // Android did not ask (refused before): send the person to app settings
+    private val askContacts = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        contactsBlocked = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
+        if (askedFromChat && (granted || !contactsBlocked)) {
+            askedFromChat = false
+            finish()
+        } else {
+            askedFromChat = false
+            refresh()
+        }
+    }
     private var note: String? = null  // what happened to the last Install
     private var downloading: String? = null
 
@@ -52,6 +64,13 @@ class SetupActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (intent.getBooleanExtra(EXTRA_ASK_CONTACTS, false)) {  // the AI was asked to find a contact
+            intent.removeExtra(EXTRA_ASK_CONTACTS)
+            if (Contacts.allowed(this)) finish() else {
+                askedFromChat = true
+                askContacts.launch(Manifest.permission.READ_CONTACTS)
+            }
+        }
         if (intent.getBooleanExtra(EXTRA_INSTALL, false)) {  // Install on the update notification
             intent.removeExtra(EXTRA_INSTALL)
             Updater.offered(this)?.let(::install)
@@ -123,6 +142,15 @@ class SetupActivity : ComponentActivity() {
                 action = "Allow notifications" to { askNotes.launch(Manifest.permission.POST_NOTIFICATIONS) },
             )
         }
+        step(
+            "Allow contacts",
+            done = Contacts.allowed(this),
+            detail = "So BSM AI can find a number when you ask it to message or call someone by name. Only the few " +
+                "contacts that match the name go to BSM AI." +
+                (if (contactsBlocked) " Android will not ask again: open app settings, Permissions, Contacts, Allow." else ""),
+            action = if (contactsBlocked) "Open app settings" to ::appSettings
+            else "Allow contacts" to { askContacts.launch(Manifest.permission.READ_CONTACTS) },
+        )
         val power = getSystemService(PowerManager::class.java)
         step(
             "Battery: Unrestricted",
@@ -179,6 +207,10 @@ class SetupActivity : ComponentActivity() {
         }
     }
 
+    private fun appSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+    }
+
     private fun battery() {
         try {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
@@ -204,5 +236,6 @@ class SetupActivity : ComponentActivity() {
     companion object {
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_INSTALL = "install"
+        const val EXTRA_ASK_CONTACTS = "ask_contacts"
     }
 }

@@ -68,11 +68,14 @@ An admin turns on **Phone control** on the Connectors page and gives the person 
 2. The chat and the mic work in the app.
 3. In the phone's chat: "WhatsApp kholo", "9876543210 pe call screen kholo", "Surat ka map dikhao" (approval card),
    "bsm website kholo" (approval card).
-4. In the PC chat, with the phone locked or the app in the background: "mere phone pe WhatsApp kholo". A
+4. "Ramesh ko WhatsApp pe hi bhejo" (a name saved in the phone): the first time, Android asks to allow contacts; allow
+   it and ask again. The chat with Ramesh opens with "hi" typed; you press Send. "Kisi ko bhi hi bhejo" opens WhatsApp's
+   "Send to" list with "hi" ready.
+5. In the PC chat, with the phone locked or the app in the background: "mere phone pe WhatsApp kholo". A
    notification appears on the phone; tapping it opens WhatsApp.
-5. Tap **Disconnect** on the "BSM AI is connected" notification: the phone disappears from Connectors.
+6. Tap **Disconnect** on the "BSM AI is connected" notification: the phone disappears from Connectors.
 
-Also check the Setup screen steps (notifications, battery Unrestricted). Some phones (Xiaomi, Oppo, Vivo, Realme)
+Also check the Setup screen steps (notifications, contacts, battery Unrestricted). Some phones (Xiaomi, Oppo, Vivo, Realme)
 also need BSM AI allowed under Auto-start to stay connected.
 
 ## Later (Stage 2)

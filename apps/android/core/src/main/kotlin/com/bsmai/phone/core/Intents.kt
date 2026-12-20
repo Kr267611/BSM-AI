@@ -3,13 +3,24 @@ package com.bsmai.phone.core
 import java.net.URI
 import java.net.URLEncoder
 
-/** An Android intent as plain data. `category` set = a main-selector intent for that category (gallery, files). */
-data class IntentSpec(val action: String, val data: String? = null, val pkg: String? = null, val category: String? = null)
+/**
+ * An Android intent as plain data. `category` set = a main-selector intent for that category (gallery, files);
+ * `type` and `text` = a share (ACTION_SEND) of that text.
+ */
+data class IntentSpec(
+    val action: String,
+    val data: String? = null,
+    val pkg: String? = null,
+    val category: String? = null,
+    val type: String? = null,
+    val text: String? = null,
+)
 
 object Intents {
     const val VIEW = "android.intent.action.VIEW"
     const val DIAL = "android.intent.action.DIAL"
     const val MAIN = "android.intent.action.MAIN"
+    const val SEND = "android.intent.action.SEND"
     const val WHATSAPP = "com.whatsapp"
     const val WHATSAPP_BUSINESS = "com.whatsapp.w4b"
 
@@ -20,6 +31,10 @@ object Intents {
         val draft = text?.trim()?.takeIf { it.isNotEmpty() }?.let { "?text=" + encode(it.take(2000)) } ?: ""
         return IntentSpec(VIEW, "https://wa.me/$number$draft", pkg)
     }
+
+    /** WhatsApp's own "Send to" list with `text` ready; the person picks the chat and presses Send. */
+    fun whatsappShare(text: String, pkg: String = WHATSAPP): IntentSpec =
+        IntentSpec(SEND, pkg = pkg, type = "text/plain", text = text.trim().take(2000))
 
     /** The call screen with the number filled in; the person presses Call. */
     fun dialer(number: String): IntentSpec =

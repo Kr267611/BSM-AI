@@ -93,8 +93,18 @@ def test_phone_tools_come_from_the_server_table(client):
 
 def test_every_phone_tool_has_the_cards_the_design_names():
     cards = {name: card for name, (_, _, card) in office_pc.PHONE_TOOLS.items()}
-    assert cards == {"list_apps": False, "open_app": False, "open_whatsapp": False, "open_dialer": False,
-                     "open_map": True, "open_url": True}
+    assert cards == {"list_apps": False, "find_contact": False, "open_app": False, "open_whatsapp": False,
+                     "open_dialer": False, "open_map": True, "open_url": True}
+
+
+def test_a_message_by_name_goes_through_find_contact():
+    # "Ramesh ko hi bhejo": the AI finds the number in the phone's contacts, then opens the chat with the text typed.
+    _, find, _ = office_pc.PHONE_TOOLS["find_contact"]
+    assert find["required"] == ["query"]
+    whatsapp_words, whatsapp, _ = office_pc.PHONE_TOOLS["open_whatsapp"]
+    assert "number" not in whatsapp.get("required", [])  # no number: WhatsApp's own "Send to" list, the person picks
+    assert set(whatsapp["properties"]) == {"number", "text"}
+    assert "find_contact" in whatsapp_words and "find_contact" in office_pc.PHONE_TOOLS["open_dialer"][0]
 
 
 def test_phone_tools_only_in_owner_chat(client):
