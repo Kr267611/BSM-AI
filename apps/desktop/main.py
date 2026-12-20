@@ -30,6 +30,8 @@ if not getattr(sys, "frozen", False):
 import connector  # noqa: E402
 import pairing  # noqa: E402
 import secrets_store  # noqa: E402
+import updater  # noqa: E402
+from updater import newer  # noqa: E402,F401  (main.newer, as before)
 from wake import WakeListener  # noqa: E402
 
 VERSION = "0.1.1"
@@ -46,13 +48,6 @@ log = logging.getLogger("bsm.app")
 def start_url(token: str, name: str, email: str) -> str:
     """The login page takes the token from the #fragment, which never reaches a server log."""
     return f"{pairing.WEB_URL}/login#" + urlencode({"token": token, "name": name, "email": email, "next": "/"})
-
-
-def newer(current: str, latest) -> bool:
-    try:
-        return tuple(int(p) for p in str(latest).split(".")) > tuple(int(p) for p in current.split("."))
-    except (TypeError, ValueError):
-        return False
 
 
 def set_autostart(on: bool, exe: str, reg=None) -> None:
