@@ -248,7 +248,10 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
     base_system += await attached_sheets.prompt_section(sheets, user_email)
     if any(t.plugin == "chrome" for t in active_tools):
         base_system += chrome_link.tab_prompt(chrome)
-    has_claude_only = any(t.claude_only for t in active_tools)
+    elif chrome["tab"]:  # asked from the side panel, but no Chrome tools: the model says why instead of a bare "can't"
+        why = await asyncio.to_thread(chrome_link.why_off, user_email, access.CURRENT.get(), bot.get("plugins"))
+        base_system += chrome_link.off_prompt(why)
+    claude_plugins = {t.plugin for t in active_tools if t.claude_only}  # hidden from other models
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}
@@ -298,7 +301,11 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
         yield {"type": "step_start", "step": steps, "model": model["label"]}
         on_claude = model["provider"] == "anthropic"
         specs = visible_specs(active_tools, model["provider"])  # recomputed: a fallback may change the provider
-        system = base_system + (CLAUDE_ONLY_NOTE if has_claude_only and not on_claude else "")
+        system = base_system
+        if not on_claude and claude_plugins - {"chrome"}:
+            system += CLAUDE_ONLY_NOTE
+        if not on_claude and "chrome" in claude_plugins:
+            system += "\n\n" + chrome_link.NEEDS_CLAUDE
         # Any failure (hang, limit, network, unexpected error) hands the step to the next model with a key.
         per_call = CLAUDE_TIMEOUT if model["provider"] == "anthropic" else MODEL_TIMEOUT
         wait = min(per_call, max(5.0, time_limit - (time.monotonic() - started)))

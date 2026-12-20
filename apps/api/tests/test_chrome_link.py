@@ -7,7 +7,7 @@ import json
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app import auth, chrome_link, office_pc, orchestrator, router, store, tools
+from app import access, auth, chrome_link, office_pc, orchestrator, router, store, tools
 from app.errors import ToolInputError
 from app.llm.base import LLMResult, ToolCall, Usage
 
@@ -412,3 +412,57 @@ def test_start_ignores_tab_of_another_site(agent):
     assert "tab" not in chrome.calls[0][1]
     card = next(e for e in ev if e["type"] == "approval_required")
     assert "khule tab" not in card["summary"]
+
+
+# ---- no Chrome tools in the side panel: the model hears why, so the person learns what to fix --------------
+
+CHROME_PERSON = access.Person(USER, modules={"chat": "view", "chrome": "view"})
+
+
+def chrome_switch(on: bool) -> bool:
+    """Sets the admin's Chrome control switch; returns what it was."""
+    was = bool(store.rows("SELECT enabled FROM plugins WHERE id='chrome'")[0]["enabled"])
+    store.execute("UPDATE plugins SET enabled=%s WHERE id='chrome'", (1 if on else 0,))
+    return was
+
+
+def test_why_off_names_the_first_thing_to_fix():
+    online(USER)
+    was = chrome_switch(False)
+    try:
+        assert chrome_link.why_off(USER, CHROME_PERSON, None) == chrome_link.OFF_SWITCH
+        chrome_switch(True)
+        assert chrome_link.why_off(USER, CHROME_PERSON, ["warehouse"]) == chrome_link.OFF_BOT
+        assert chrome_link.why_off(USER, access.Person(USER, modules={"chat": "view"}), None) == chrome_link.OFF_ACCESS
+        assert chrome_link.why_off("", access.FULL, None) == chrome_link.OFF_GOOGLE  # the setup password
+        assert chrome_link.why_off(OTHER, access.Person(OTHER, admin=True), None) == chrome_link.OFF_KEY
+        assert chrome_link.why_off(USER, CHROME_PERSON, None) == ""
+        assert chrome_link.why_off(USER, CHROME_PERSON, ["chrome"]) == ""
+    finally:
+        chrome_switch(was)
+
+
+def test_panel_without_chrome_tools_tells_the_model_why(agent, monkeypatch):
+    monkeypatch.setattr(tools, "enabled_tools", lambda plugins, email: [])
+    monkeypatch.setattr(chrome_link, "why_off", lambda email, who, plugins: chrome_link.OFF_SWITCH)
+    claude = Fake([reply("Chrome control is off.")])
+    agent["providers"] = {"anthropic": claude}
+    run(agent, tab=TAB)
+    assert chrome_link.OFF_SWITCH in claude.seen[0]["system"]
+    claude = Fake([reply("ok")])
+    agent["providers"] = {"anthropic": claude}
+    run(agent)  # not from the side panel: nothing about Chrome
+    assert chrome_link.OFF_SWITCH not in claude.seen[0]["system"]
+
+
+def test_other_model_hears_chrome_needs_claude(agent, monkeypatch):
+    online(USER)
+    other_model = {**CLAUDE, "id": "gemini-x", "label": "Gemini X", "provider": "gemini"}
+    monkeypatch.setattr(router, "pick_model", lambda choice, route: (other_model, "test"))
+    other = Fake([reply("ok")])
+    agent["providers"] = {"gemini": other}
+    run(agent, tab=TAB)
+    seen = other.seen[0]
+    assert not any(name.startswith("chrome_") for name in seen["specs"])
+    assert chrome_link.NEEDS_CLAUDE in seen["system"]
+    assert "Office PC" not in seen["system"]  # only Chrome tools were hidden
