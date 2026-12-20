@@ -7,6 +7,7 @@ import {
   Link2,
   Monitor,
   Plug,
+  Smartphone,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -17,6 +18,7 @@ const ICONS: Record<string, LucideIcon> = {
   docs: FileText,
   drive_edit: FilePen,
   computer: Monitor,
+  phone: Smartphone,
   pc: Monitor,
   database: Building2,
   file_export: FolderOpen,

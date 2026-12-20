@@ -11,9 +11,10 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  Smartphone,
   X,
 } from "lucide-react";
-import { api, del, desktopVersion, getUserEmail, patch, post, put, timeAgo } from "@/lib/api";
+import { api, del, desktopVersion, getUserEmail, patch, phoneVersion, post, put, timeAgo } from "@/lib/api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { Dialog } from "@/components/Dialog";
 import { btnGhost, btnPrimary, ErrorNote, inputCls, Page, Pill, Section, Toggle } from "@/components/Page";
@@ -174,7 +175,7 @@ export default function PluginsPage() {
     plugins,
     drive: summary,
     driveFailed,
-    access: { view, edit, admin, chrome: can(me, "chrome"), computer: can(me, "computer") },
+    access: { view, edit, admin, chrome: can(me, "chrome"), computer: can(me, "computer"), phone: can(me, "phone") },
     timeAgo,
     syncing,
   });
@@ -255,7 +256,7 @@ export default function PluginsPage() {
       {current && (
         <Dialog
           title={current.name}
-          wide={current.detail === "sheets" || current.detail === "chrome" || current.detail === "computer"}
+          wide={["sheets", "chrome", "computer", "phone"].includes(current.detail)}
           onClose={() => setOpen(null)}
         >
           <div className="mb-4 flex min-w-0 items-center gap-2.5">
@@ -284,6 +285,9 @@ export default function PluginsPage() {
           )}
           {current.detail === "computer" && (
             <ComputerPanel plugin={current.plugin ?? undefined} admin={admin} onToggle={(v) => current.plugin && toggle(current.plugin, v)} />
+          )}
+          {current.detail === "phone" && (
+            <PhonePanel plugin={current.plugin ?? undefined} admin={admin} onToggle={(v) => current.plugin && toggle(current.plugin, v)} />
           )}
           {current.detail === "pc" && current.plugin?.pc && (
             <PcDetails plugin={current.plugin} edit={edit} onScreen={(v) => current.plugin && setScreen(current.plugin, v)} />
@@ -806,6 +810,7 @@ function AddChromeDialog({ onClose }: { onClose: () => void }) {
 type PcDevice = {
   id: string;
   name: string;
+  kind: "pc" | "phone";
   user_email: string | null;
   online: boolean;
   pc_name: string;
@@ -828,7 +833,7 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
   const load = useCallback(() => {
     api<PcDevice[]>("/api/pc/devices")
       .then((d) => {
-        setDevices(d.filter((x) => x.user_email)); // company PCs have their own cards below
+        setDevices(d.filter((x) => x.user_email && x.kind !== "phone")); // company PCs have their own cards; phones their panel
         setGoogle(!!getUserEmail());
       })
       .catch((e) => setError(e.message));
@@ -949,6 +954,99 @@ function ComputerPanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: bo
       )}
 
       {adding && <AddMyPcDialog on={on} onClose={() => { setAdding(false); load(); }} />}
+    </div>
+  );
+}
+
+/** A person's own Android phone ("Phone control"): opening apps, chats and the call screen. */
+function PhonePanel({ plugin, admin, onToggle }: { plugin?: Plugin; admin: boolean; onToggle: (on: boolean) => void }) {
+  const [phones, setPhones] = useState<PcDevice[]>([]);
+  const [error, setError] = useState("");
+  const [app, setApp] = useState<{ version: string; url: string } | null>(null);
+
+  useEffect(() => {
+    phoneVersion().then(setApp).catch(() => setApp(null));
+  }, []);
+
+  const load = useCallback(() => {
+    api<PcDevice[]>("/api/pc/devices")
+      .then((d) => setPhones(d.filter((x) => x.kind === "phone")))
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  async function remove(d: PcDevice) {
+    if (!confirm(`Remove ${d.name}? BSM AI can no longer reach that phone until it is connected again.`)) return;
+    try {
+      await del(`/api/pc/devices/${d.id}`);
+      load();
+    } catch (e) {
+      setError(msg(e));
+    }
+  }
+
+  const on = !!plugin?.enabled;
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex gap-3.5">
+          <span className="grid size-10 flex-none place-items-center rounded-lg bg-paper text-ink-2">
+            <Smartphone size={19} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold">Phone control</h3>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">
+              BSM AI opens apps, WhatsApp chats and the call screen on your own Android phone, from any of your chats. It
+              never sends a message or places a call: you press Send or Call. Maps and websites ask first. Claude models only.
+            </p>
+            <p className="mt-1 text-[13px] text-ink-3">{on ? "On." : admin ? "Off: turn the switch on." : "Off: an admin needs to turn it on."}</p>
+          </div>
+        </div>
+        {admin && <Toggle on={on} onChange={onToggle} label="Phone control for everyone" />}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <a
+          className={`${btnPrimary} inline-flex items-center gap-1.5`}
+          href={app?.url ?? "#"}
+          aria-disabled={!app}
+          onClick={(e) => !app && e.preventDefault()}
+        >
+          <Download size={16} /> Get the Android app
+        </a>
+        <span className="text-[12.5px] text-ink-3">
+          Android 8 or newer{app ? `, version ${app.version}` : ""}. Open this page on your phone to download it.
+        </span>
+      </div>
+      <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
+        Install the app and tap &ldquo;Connect this phone&rdquo;: no key to copy. Android asks once to allow installing apps
+        from your browser.
+      </p>
+
+      {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+
+      {phones.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
+          {phones.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-[13.5px]">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{d.name}</p>
+                <p className="text-[12.5px] text-ink-3">
+                  {d.online ? "Connected" : d.last_seen ? `Offline, last seen ${timeAgo(d.last_seen)}` : "Not connected yet"}
+                  {admin && d.user_email ? `, ${d.user_email}` : ""}
+                </p>
+              </div>
+              <button aria-label={`Remove ${d.name}`} className="px-2 text-[13px] font-medium text-ink-3 hover:text-bad" onClick={() => remove(d)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

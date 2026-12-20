@@ -21,6 +21,7 @@ function allPlugins() {
     plugin("drive_edit", { name: "Drive edit" }),
     plugin("chrome", { name: "Chrome control" }),
     plugin("computer", { name: "Computer control" }),
+    plugin("phone", { name: "Phone control" }),
     plugin("email", { name: "Gmail", status: "not_connected", enabled: 0 }),
     plugin("mcp_gdrive", { name: "Google Drive", mcp: BUILTIN_MCP }),
     plugin("mcp_abc", { name: "Tools", mcp: CUSTOM_MCP }),
@@ -29,7 +30,7 @@ function allPlugins() {
 }
 
 const LIVE = { mode: "live", connected: true, files: 42, sheets: 3 };
-const FULL = { view: true, edit: true, admin: true, chrome: true, computer: true };
+const FULL = { view: true, edit: true, admin: true, chrome: true, computer: true, phone: true };
 const ago = () => "5 min ago";
 
 function build({ plugins = allPlugins(), drive = LIVE, driveFailed = false, access = FULL, syncing = false } = {}) {
@@ -40,7 +41,7 @@ const row = (rows, key) => rows.find((r) => r.key === key);
 test("order and split", () => {
   const { rows, later } = build();
   assert.deepEqual(rows.map((r) => r.key),
-    ["drive", "sheets", "drive_edit", "warehouse", "docs", "chrome", "computer", "pc_1", "whatsapp", "mcp_abc"]);
+    ["drive", "sheets", "drive_edit", "warehouse", "docs", "chrome", "computer", "phone", "pc_1", "whatsapp", "mcp_abc"]);
   assert.deepEqual(later.map((r) => r.key), ["email"]);
   assert.equal(row(rows, "drive").logo, "gdrive");
   assert.equal(row(rows, "sheets").logo, "gsheets");
@@ -98,7 +99,7 @@ test("view only", () => {
 
 test("access", () => {
   assert.equal(row(build({ access: { ...FULL, chrome: false } }).rows, "chrome"), undefined);
-  const chromeOnly = build({ access: { view: false, edit: false, admin: false, chrome: true, computer: false } });
+  const chromeOnly = build({ access: { view: false, edit: false, admin: false, chrome: true, computer: false, phone: false } });
   assert.deepEqual(chromeOnly.rows.map((r) => r.key), ["chrome"]);
   assert.deepEqual(chromeOnly.later, []);
   const notAdmin = row(build({ access: { ...FULL, admin: false } }).rows, "chrome");
@@ -152,4 +153,15 @@ test("sample data and turned off are fine", () => {
   assert.equal(row(rows, "whatsapp").state.label, "Sample data");
   assert.equal(row(rows, "chrome").state.label, "Turned off");
   assert.deepEqual(summary(rows), { pill: "All working", tone: "ok", sentence: "" });
+});
+
+test("phone control", () => {
+  const phone = row(build().rows, "phone");
+  assert.equal(phone.detail, "phone");
+  assert.equal(phone.logo, "phone");
+  assert.equal(row(build({ access: { ...FULL, phone: false } }).rows, "phone"), undefined);
+  const phoneOnly = build({ access: { view: false, edit: false, admin: false, chrome: false, computer: false, phone: true } });
+  assert.deepEqual(phoneOnly.rows.map((r) => r.key), ["phone"]);
+  const notAdmin = row(build({ access: { ...FULL, admin: false } }).rows, "phone");
+  assert.ok(!notAdmin.actions.includes("turn_on") && !notAdmin.actions.includes("turn_off"));
 });

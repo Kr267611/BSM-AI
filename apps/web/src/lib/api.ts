@@ -142,11 +142,15 @@ export const patch = <T = unknown>(path: string, body: unknown) =>
   api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 export const del = <T = unknown>(path: string) => api<T>(path, { method: "DELETE" });
 
-/** The /link page: approve pairing the BSM AI desktop app on this computer (Google login only). */
-export const linkPc = (challenge: string, pc: string) => post<{ code: string }>("/api/pc/link", { challenge, pc });
+/** The /link page: approve pairing the BSM AI desktop app on this computer, or the Android app (Google login only). */
+export const linkPc = (challenge: string, pc: string, kind: "pc" | "phone" = "pc") =>
+  post<{ code: string }>("/api/pc/link", { challenge, pc, kind });
 
 /** The latest BSM AI desktop app (Windows installer). */
 export const desktopVersion = () => api<{ version: string; url: string }>("/api/desktop/version");
+
+/** The current BSM AI Android app (an APK on a GitHub release). */
+export const phoneVersion = () => api<{ version: string; url: string; sha256_url: string }>("/api/phone/version");
 
 // ---- types ------------------------------------------------------------------
 

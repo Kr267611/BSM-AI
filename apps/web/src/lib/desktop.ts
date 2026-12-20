@@ -1,5 +1,6 @@
 // The BSM AI desktop app (apps/desktop) shows this website in its own window and exposes a few
-// functions to the page through pywebview (window.pywebview.api). In a normal browser there is none,
+// functions to the page through pywebview (window.pywebview.api). The Android app (apps/android) injects the same
+// functions as window.bsmPhone, only into this website's origin. In a normal browser there is neither,
 // so every call here does nothing there.
 
 export type DesktopApi = {
@@ -11,13 +12,14 @@ export type DesktopApi = {
 declare global {
   interface Window {
     pywebview?: { api?: DesktopApi };
+    bsmPhone?: DesktopApi;
     bsmDesktop?: { startVoice: () => void };
   }
 }
 
-/** The desktop app's functions, or null in a normal browser. */
+/** The desktop or Android app's functions, or null in a normal browser. */
 export function desktopApi(): DesktopApi | null {
-  return typeof window === "undefined" ? null : (window.pywebview?.api ?? null);
+  return typeof window === "undefined" ? null : (window.pywebview?.api ?? window.bsmPhone ?? null);
 }
 
 /** Lets the app open voice mode ("Hey BSM" or Ctrl+Shift+Space). Returns the cleanup. */

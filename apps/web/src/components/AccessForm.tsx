@@ -36,6 +36,7 @@ const HELP: Record<string, string> = {
   logs: "Everyone's questions and answers. Give this to very few people.",
   chrome: "The AI works in their own Chrome, after they approve.",
   computer: "The AI works on their own PC, after they approve. Needed for the desktop app.",
+  phone: "The AI opens apps, chats and the call screen on their own Android phone. Needed for the Android app.",
   auto_mode:
     "May switch chat to Auto: sheet edits, Drive changes and tasks on their own PC run without a card. Messages, new websites and Trash still ask.",
 };

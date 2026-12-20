@@ -33,7 +33,7 @@ export const PAGES: { href: string; label: string; modules: string[] }[] = [
   { href: "/sheet-changes", label: "Drive changes", modules: ["drive_changes"] },
   { href: "/skills", label: "Skills", modules: ["skills"] },
   { href: "/bots", label: "Bots", modules: ["bots"] },
-  { href: "/plugins", label: "Connectors", modules: ["connectors", "chrome", "computer"] },
+  { href: "/plugins", label: "Connectors", modules: ["connectors", "chrome", "computer", "phone"] },
   { href: "/memory", label: "Memory", modules: ["memory"] },
   { href: "/your-memory", label: "Your memory", modules: ["chat"] },
   { href: "/models", label: "Models & routing", modules: ["models"] },

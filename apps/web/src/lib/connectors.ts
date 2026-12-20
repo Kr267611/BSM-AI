@@ -16,10 +16,10 @@ export type Plugin = {
 };
 
 export type DriveSummary = { mode: "live" | "sample" | "off"; connected: boolean; files: number | null; sheets: number };
-export type Access = { view: boolean; edit: boolean; admin: boolean; chrome: boolean; computer: boolean };
+export type Access = { view: boolean; edit: boolean; admin: boolean; chrome: boolean; computer: boolean; phone: boolean };
 export type Tone = "ok" | "attn" | "bad" | "muted";
 export type Action = "sync" | "add_sheet" | "turn_on" | "turn_off" | "retry" | "details" | "remove";
-export type Detail = "drive" | "sheets" | "chrome" | "computer" | "pc" | "plain";
+export type Detail = "drive" | "sheets" | "chrome" | "computer" | "phone" | "pc" | "plain";
 export type State = { label: string; tone: Tone };
 
 export type Row = {
@@ -43,7 +43,7 @@ export type Row = {
 };
 
 export const DRIVE_ID = "mcp_gdrive";
-const FIRST = ["drive_edit", "warehouse", "docs", "chrome", "computer"];
+const FIRST = ["drive_edit", "warehouse", "docs", "chrome", "computer", "phone"];
 const LOGOS: Record<string, string> = { chrome: "chrome", whatsapp: "whatsapp", email: "gmail" };
 
 const isCustom = (p: Plugin) => !!p.mcp && !p.mcp.builtin;
@@ -112,7 +112,7 @@ function driveRows(plugin: Plugin | null, drive: DriveSummary | null, failed: bo
 function pluginRow(p: Plugin, access: Access, timeAgo: (ts: number) => string): Row {
   const state = pluginState(p);
   const broken = isBroken(p);
-  const adminOnly = p.id === "chrome" || p.id === "computer";
+  const adminOnly = p.id === "chrome" || p.id === "computer" || p.id === "phone";
   const mayToggle = access.edit && (!adminOnly || access.admin);
   const actions: Action[] = [];
   if (mayToggle && !broken && p.status !== "not_connected") actions.push(p.enabled ? "turn_off" : "turn_on");
@@ -132,7 +132,7 @@ function pluginRow(p: Plugin, access: Access, timeAgo: (ts: number) => string): 
     source: isCustom(p) ? (p.mcp?.url_host ?? "") : "Built in",
     fact,
     actions: finish(actions, access.edit && (isCustom(p) || !!p.pc)),
-    detail: p.pc ? "pc" : p.id === "chrome" ? "chrome" : p.id === "computer" ? "computer" : "plain",
+    detail: p.pc ? "pc" : p.id === "chrome" ? "chrome" : p.id === "computer" ? "computer" : p.id === "phone" ? "phone" : "plain",
   };
 }
 
@@ -149,7 +149,7 @@ export function buildRows(input: {
   const { plugins, drive, driveFailed, access, timeAgo, syncing = false } = input;
   const usable = (p: Plugin) => p.status !== "not_connected" || !!p.mcp;
   const shown = (p: Plugin) =>
-    p.id === "chrome" ? access.chrome : p.id === "computer" ? access.computer : access.view;
+    p.id === "chrome" ? access.chrome : p.id === "computer" ? access.computer : p.id === "phone" ? access.phone : access.view;
   const rest = plugins.filter((p) => p.id !== DRIVE_ID && usable(p) && shown(p));
 
   const ordered = [

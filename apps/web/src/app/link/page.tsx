@@ -1,19 +1,17 @@
 "use client";
 
-// The BSM AI desktop app opens this page in the person's normal browser to pair their PC.
-// Approving hands a one-time code to the app over 127.0.0.1 (the app proves it asked with PKCE).
+// The BSM AI desktop app (or the Android app, with app=phone) opens this page in the person's normal browser to pair
+// their PC or phone. Approving hands a one-time code back to the app (the app proves it asked with PKCE): the desktop app
+// over 127.0.0.1, the Android app through an intent that Chrome gives only to its package.
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useSyncExternalStore } from "react";
 import { getUserEmail, linkPc } from "@/lib/api";
+import { readLink, returnUrl } from "@/lib/link";
 import { ErrorNote, btnGhost, btnPrimary } from "@/components/Page";
 import { Logo } from "@/components/Sidebar";
 
 const never = () => () => {};
-
-function back(port: number, query: string) {
-  return `http://127.0.0.1:${port}/done?${query}`;
-}
 
 function LinkForm() {
   const params = useSearchParams();
@@ -21,20 +19,21 @@ function LinkForm() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
   const [error, setError] = useState("");
+  const [openApp, setOpenApp] = useState("");
 
-  const portText = params.get("port") ?? "";
-  const port = /^\d{4,5}$/.test(portText) ? Number(portText) : 0;
-  const challenge = params.get("challenge") ?? "";
-  const pc = (params.get("pc") ?? "").trim();
-  const valid = port >= 1024 && port <= 65535 && /^[A-Za-z0-9_-]{43}$/.test(challenge) && pc.length > 0 && pc.length <= 60;
+  const { app, port, challenge, pc, valid } = readLink(new URLSearchParams(params.toString()));
+  const phone = app === "phone";
+  const thing = phone ? "phone" : "PC";
 
   async function approve() {
     setBusy(true);
     setError("");
     try {
-      const { code } = await linkPc(challenge, pc);
-      setDone("Done. Go back to the BSM AI app.");
-      window.location.href = back(port, `code=${encodeURIComponent(code)}`);
+      const { code } = await linkPc(challenge, pc, app);
+      const url = returnUrl(app, port, `code=${encodeURIComponent(code)}`);
+      setDone(phone ? "Done. If the BSM AI app did not open by itself, tap the button below." : "Done. Go back to the BSM AI app.");
+      if (phone) setOpenApp(url);
+      window.location.href = url;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
       setBusy(false);
@@ -43,30 +42,44 @@ function LinkForm() {
 
   function cancel() {
     setDone("Cancelled. You can close this tab.");
-    window.location.href = back(port, "cancel=1");
+    window.location.href = returnUrl(app, port, "cancel=1");
   }
 
   let body;
   if (!valid) {
-    body = <p className="mt-6 text-[15px] text-ink-2">This link is incomplete. In the BSM AI app, click &apos;Connect this PC&apos; again.</p>;
+    body = <p className="mt-6 text-[15px] text-ink-2">This link is incomplete. In the BSM AI app, tap &apos;Connect this {thing}&apos; again.</p>;
   } else if (!email) {
     const next = `/link?${params.toString()}`;
     body = (
       <>
-        <p className="mt-6 text-[15px] text-ink-2">Sign in with Google to connect this PC.</p>
+        <p className="mt-6 text-[15px] text-ink-2">Sign in with Google to connect this {thing}.</p>
         <a href={`/login?next=${encodeURIComponent(next)}`} className={`${btnPrimary} mt-5 inline-flex`}>
           Sign in with Google
         </a>
       </>
     );
   } else if (done) {
-    body = <p className="mt-6 text-[15px] text-ink-2">{done}</p>;
+    body = (
+      <>
+        <p className="mt-6 text-[15px] text-ink-2">{done}</p>
+        {openApp && (
+          <a href={openApp} className={`${btnPrimary} mt-5 inline-flex`}>
+            Open the BSM AI app
+          </a>
+        )}
+      </>
+    );
   } else {
     body = (
       <>
         <p className="mt-6 text-[16px] leading-relaxed">
-          Connect the BSM AI app on this computer (<b>{pc}</b>) to your account (<b>{email}</b>)?
+          Connect the BSM AI app on this {phone ? "phone" : "computer"} (<b>{pc}</b>) to your account (<b>{email}</b>)?
         </p>
+        {phone && (
+          <p className="mt-2 text-[13.5px] text-ink-2">
+            BSM AI will open apps, chats and the call screen on this phone when you ask it to.
+          </p>
+        )}
         <p className="mt-2 text-[13.5px] text-ink-3">Wrong account? Click Cancel and sign in with the right one.</p>
         {error && (
           <div className="mt-4">
