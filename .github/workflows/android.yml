@@ -1,13 +1,14 @@
 # Builds the BSM AI Android app (apps/android). Pushes and pull requests that touch it: core tests and a debug APK,
-# uploaded as the artifact "bsm-ai-phone-debug" for testing on a real phone.
+# uploaded as the artifact "bsm-ai-phone-debug" for testing on a real phone, and a release build signed with a
+# throwaway key from scripts/make_signing_key.py, so the release workflow (android-release.yml) is known to work.
 name: Android app
 
 on:
   push:
     branches: ["**"]
-    paths: ["apps/android/**", ".github/workflows/android.yml"]
+    paths: ["apps/android/**", ".github/workflows/android.yml", ".github/workflows/android-release.yml"]
   pull_request:
-    paths: ["apps/android/**", ".github/workflows/android.yml"]
+    paths: ["apps/android/**", ".github/workflows/android.yml", ".github/workflows/android-release.yml"]
 
 permissions:
   contents: read
@@ -32,3 +33,13 @@ jobs:
           name: bsm-ai-phone-debug
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: astral-sh/setup-uv@v6
+      - name: Signing key script tests
+        run: uv run --no-project --python 3.12 --with cryptography --with pytest pytest -q apps/android/scripts
+      - name: Release build signed with a throwaway key
+        run: |
+          password=$(uv run --no-project --python 3.12 --with cryptography python -c "import pathlib, sys; sys.path.insert(0, 'apps/android/scripts'); import make_signing_key; print(make_signing_key.make(pathlib.Path(sys.argv[1])))" "$RUNNER_TEMP/throwaway.p12")
+          ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/throwaway.p12" ANDROID_KEYSTORE_PASSWORD="$password" \
+            gradle -p apps/android --no-daemon :app:assembleRelease -PappVersion=0.1.1
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$apksigner" verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk

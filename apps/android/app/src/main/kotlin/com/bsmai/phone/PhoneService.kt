@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 class PhoneService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val calls = Executors.newSingleThreadExecutor()
+    private val updates = Executors.newSingleThreadScheduledExecutor()
     private val client: OkHttpClient = Api.http.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(30, TimeUnit.SECONDS)
@@ -56,6 +57,9 @@ class PhoneService : Service() {
     override fun onCreate() {
         super.onCreate()
         Channels.create(this)
+        // A new app version: ask at start, then hourly whether a day has passed since the last answer.
+        updates.schedule(Runnable { runCatching { Updater.check(this) } }, 10, TimeUnit.SECONDS)
+        updates.scheduleWithFixedDelay(Runnable { runCatching { Updater.checkIfDue(this) } }, 1, 1, TimeUnit.HOURS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,6 +89,7 @@ class PhoneService : Service() {
         socket?.close(1000, "bye")
         socket = null
         calls.shutdownNow()
+        updates.shutdownNow()
         super.onDestroy()
     }
 

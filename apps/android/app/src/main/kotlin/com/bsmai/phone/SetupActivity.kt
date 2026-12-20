@@ -23,11 +23,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import com.bsmai.phone.core.LinkUrls
 import com.bsmai.phone.core.Pkce
+import com.bsmai.phone.core.Versions
 
-/** First start and settings: connect this phone, allow notifications, battery unrestricted, disconnect. */
+/** First start and settings: connect this phone, allow notifications, battery unrestricted, updates, disconnect. */
 class SetupActivity : ComponentActivity() {
     private lateinit var list: LinearLayout
     private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    private var note: String? = null  // what happened to the last Install
+    private var downloading: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +39,10 @@ class SetupActivity : ComponentActivity() {
             setPadding(dp(24), dp(32), dp(24), dp(32))
         }
         setContentView(ScrollView(this).apply { addView(list) })
+        Thread {
+            Updater.check(applicationContext)
+            runOnUiThread { if (!isDestroyed) refresh() }
+        }.start()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -45,6 +52,10 @@ class SetupActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (intent.getBooleanExtra(EXTRA_INSTALL, false)) {  // Install on the update notification
+            intent.removeExtra(EXTRA_INSTALL)
+            Updater.offered(this)?.let(::install)
+        }
         refresh()
     }
 
@@ -84,6 +95,14 @@ class SetupActivity : ComponentActivity() {
         text("BSM AI opens apps, WhatsApp chats and the call screen on this phone when you ask it, from this app or from " +
             "BSM AI on your computer. You press Send or Call yourself.", 15f, top = 8)
         intent.getStringExtra(EXTRA_MESSAGE)?.let { text(it, 15f, bold = true, top = 16) }
+        Updater.offered(this)?.let { offer ->
+            step(
+                "BSM AI ${offer.version} is ready",
+                done = false,
+                detail = downloading ?: note ?: "Install it to get the newest BSM AI. This phone stays connected.",
+                action = if (downloading == null) "Install" to { install(offer) } else null,
+            )
+        }
 
         step(
             "Connect this phone",
@@ -120,6 +139,27 @@ class SetupActivity : ComponentActivity() {
             button("Disconnect this phone", ::confirmDisconnect)
         }
         text("Version ${BuildConfig.VERSION_NAME}", 12f, top = 28, color = R.color.ink).alpha = 0.6f
+    }
+
+    private fun install(offer: Versions.Offer) {
+        if (downloading != null) return
+        if (!Updater.mayInstall(this)) {
+            note = Updater.ALLOW_INSTALL
+            refresh()
+            return
+        }
+        note = null
+        downloading = "Downloading BSM AI ${offer.version}…"
+        refresh()
+        Thread {
+            val result = runCatching { Updater.download(applicationContext, offer) }
+            runOnUiThread {
+                downloading = null
+                if (isDestroyed) return@runOnUiThread
+                result.onSuccess { Updater.install(this, it) }.onFailure { note = it.message ?: Updater.NO_DOWNLOAD }
+                refresh()
+            }
+        }.start()
     }
 
     private fun phoneName(): String {
@@ -163,5 +203,6 @@ class SetupActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_MESSAGE = "message"
+        const val EXTRA_INSTALL = "install"
     }
 }

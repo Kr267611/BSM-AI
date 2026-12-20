@@ -10,6 +10,10 @@ val appVersion = (findProperty("appVersion") as String?) ?: "0.1.0"
 val versionParts = appVersion.split(".").map { it.toInt() }
 require(versionParts.size == 3) { "appVersion must look like 0.1.0" }
 
+// Release builds are signed with the key from scripts/make_signing_key.py (the release workflow decodes it from the
+// ANDROID_KEYSTORE_B64 secret). Without it, assembleRelease gives an unsigned APK that no phone installs.
+val keystoreFile: String? = System.getenv("ANDROID_KEYSTORE_FILE")
+
 android {
     namespace = "com.bsmai.phone"
     compileSdk = 35
@@ -30,9 +34,22 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        if (keystoreFile != null) {
+            create("release") {
+                storeFile = file(keystoreFile)
+                storeType = "PKCS12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "bsm-ai"
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystoreFile != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 

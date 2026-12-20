@@ -1,0 +1,59 @@
+# Builds the signed BSM AI phone app and attaches it to a GitHub release (apps/android/README.md, "Release").
+# Release: set PHONE_VERSION in apps/api/app/pc_link.py to the new version, push to main, then push a tag:
+#   git tag android-v0.1.0 && git push origin android-v0.1.0
+# The release is not marked "latest", so the desktop app's releases/latest download keeps working.
+name: Android app release
+
+on:
+  push:
+    tags: ["android-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build BSM-AI.apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version and the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          version="${GITHUB_REF_NAME#android-v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The tag must look like android-v0.1.0, not $GITHUB_REF_NAME"; exit 1
+          fi
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD secrets (see apps/android/README.md)"; exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/bsm-ai.p12"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Core tests and signed release build
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/bsm-ai.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle -p apps/android --no-daemon :core:test :app:assembleRelease -PappVersion="$VERSION"
+      - name: Check the signature and write the hash
+        run: |
+          mkdir -p dist
+          cp apps/android/app/build/outputs/apk/release/app-release.apk dist/BSM-AI.apk
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$apksigner" verify --print-certs dist/BSM-AI.apk
+          (cd dist && sha256sum BSM-AI.apk > BSM-AI.apk.sha256 && cat BSM-AI.apk.sha256)
+          rm -f "$RUNNER_TEMP/bsm-ai.p12"
+      - uses: softprops/action-gh-release@v2
+        with:
+          make_latest: false
+          files: |
+            dist/BSM-AI.apk
+            dist/BSM-AI.apk.sha256
