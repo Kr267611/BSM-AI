@@ -9,6 +9,7 @@ which is what "Show steps" displays.
 
 import asyncio
 import json
+import logging
 import re
 import time
 import uuid
@@ -22,6 +23,8 @@ from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SEC
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
+
+log = logging.getLogger(__name__)
 
 # Neutral conversation history per chat (in memory; LangGraph checkpoints replace this later).
 HISTORY: dict[str, list[dict]] = {}
@@ -165,6 +168,17 @@ def _bot_section(bot: dict) -> str:
     return f"\nTum abhi '{bot['name']}' ho. Is bot ke instructions:\n{bot['instructions']}\n"
 
 
+def _auto_ok(tool, args: dict) -> bool:
+    """May this call run without a card in Auto? Any doubt (no rule, an error while checking) means: show the card."""
+    if tool.auto is None:
+        return False
+    try:
+        return tool.auto(args) is True
+    except Exception:
+        log.exception("Auto check failed for %s; asking instead", tool.spec.name)
+        return False
+
+
 def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
     chrome_line = chrome_link.summary(name, args)
     if chrome_line:
@@ -208,7 +222,10 @@ def _screen_model(current: dict, model_choice: str) -> dict | None:
 
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
               user_name: str = "", user_email: str = "", sheets: list[dict] | None = None,
-              tab: dict | None = None, person: access.Person | None = None) -> AsyncIterator[dict]:
+              tab: dict | None = None, person: access.Person | None = None,
+              auto: bool = False) -> AsyncIterator[dict]:
+    """auto: the person chose Permission mode Auto. A write then skips its card only if they have auto_mode at that
+    moment and the tool allows that call (Tool.auto)."""
     if person is not None:
         access.CURRENT.set(person)  # what the tools, the SQL and the prompt allow
     # Tools that read the person's own Drive find out who they are from this.
@@ -410,7 +427,11 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
                 results.append({"id": call.id, "name": call.name, "content": tools.for_model(payload), "is_error": False})
                 yield {"type": "tool_result", "id": call.id, "ok": True, "result": payload, "ms": 0}
                 continue
-            if tool.needs_approval:
+            if tool.needs_approval and auto and who.can("auto_mode") and await asyncio.to_thread(_auto_ok, tool, args):
+                card = await asyncio.to_thread(tool.card, args) if tool.card else None
+                yield {"type": "auto_approved", "tool": call.name, "summary": _approval_summary(call.name, args, card),
+                       "card": card}
+            elif tool.needs_approval:
                 approval_id = uuid.uuid4().hex[:12]
                 fut = asyncio.get_running_loop().create_future()
                 PENDING[approval_id] = (fut, access.CURRENT.get().email)

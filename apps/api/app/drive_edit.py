@@ -304,6 +304,12 @@ def card(plan_id: str, email: str) -> dict | None:
     return {"kind": "drive", "plan_id": plan_id, "count": len(p["actions"]), "actions": [public(r) for r in p["actions"]]}
 
 
+def without_trash(plan_id: str, email: str) -> bool:
+    """May this plan run without a card in Auto? Not when it moves anything to Trash (or the plan is not theirs)."""
+    p = _plan(plan_id, email)
+    return bool(p) and not any(a.get("action") == "trash" for a in p["actions"])
+
+
 def reject(plan_id: str) -> None:
     store.execute("UPDATE drive_plans SET status='rejected' WHERE plan_id=%s AND status='pending'", (plan_id,))
 

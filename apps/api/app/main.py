@@ -7,6 +7,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
+from typing import Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -250,7 +251,7 @@ MODULE_LABELS = {
     "chat": "Chat", "company_data": "Company data in chat", "fms": "FMS", "connectors": "Connectors", "skills": "Skills",
     "bots": "Bots", "drive_changes": "Drive changes", "saved_reports": "Saved reports", "reports": "Reports & alerts",
     "memory": "Memory", "models": "Models & routing", "usage": "Usage & budget", "logs": "Run logs & evals",
-    "chrome": "Chrome control", "computer": "Computer control"}
+    "chrome": "Chrome control", "computer": "Computer control", "auto_mode": "Auto mode in chat"}
 
 
 class PersonIn(BaseModel):
@@ -322,6 +323,8 @@ class ChatIn(BaseModel):
     bot: str | None = None
     user_name: str | None = None
     tab: TabIn | None = None
+    # Auto: writes whose tool allows it run without a card, if the person has auto_mode (checked before every call).
+    permission: Literal["ask", "auto"] = "ask"
 
 
 @app.post("/api/chat")
@@ -345,7 +348,8 @@ async def chat(body: ChatIn, request: Request):
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
             async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets,
-                                            tab=body.tab.model_dump() if body.tab else None, person=person):
+                                            tab=body.tab.model_dump() if body.tab else None, person=person,
+                                            auto=body.permission == "auto"):
                 trace.see(ev)
                 if ev["type"] == "answer":
                     answer = ev["text"]

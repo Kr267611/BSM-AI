@@ -37,6 +37,9 @@ class Tool:
     precheck: Callable[[dict], str | None] | None = None  # a refusal message means: no card, don't run
     on_reject: Callable[[dict], None] | None = None
     claude_only: bool = False  # company data that must not reach free models (they may train on it)
+    # Permission mode Auto: True = this call may run without the card. None = always the card (messages, new websites,
+    # anything that can send data out of the company).
+    auto: Callable[[dict], bool] | None = None
 
     async def call(self, args: dict) -> dict:
         if self.arun:
@@ -289,6 +292,7 @@ SHEET_TOOLS: dict[str, Tool] = {
          "additionalProperties": False}),
         run=None, arun=_sheet_apply, needs_approval=True, plugin=f"mcp_{sheet_edit.SERVER}",
         card=lambda a: sheet_edit.card(str(a.get("plan_id") or "")), fixed_input=True,
+        auto=lambda a: True,
         precheck=lambda a: sheet_edit.can_write(google_login.CURRENT_USER.get() or ""),
         on_reject=lambda a: sheet_edit.reject(str(a.get("plan_id") or ""))),
 }
@@ -339,6 +343,7 @@ DRIVE_EDIT_TOOLS: dict[str, Tool] = {
          "additionalProperties": False}),
         run=lambda a: drive_edit.apply(a, _me()), needs_approval=True, plugin="drive_edit",
         card=lambda a: drive_edit.card(str(a.get("plan_id") or ""), _me()), fixed_input=True,
+        auto=lambda a: drive_edit.without_trash(str(a.get("plan_id") or ""), _me()),
         precheck=lambda a: drive_edit.can_edit(_me()),
         on_reject=lambda a: drive_edit.reject(str(a.get("plan_id") or ""))),
     "mydrive_sheet_edit_preview": Tool(ToolSpec(
@@ -360,6 +365,7 @@ DRIVE_EDIT_TOOLS: dict[str, Tool] = {
          "additionalProperties": False}),
         run=None, arun=_my_sheet_apply, needs_approval=True, plugin="drive_edit",
         card=lambda a: sheet_edit.card(str(a.get("plan_id") or "")), fixed_input=True,
+        auto=lambda a: True,
         precheck=lambda a: drive_edit.can_edit(_me()),
         on_reject=lambda a: sheet_edit.reject(str(a.get("plan_id") or ""))),
 }

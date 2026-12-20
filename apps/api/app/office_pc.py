@@ -322,6 +322,11 @@ async def serve(ws: WebSocket, device: dict) -> None:
 
 # ---- agent tools --------------------------------------------------------------
 
+# Writes that may run without a card in Auto, only on the person's own PC: its set tasks. open_url still asks (it can
+# send data to a website), and so does anything on a shared office PC.
+AUTO_ON_OWN_PC = ("run_task",)
+
+
 def agent_tools(user_email: str = "") -> list:
     """Company PCs: files/tasks for everyone, screen only for an admin. Personal PCs: only their owner."""
     from . import access
@@ -347,8 +352,9 @@ def agent_tools(user_email: str = "") -> list:
                 return await current.call(_name, args, CALL_TIMEOUT if _ro else TASK_TIMEOUT)
 
             desc = f"[{label}: {link.device['name']}] {t['description'] or t['name']}"[:1024]
+            auto = (lambda a: True) if owner and t["name"] in AUTO_ON_OWN_PC else None
             out.append(Tool(ToolSpec(f"pc_{device_id}__{t['name']}", desc, t["input_schema"]), run=None, arun=run,
-                            needs_approval=not ro, fixed_input=not ro, plugin=plugin, claude_only=True))
+                            needs_approval=not ro, fixed_input=not ro, plugin=plugin, claude_only=True, auto=auto))
         if link.screen and screen_switch(device_id) and (owner or access.CURRENT.get().admin):
             out.append(_screen_tool(device_id, link, plugin, label))
     return out
