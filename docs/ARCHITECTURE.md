@@ -351,8 +351,11 @@ Both use the same pattern (`office_pc.Link`): the device opens a WebSocket to th
 (`/api/chrome/connect`, `/api/pc/connect`), sends its key in the first message, and then answers tool calls.
 Nothing connects *to* the device, so no ports are opened.
 
-- **Chrome extension** (`apps/chrome_extension`, Manifest V3, v1.1.0): the side panel frames the web app at
-  `/?panel=1` and tells it which tab is open. Tools: `chrome_start` (needs approval: plan + sites),
+- **Chrome extension** (`apps/chrome_extension`, Manifest V3, v1.3.0): the side panel frames the web app at
+  `/?panel=1` and tells it which tab is open. Pairing needs no copied key: **Connect this Chrome** in the panel
+  posts `bsm-pair` to the chat frame, which makes a key with `POST /api/chrome/devices` (Google sign-in) and posts
+  it back only to `chrome-extension://oagfbncmihdlcaafmlibdjljbfcoaaej` (`src/lib/extension.ts`); the ID is
+  fixed by the public `key` in `manifest.json` (a web test checks they match). Tools: `chrome_start` (needs approval: plan + sites),
   `chrome_open/read/click/type/select/scroll/key/screenshot`, `chrome_final_click` (approval before
   Send/Submit/Pay/Delete/Save). After changing it, run `node make-zip.js` so the website's download zip is
   rebuilt (CI checks the zip is current).
