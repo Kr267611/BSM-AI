@@ -140,9 +140,9 @@ test("pairAnswer: a key only from the website's own frame", () => {
   assert.equal(lib.pairAnswer({ type: "bsm-key", error: "x".repeat(500) }, site, site).error.length, 200);
 });
 
-test("manifest: version 1.3.0 with a fixed ID key", () => {
+test("manifest: version 1.4.0 with a fixed ID key", () => {
   const manifest = require("../manifest.json");
-  assert.equal(manifest.version, "1.3.0");
+  assert.equal(manifest.version, "1.4.0");
   assert.match(manifest.key, /^[A-Za-z0-9+/=]{300,}$/);
 });
 
@@ -185,4 +185,73 @@ test("keyPress: the keys BSM AI may press, as real key presses", () => {
 
 test("manifest: the debugger permission (real key presses) is there", () => {
   assert.ok(require("../manifest.json").permissions.includes("debugger"));
+});
+
+test("openIn: the person's own tab is never sent to another page; other pages open in a BSM AI tab", () => {
+  const sheet = "https://docs.google.com/spreadsheets/d/SAMPLE/edit#gid=0";
+  assert.equal(lib.openIn({ tabId: 9, ownTab: true }, sheet, "https://docs.google.com/spreadsheets/d/SAMPLE/edit"), "read");
+  assert.equal(lib.openIn({ tabId: 9, ownTab: true }, sheet, "https://docs.google.com/spreadsheets/d/OTHER/edit"), "new");
+  assert.equal(lib.openIn({ tabId: 9, ownTab: true }, sheet, "https://www.indiamart.com/"), "new");
+  assert.equal(lib.openIn({ tabId: 3, ownTab: false }, "https://www.indiamart.com/", "https://www.indiamart.com/x"), "update");
+  assert.equal(lib.openIn({ tabId: null, ownTab: false }, "", "https://www.indiamart.com/"), "new");
+});
+
+test("siteAllowed: '*' (Permission mode Auto) allows every site except blocked ones", () => {
+  assert.equal(lib.siteAllowed("https://en.wikipedia.org/wiki/Silk", ["*"]), true);
+  assert.equal(lib.siteAllowed("https://docs.google.com/spreadsheets/d/x", ["*"]), true);
+  assert.equal(lib.siteAllowed("https://netbanking.hdfcbank.com/", ["*"]), false);
+  assert.equal(lib.siteAllowed("https://bsm-ai-rho.vercel.app/", ["*"]), false);
+  assert.equal(lib.siteAllowed("chrome://settings", ["*"]), false);
+});
+
+test("cleanSites: keeps '*' and allowed hosts, drops blocked ones", () => {
+  assert.deepEqual(lib.cleanSites(["*"]), ["*"]);
+  assert.deepEqual(lib.cleanSites(["indiamart.com", "paytm.com", "docs.google.com"]), ["indiamart.com", "docs.google.com"]);
+  assert.deepEqual(lib.cleanSites(null), []);
+});
+
+test("tabRows: blocked and browser pages show no address or title; marks BSM AI's tabs and the current one", () => {
+  const s = { tabId: 5, opened: [5] };
+  const rows = lib.tabRows([
+    { id: 5, url: "https://seller.indiamart.com/leads", title: "Leads", active: true },
+    { id: 6, url: "https://netbanking.hdfcbank.com/", title: "Bank", active: false },
+    { id: 7, url: "chrome://settings", title: "Settings" },
+    { id: 8, url: "https://docs.google.com/spreadsheets/d/x", title: "Stock", active: false },
+  ], s);
+  assert.deepEqual(rows, [
+    { id: 5, url: "https://seller.indiamart.com/leads", title: "Leads", active: true, current: true, bsm: true },
+    { id: 6, url: "", title: "", active: false, current: false, bsm: false },
+    { id: 7, url: "", title: "", active: false, current: false, bsm: false },
+    { id: 8, url: "https://docs.google.com/spreadsheets/d/x", title: "Stock", active: false, current: false, bsm: false },
+  ]);
+});
+
+test("canCloseTab: only tabs BSM AI opened in this session", () => {
+  assert.equal(lib.canCloseTab({ opened: [5, 9] }, 9), true);
+  assert.equal(lib.canCloseTab({ opened: [5, 9] }, 8), false);
+  assert.equal(lib.canCloseTab({}, 5), false);
+});
+
+test("toCss: a point on the screenshot becomes a point on the page, or null outside it", () => {
+  const shot = { width: 2560, height: 1440 }; // a 2x screen
+  assert.deepEqual(lib.toCss(640, 360, shot, { width: 1280, height: 720 }), { x: 320, y: 180 });
+  assert.equal(lib.toCss(2600, 10, shot, { width: 1280, height: 720 }), null);
+  assert.equal(lib.toCss(10, 10, null, { width: 1280, height: 720 }), null);
+});
+
+test("mouseClicks / mouseMove / mouseDrag: real mouse events at the point", () => {
+  const one = lib.mouseClicks(10, 20, false);
+  assert.deepEqual(one.map((c) => [c.params.type, c.params.clickCount || 0]),
+    [["mouseMoved", 0], ["mousePressed", 1], ["mouseReleased", 1]]);
+  assert.ok(one.every((c) => c.method === "Input.dispatchMouseEvent" && c.params.x === 10 && c.params.y === 20));
+  const two = lib.mouseClicks(10, 20, true);
+  assert.deepEqual(two.map((c) => [c.params.type, c.params.clickCount || 0]),
+    [["mouseMoved", 0], ["mousePressed", 1], ["mouseReleased", 1], ["mousePressed", 2], ["mouseReleased", 2]]);
+  assert.deepEqual(lib.mouseMove(5, 6), [{ method: "Input.dispatchMouseEvent", params: { type: "mouseMoved", x: 5, y: 6 } }]);
+  const drag = lib.mouseDrag({ x: 0, y: 0 }, { x: 100, y: 50 });
+  assert.equal(drag[0].params.type, "mouseMoved");
+  assert.equal(drag[1].params.type, "mousePressed");
+  assert.equal(drag.at(-1).params.type, "mouseReleased");
+  assert.deepEqual([drag.at(-1).params.x, drag.at(-1).params.y], [100, 50]);
+  assert.ok(drag.filter((c) => c.params.type === "mouseMoved").length >= 5); // moves in steps, so pages see a drag
 });

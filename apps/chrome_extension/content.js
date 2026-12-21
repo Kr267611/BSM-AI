@@ -213,7 +213,31 @@
     document.documentElement.appendChild(b);
   }
 
-  const ACTIONS = { read, click, final_click: finalClick, type, select, scroll, key };
+  // What is at a point of the page, before BSM AI presses the mouse there. A final-action button needs its card
+  // (chrome_final_click); another site's frame (a payment form, say) cannot be checked, so it is refused.
+  function point(args) {
+    const el = document.elementFromPoint(args.x, args.y);
+    if (!el) throw new Error("Nothing is at that point of the page. Take a new chrome_screenshot.");
+    if (el.closest("#bsm-agent-bar")) throw new Error("That is BSM AI's own Stop bar.");
+    let target = el;
+    if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+      let doc = null;
+      try { doc = el.contentDocument; } catch (e) { doc = null; }
+      if (!doc) throw new Error("That point is inside another site's frame, which BSM AI does not touch.");
+      const r = el.getBoundingClientRect();
+      target = doc.elementFromPoint(args.x - r.left, args.y - r.top) || el;
+    }
+    const clickable = target.closest(SELECTOR) || target;
+    if (args.check_final !== false && L.isFinal(finalInfo(clickable)))
+      throw new Error(`'${nameOf(clickable)}' is a final-action button: run chrome_read and press it with chrome_final_click (needs the user's approval).`);
+    return { ok: true, at: L.clip(nameOf(clickable), 80), viewport: { width: innerWidth, height: innerHeight } };
+  }
+
+  function viewport() {
+    return { width: innerWidth, height: innerHeight };
+  }
+
+  const ACTIONS = { read, click, final_click: finalClick, type, select, scroll, key, point, viewport };
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!msg || msg.from !== "bsm-background") return;

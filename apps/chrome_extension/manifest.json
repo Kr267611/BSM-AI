@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BSM AI",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "BSM AI chat in Chrome's side panel. Works on your open tab and asks before every final action.",
   "minimum_chrome_version": "116",
   "permissions": [

@@ -36,9 +36,17 @@
     return BLOCKED.some((b) => under(h, b));
   }
 
+  // The sites a session may use, as the server sent them: "*" (Permission mode Auto) or hosts that are not blocked.
+  function cleanSites(sites) {
+    return (Array.isArray(sites) ? sites : []).filter((h) => h === "*" || !isBlocked("https://" + h));
+  }
+
+  // "*" is Permission mode Auto: every web page that is not blocked.
   function siteAllowed(url, sites) {
     const h = hostOf(url);
-    return !!h && (sites || []).some((s) => under(h, s));
+    if (!h) return false;
+    if ((sites || []).includes("*")) return !isBlocked(url);
+    return (sites || []).some((s) => under(h, s));
   }
 
   function tokens(text) {
@@ -107,10 +115,70 @@
     return { id: tab.id, url: String(tab.url).slice(0, 500), title: String(tab.title || "").slice(0, 300) };
   }
 
+  // The tab list for chrome_tabs. Blocked and browser pages keep only their id, so a bank's address or title never
+  // leaves Chrome; "bsm" marks tabs BSM AI opened, "current" the tab it works in now.
+  function tabRows(tabs, session) {
+    const s = session || {};
+    return (tabs || []).filter((t) => t && typeof t.id === "number").slice(0, 60).map((t) => {
+      const ok = !!tabInfo(t) && /^https?:/i.test(String(t.url || ""));
+      return { id: t.id, url: ok ? String(t.url).slice(0, 500) : "", title: ok ? String(t.title || "").slice(0, 200) : "",
+               active: ok && !!t.active, current: ok && t.id === s.tabId, bsm: ok && (s.opened || []).includes(t.id) };
+    });
+  }
+
+  // A point on the last screenshot (image pixels) as a point on the page (CSS pixels); null when outside it.
+  function toCss(x, y, shot, viewport) {
+    if (!shot || !shot.width || !shot.height || !viewport || !viewport.width) return null;
+    if (x < 0 || y < 0 || x >= shot.width || y >= shot.height) return null;
+    return { x: Math.round(x * viewport.width / shot.width), y: Math.round(y * viewport.height / shot.height) };
+  }
+
+  // Real mouse events through Chrome's debugger, like keys (pages ignore clicks a script makes on canvas and maps).
+  function mouse(type, x, y, clickCount) {
+    const params = { type, x, y };
+    if (clickCount) Object.assign(params, { button: "left", clickCount });
+    return { method: "Input.dispatchMouseEvent", params };
+  }
+
+  function mouseMove(x, y) {
+    return [mouse("mouseMoved", x, y)];
+  }
+
+  function mouseClicks(x, y, double) {
+    const out = [mouse("mouseMoved", x, y), mouse("mousePressed", x, y, 1), mouse("mouseReleased", x, y, 1)];
+    if (double) out.push(mouse("mousePressed", x, y, 2), mouse("mouseReleased", x, y, 2));
+    return out;
+  }
+
+  function mouseDrag(a, b) {
+    const steps = 8;
+    const out = [mouse("mouseMoved", a.x, a.y), mouse("mousePressed", a.x, a.y, 1)];
+    for (let i = 1; i <= steps; i++) {
+      const p = mouse("mouseMoved", Math.round(a.x + (b.x - a.x) * i / steps), Math.round(a.y + (b.y - a.y) * i / steps));
+      p.params.buttons = 1;
+      out.push(p);
+    }
+    out.push(mouse("mouseReleased", b.x, b.y, 1));
+    return out;
+  }
+
+  // BSM AI closes only the tabs it opened in this session, never the person's own.
+  function canCloseTab(session, tabId) {
+    return !!session && Array.isArray(session.opened) && session.opened.includes(tabId);
+  }
+
   // Same page, ignoring a trailing slash and the #part (opening it again would reload the person's tab).
   function sameAddress(a, b) {
     const norm = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
     return norm(a) === norm(b);
+  }
+
+  // Where chrome_open opens a page: "read" (the person's own tab is already on it), "update" (BSM AI's own tab) or
+  // "new" (a new BSM AI tab). The person's own tab is never sent to another page, so their sheet or form stays.
+  function openIn(session, currentUrl, url) {
+    if (!session || !session.tabId) return "new";
+    if (!session.ownTab) return "update";
+    return sameAddress(currentUrl, url) ? "read" : "new";
   }
 
   // Show "Connect this Chrome" when there is no key, or the server refused the one we have (not while it is waking up).
@@ -187,7 +255,7 @@
   }
 
   const lib = { hostOf, isBlocked, siteAllowed, isSecretField, isFinal, textMatches, isSearchField, clip, tokens, serverSays,
-    tabInfo, sameAddress, needsPairing, pairAnswer, PAIR_FAILED, keyStrokes, keyPress };
+    tabInfo, sameAddress, openIn, cleanSites, tabRows, canCloseTab, toCss, mouseMove, mouseClicks, mouseDrag, needsPairing, pairAnswer, PAIR_FAILED, keyStrokes, keyPress };
   if (typeof module !== "undefined" && module.exports) module.exports = lib;
   root.BSM_LIB = lib;
 })(typeof globalThis !== "undefined" ? globalThis : this);

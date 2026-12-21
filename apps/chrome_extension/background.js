@@ -133,7 +133,7 @@ async function checkPage(tab) {
   const s = await loadSession();
   if (L.isBlocked(tab.url || "")) throw new Error("BSM AI does not work on this page (banking, payment, account or BSM AI).");
   if (!L.siteAllowed(tab.url || "", s.sites))
-    throw new Error(`The tab is now on ${L.hostOf(tab.url) || "an unknown page"}, which was not on the approval card. Go back to an approved site with chrome_open, or get a new approval.`);
+    throw new Error(`The tab is now on ${L.hostOf(tab.url) || "an unknown page"}, which was not on the approval card. Go back to an approved site with chrome_open, or ask for this one with chrome_allow_site.`);
 }
 
 async function inPage(cmd, args) {
@@ -203,25 +203,89 @@ async function open(url) {
   const s = await loadSession();
   if (L.isBlocked(url)) throw new Error("BSM AI does not open this site (banking, payment, account or BSM AI).");
   if (!L.siteAllowed(url, s.sites)) throw new Error("This site was not on the approval card.");
-  let tabId = s.tabId;
-  if (tabId && s.ownTab) {
-    // The person's own tab: opening the page it is already on would reload it and wipe what they typed.
-    const now = await chrome.tabs.get(tabId).catch(() => null);
-    if (now && L.sameAddress(now.url, url)) return inPage("read", {});
-  }
+  const now = s.tabId ? await chrome.tabs.get(s.tabId).catch(() => null) : null;
+  // The person's own tab is only read when it is already on this page (opening it again would reload it and wipe
+  // what they typed); any other page opens in a BSM AI tab, so their own sheet or form is never replaced.
+  const where = L.openIn(now ? s : { tabId: null }, now ? now.url : "", url);
+  if (where === "read") return inPage("read", {});
+  let tabId = where === "update" ? s.tabId : null;
   if (tabId) {
     try { await chrome.tabs.update(tabId, { url, active: true }); } catch (e) { tabId = null; }
   }
-  if (!tabId) {
-    const tab = await chrome.tabs.create({ url, active: true });
-    tabId = tab.id;
-    const groupId = await chrome.tabs.group({ tabIds: [tabId] });
-    await chrome.tabGroups.update(groupId, { title: "BSM AI", color: "blue" });
-    s.groupId = groupId;
-  }
+  if (!tabId) return newTab(url);
   s.tabId = tabId;
   await saveSession();
   await waitForLoad(tabId);
+  return inPage("read", {});
+}
+
+// A new tab in the "BSM AI" group; it becomes the session tab.
+async function newTab(url) {
+  const s = await loadSession();
+  if (L.isBlocked(url)) throw new Error("BSM AI does not open this site (banking, payment, account or BSM AI).");
+  if (!L.siteAllowed(url, s.sites)) throw new Error("This site was not on the approval card.");
+  const tab = await chrome.tabs.create({ url, active: true });
+  await joinGroup(s, tab.id);
+  s.opened = [...(s.opened || []), tab.id];
+  s.tabId = tab.id;
+  s.ownTab = false;
+  await saveSession();
+  await waitForLoad(tab.id);
+  return inPage("read", {});
+}
+
+async function joinGroup(s, tabId) {
+  if (s.groupId != null) {
+    try { await chrome.tabs.group({ tabIds: [tabId], groupId: s.groupId }); return; } catch (e) { /* group closed */ }
+  }
+  s.groupId = await chrome.tabs.group({ tabIds: [tabId] });
+  await chrome.tabGroups.update(s.groupId, { title: "BSM AI", color: "blue" });
+}
+
+async function listTabs() {
+  const s = await loadSession();
+  return { tabs: L.tabRows(await chrome.tabs.query({ windowType: "normal" }), s) };
+}
+
+// Work moves to another open tab. A tab BSM AI did not open is the person's own: it is read and acted on, but never
+// sent to another page.
+async function switchTab(tabId) {
+  const s = await loadSession();
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) throw new Error("There is no tab " + tabId + ". Run chrome_tabs again.");
+  if (L.isBlocked(tab.url || "")) throw new Error("BSM AI does not work on this tab (banking, payment, account or browser page).");
+  if (!L.siteAllowed(tab.url || "", s.sites))
+    throw new Error(`${L.hostOf(tab.url)} is not an approved site. Ask for it with chrome_allow_site first.`);
+  if (s.tabId && s.tabId !== tabId)
+    chrome.tabs.sendMessage(s.tabId, { from: "bsm-background", cmd: "bar", args: { on: false } }).catch(() => {});
+  s.tabId = tabId;
+  s.ownTab = !(s.opened || []).includes(tabId);
+  await saveSession();
+  await chrome.tabs.update(tabId, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  return inPage("read", {});
+}
+
+async function closeTab(tabId) {
+  const s = await loadSession();
+  if (!L.canCloseTab(s, tabId)) throw new Error("BSM AI closes only the tabs it opened, never the person's own.");
+  await chrome.tabs.remove(tabId).catch(() => {});
+  s.opened = s.opened.filter((id) => id !== tabId);
+  if (s.tabId === tabId) s.tabId = null;
+  await saveSession();
+  return { ok: true, closed: tabId, note: s.tabId ? "" : "Pick the next tab with chrome_switch_tab or chrome_new_tab." };
+}
+
+// Back / Forward in a BSM AI tab. The person's own tab is never sent to another page, so not there.
+async function history(forward) {
+  const s = await loadSession();
+  const tab = await sessionTab();
+  if (s.ownTab) throw new Error("This is the person's own tab: BSM AI does not move it to another page. Use chrome_new_tab.");
+  await (forward ? chrome.tabs.goForward(tab.id) : chrome.tabs.goBack(tab.id)).catch(() => {
+    throw new Error(forward ? "There is no next page." : "There is no previous page.");
+  });
+  await new Promise((r) => setTimeout(r, 600));
+  await waitForLoad(tab.id);
   return inPage("read", {});
 }
 
@@ -238,7 +302,37 @@ async function screenshot() {
   canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
   const thumbBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.6 });
   const thumb = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(thumbBlob); });
+  const s = await loadSession();
+  s.shot = { tabId: tab.id, width: bmp.width, height: bmp.height };
+  await saveSession();
   return { image: dataUrl.split(",")[1], thumb: String(thumb).split(",")[1], width: bmp.width, height: bmp.height, url: tab.url };
+}
+
+// A point of the last screenshot as a point on the page; the page checks what is there before the mouse moves.
+async function pagePoint(x, y, checkFinal) {
+  const s = await loadSession();
+  const tab = await sessionTab();
+  if (!s.shot || s.shot.tabId !== tab.id) throw new Error("Take a chrome_screenshot of this tab first; x and y are pixels on it.");
+  const css = L.toCss(Number(x), Number(y), s.shot, await inPage("viewport", {}));
+  if (!css) throw new Error("That point is outside the last screenshot.");
+  const at = await inPage("point", { x: css.x, y: css.y, check_final: checkFinal });
+  return { ...css, at: at.at };
+}
+
+async function pointer(tool, args) {
+  if (tool === "drag") {
+    const a = await pagePoint(args.from_x, args.from_y, true);
+    const b = await pagePoint(args.to_x, args.to_y, false);
+    await press(L.mouseDrag(a, b));
+    return afterAction({ ok: true, from: a.at, to: b.at });
+  }
+  const p = await pagePoint(args.x, args.y, true);
+  if (tool === "hover") {
+    await press(L.mouseMove(p.x, p.y));
+    return { ok: true, at: p.at };
+  }
+  await press(L.mouseClicks(p.x, p.y, !!args.double));
+  return afterAction({ ok: true, clicked: p.at });
 }
 
 async function stop(tellServer) {
@@ -262,9 +356,9 @@ async function ownTab(tabId, sites) {
 
 async function run(tool, args) {
   if (tool === "start") {
-    const sites = (args.sites || []).filter((h) => !L.isBlocked("https://" + h));
+    const sites = L.cleanSites(args.sites);
     const own = await ownTab(args.tab, sites);
-    session = { id: args.session, sites, tabId: own ? own.id : null, groupId: null, ownTab: !!own, stopped: false };
+    session = { id: args.session, sites, tabId: own ? own.id : null, groupId: null, ownTab: !!own, opened: [], stopped: false };
     await saveSession();
     return { ok: true, sites, tab: own ? own.id : null };
   }
@@ -293,6 +387,18 @@ async function run(tool, args) {
       return afterAction(checked);
     }
     case "screenshot": return screenshot();
+    case "click_at": case "hover": case "drag": return pointer(tool, args);
+    case "tabs": return listTabs();
+    case "new_tab": return newTab(String(args.url || ""));
+    case "switch_tab": return switchTab(Number(args.tab));
+    case "close_tab": return closeTab(Number(args.tab));
+    case "back": return history(false);
+    case "forward": return history(true);
+    case "add_sites": {
+      s.sites = L.cleanSites(args.sites);
+      await saveSession();
+      return { ok: true, sites: s.sites };
+    }
     case "stop": await stop(false); return { ok: true };
     default: throw new Error("Unknown action: " + tool);
   }
@@ -303,6 +409,8 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   const s = await loadSession();
   if (!s || s.stopped || !s.tabId || tab.openerTabId !== s.tabId) return;
   s.tabId = tab.id;
+  s.opened = [...(s.opened || []), tab.id];
+  s.ownTab = false;
   if (s.groupId != null) chrome.tabs.group({ tabIds: [tab.id], groupId: s.groupId }).catch(() => {});
   await saveSession();
 });

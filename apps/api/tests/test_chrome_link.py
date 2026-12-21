@@ -7,6 +7,8 @@ import json
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from conftest import give_access
+
 from app import access, auth, chrome_link, office_pc, orchestrator, router, store, tools
 from app.errors import ToolInputError
 from app.llm.base import LLMResult, ToolCall, Usage
@@ -49,8 +51,16 @@ class FakeChrome(office_pc.Link):
                     "elements": [{"ref": "e1", "role": "button", "name": "Search"}]}
         if tool == "screenshot":
             return {"image": IMG, "thumb": IMG, "width": 1280, "height": 720}
-        if tool == "open":
-            return {"url": args["url"], "title": "Page"}
+        if tool in ("open", "new_tab"):
+            return {"url": args["url"], "title": "Page", "text": "", "elements": []}
+        if tool == "tabs":
+            return {"tabs": [
+                {"id": 5, "url": "https://seller.indiamart.com/leads", "title": "Yarn leads", "active": True, "current": True, "bsm": True},
+                {"id": 6, "url": "https://netbanking.hdfcbank.com/home", "title": "My bank", "active": False},
+                {"id": 7, "url": "chrome://settings", "title": "Settings", "active": False},
+                {"id": "x", "url": "https://bad.example", "title": "bad id"}]}
+        if tool in ("switch_tab", "back", "forward"):
+            return {"url": "https://seller.indiamart.com/leads", "title": "Leads", "text": "Lead", "elements": []}
         return {"ok": True}
 
 
@@ -229,10 +239,10 @@ def agent(monkeypatch):
     orchestrator.HISTORY.pop("chrome-test", None)
 
 
-def run(state, email=USER, text="IndiaMART ke leads dekho", tab=None):
+def run(state, email=USER, text="IndiaMART ke leads dekho", tab=None, person=None, auto=False):
     async def go():
         out = []
-        async for ev in orchestrator.run("chrome-test", text, user_email=email, tab=tab):
+        async for ev in orchestrator.run("chrome-test", text, user_email=email, tab=tab, person=person, auto=auto):
             out.append(ev)
             if ev["type"] == "approval_required":
                 orchestrator.resolve_approval(ev["approval_id"], "approve" if state["approve"] else "reject")
@@ -426,13 +436,38 @@ def test_start_uses_open_tab_when_its_site_is_approved(agent):
     assert "your open tab" in card["summary"] and "seller.indiamart.com" in card["summary"]
 
 
-def test_start_ignores_tab_of_another_site(agent):
+def test_start_keeps_open_tab_when_the_model_names_another_site(agent):
+    # Asked from the side panel, the person's tab is always part of the work (and on the card); another site the
+    # model names is added, and the extension opens it in a BSM AI tab, never in the person's own tab.
     chrome = online(USER)
     agent["providers"] = {"anthropic": Fake([reply(calls=[start(("wikipedia.org",))]), reply("Ho gaya.")])}
     ev = run(agent, tab=TAB)
-    assert "tab" not in chrome.calls[0][1]
+    assert chrome.calls[0][1]["tab"] == 5
+    assert chrome.calls[0][1]["sites"] == ["wikipedia.org", "seller.indiamart.com"]
     card = next(e for e in ev if e["type"] == "approval_required")
-    assert "khule tab" not in card["summary"]
+    assert "your open tab (seller.indiamart.com)" in card["summary"] and "wikipedia.org" in card["summary"]
+
+
+SHEET_TAB = {"id": 9, "url": "https://docs.google.com/spreadsheets/d/SAMPLE/edit#gid=0", "title": "Sample orders"}
+
+
+@pytest.mark.parametrize("named", ["sheets.google.com", "Google Sheets", "spreadsheets.google.com"])
+def test_sheet_in_the_panel_is_used_whatever_the_model_calls_it(agent, named):
+    # The bug: the model wrote sheets.google.com, the open sheet (docs.google.com) was dropped, chrome_read said
+    # "open a site with chrome_open first" and the model opened another sheet.
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start((named,))]), reply("Ho gaya.")])}
+    ev = run(agent, text="is sheet mein naya order daalo", tab=SHEET_TAB)
+    assert chrome.calls[0][1]["tab"] == 9 and "docs.google.com" in chrome.calls[0][1]["sites"]
+    card = next(e for e in ev if e["type"] == "approval_required")
+    assert "your open tab (docs.google.com)" in card["summary"]
+
+
+def test_without_the_panel_only_the_named_sites(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply("Ho gaya.")])}
+    run(agent)
+    assert chrome.calls[0][1]["sites"] == ["indiamart.com"] and "tab" not in chrome.calls[0][1]
 
 
 # ---- no Chrome tools in the side panel: the model hears why, so the person learns what to fix --------------
@@ -488,3 +523,160 @@ def test_other_model_hears_chrome_needs_claude(agent, monkeypatch):
     assert not any(name.startswith("chrome_") for name in seen["specs"])
     assert chrome_link.NEEDS_CLAUDE in seen["system"]
     assert "Office PC" not in seen["system"]  # only Chrome tools were hidden
+
+
+# ---- Auto mode and new sites (Claude-in-Chrome style control) ----------------------------------
+
+AUTO_PERSON = access.Person(USER, modules={"chat": "view", "chrome": "view", "auto_mode": "view"})
+ASK_PERSON = access.Person(USER, modules={"chat": "view", "chrome": "view"})
+
+
+def opener(i, url):
+    return ToolCall(f"o{i}", "chrome_open", {"url": url})
+
+
+def test_star_allows_every_site_but_blocked_ones():
+    assert chrome_link.allowed("wikipedia.org", ["*"]) and chrome_link.allowed("docs.google.com", ["*"])
+    assert not chrome_link.allowed("hdfcbank.com", ["*"]) and not chrome_link.allowed("netbanking.hdfcbank.com", ["*"])
+
+
+def test_auto_mode_starts_without_a_card_and_may_open_any_site(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[opener(1, "https://en.wikipedia.org/wiki/Silk")]),
+                                             reply("Ho gaya.")])}
+    ev = run(agent, person=AUTO_PERSON, auto=True)
+    assert not any(e["type"] == "approval_required" for e in ev)
+    auto = next(e for e in ev if e["type"] == "auto_approved")
+    assert auto["tool"] == "chrome_start" and "any site" in auto["summary"]
+    assert chrome.calls[0] == ("start", {"session": chrome.calls[0][1]["session"], "sites": ["*"]})
+    assert chrome.calls[1][0] == "open"
+
+
+def test_auto_mode_still_refuses_blocked_sites_and_keeps_final_click_cards(agent):
+    chrome = online(USER)
+    final = ToolCall("f1", "chrome_final_click", {"ref": "e1", "button_text": "Send", "what": "Message bhejna"})
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[opener(1, "https://www.hdfcbank.com/")]),
+                                             reply(calls=[final]), reply("Ho gaya.")])}
+    ev = run(agent, person=AUTO_PERSON, auto=True)
+    assert [c[0] for c in chrome.calls] == ["start", "final_click"]  # the bank was never opened
+    cards = [e for e in ev if e["type"] == "approval_required"]
+    assert [c["tool"] for c in cards] == ["chrome_final_click"]
+
+
+def test_auto_without_the_auto_module_still_asks(agent):
+    # The chat reads access again before each tool, so the saved access is what counts.
+    chrome = online(USER)
+    give_access([USER], modules={"chat": "view", "chrome": "view"})
+    try:
+        agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply("Ho gaya.")])}
+        ev = run(agent, person=ASK_PERSON, auto=True)
+    finally:
+        give_access([USER])
+    assert [e["tool"] for e in ev if e["type"] == "approval_required"] == ["chrome_start"]
+    assert chrome.calls[0][1]["sites"] == ["indiamart.com"]
+
+
+def test_new_site_mid_task_gets_its_own_card(agent):
+    chrome = online(USER)
+    allow = ToolCall("a1", "chrome_allow_site", {"site": "wikipedia.org", "why": "Silk ki jaankari"})
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[allow]),
+                                             reply(calls=[opener(1, "https://en.wikipedia.org/wiki/Silk")]), reply("Ho gaya.")])}
+    ev = run(agent, person=ASK_PERSON)
+    cards = [e for e in ev if e["type"] == "approval_required"]
+    assert [c["tool"] for c in cards] == ["chrome_start", "chrome_allow_site"]
+    assert "wikipedia.org" in cards[1]["summary"] and "Silk ki jaankari" in cards[1]["summary"]
+    assert [c[0] for c in chrome.calls] == ["start", "add_sites", "open"]
+    assert chrome.calls[1][1]["sites"] == ["indiamart.com", "wikipedia.org"]
+
+
+def test_blocked_site_never_gets_a_card(agent):
+    chrome = online(USER)
+    allow = ToolCall("a1", "chrome_allow_site", {"site": "paytm.com", "why": "x"})
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[allow]), reply("Ho gaya.")])}
+    ev = run(agent, person=ASK_PERSON)
+    assert [e["tool"] for e in ev if e["type"] == "approval_required"] == ["chrome_start"]
+    assert [c[0] for c in chrome.calls] == ["start"]
+
+
+def test_unapproved_site_tells_the_model_to_ask_for_it(agent):
+    online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[opener(1, "https://en.wikipedia.org/")]),
+                                             reply("Ho gaya.")])}
+    ev = run(agent, person=ASK_PERSON)
+    assert "chrome_allow_site" in json.dumps(results_of(ev)[-1])
+
+
+# ---- tabs ------------------------------------------------------------------------------------
+
+def tab_call(i, name, args=None):
+    return ToolCall(f"tb{i}", name, args or {})
+
+
+def test_tab_tools_are_offered():
+    online(USER)
+    assert {"chrome_tabs", "chrome_new_tab", "chrome_switch_tab", "chrome_close_tab", "chrome_back",
+            "chrome_forward"} <= set(names(USER))
+
+
+def test_tab_list_hides_banks_and_browser_pages(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[tab_call(1, "chrome_tabs")]), reply("ok")])}
+    ev = run(agent, person=ASK_PERSON)
+    listed = results_of(ev)[-1]["result"]["tabs"]
+    assert listed[0] == {"tab_id": 5, "title": "Yarn leads", "url": "https://seller.indiamart.com/leads", "active": True,
+                         "current": True, "opened_by_bsm": True}
+    assert listed[1] == {"tab_id": 6, "hidden": "bank, payment, account or browser page"}
+    assert listed[2] == {"tab_id": 7, "hidden": "bank, payment, account or browser page"}
+    assert len(listed) == 3 and "hdfcbank" not in json.dumps(listed)
+    assert chrome.calls[-1][0] == "tabs"
+
+
+def test_new_tab_only_on_allowed_sites(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[
+        tab_call(1, "chrome_new_tab", {"url": "https://www.indiamart.com/search?q=yarn"}),
+        tab_call(2, "chrome_new_tab", {"url": "https://en.wikipedia.org/"}),
+        tab_call(3, "chrome_new_tab", {"url": "https://www.paytm.com/"})]), reply("ok")])}
+    run(agent, person=ASK_PERSON)
+    assert [c for c in chrome.calls if c[0] == "new_tab"] == [
+        ("new_tab", {"session": chrome.calls[0][1]["session"], "url": "https://www.indiamart.com/search?q=yarn"})]
+
+
+def test_switch_close_back_forward_reach_the_extension(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[
+        tab_call(1, "chrome_switch_tab", {"tab_id": 5}), tab_call(2, "chrome_close_tab", {"tab_id": 8}),
+        tab_call(3, "chrome_back"), tab_call(4, "chrome_forward"), tab_call(5, "chrome_switch_tab", {"tab_id": "abc"})]),
+        reply("ok")])}
+    ev = run(agent, person=ASK_PERSON)
+    sent = [(c[0], {k: v for k, v in c[1].items() if k != "session"}) for c in chrome.calls[1:]]
+    assert sent == [("switch_tab", {"tab": 5}), ("close_tab", {"tab": 8}), ("back", {}), ("forward", {})]
+    assert results_of(ev)[1]["result"]["note"] == chrome_link.DATA_NOTE  # the switched-to page comes back as data
+    assert results_of(ev)[-1]["ok"] is False  # tab_id must be a number
+
+
+# ---- pointer: click, hover and drag at a point of the last screenshot --------------------------
+
+def test_pointer_tools_send_points_of_the_screenshot(agent):
+    chrome = online(USER)
+    agent["providers"] = {"anthropic": Fake([reply(calls=[start()]), reply(calls=[
+        tab_call(1, "chrome_click_at", {"x": 640, "y": 360}),
+        tab_call(2, "chrome_click_at", {"x": 10, "y": 20, "double": True}),
+        tab_call(3, "chrome_hover", {"x": 5, "y": 6}),
+        tab_call(4, "chrome_drag", {"from_x": 1, "from_y": 2, "to_x": 300, "to_y": 400}),
+        tab_call(5, "chrome_click_at", {"x": -1, "y": 20}),
+        tab_call(6, "chrome_click_at", {"x": "10", "y": 20}),
+        tab_call(7, "chrome_drag", {"from_x": 1, "from_y": 2, "to_x": 300})]), reply("ok")])}
+    ev = run(agent, person=ASK_PERSON)
+    sent = [(c[0], {k: v for k, v in c[1].items() if k != "session"}) for c in chrome.calls[1:]]
+    assert sent == [("click_at", {"x": 640, "y": 360, "double": False}), ("click_at", {"x": 10, "y": 20, "double": True}),
+                    ("hover", {"x": 5, "y": 6}), ("drag", {"from_x": 1, "from_y": 2, "to_x": 300, "to_y": 400})]
+    assert [r["ok"] for r in results_of(ev)[-3:]] == [False, False, False]
+
+
+def test_pointer_tools_need_no_card_and_are_offered():
+    online(USER)
+    tools_by_name = {t.spec.name: t for t in chrome_link.agent_tools(USER)}
+    for name in ("chrome_click_at", "chrome_hover", "chrome_drag"):
+        assert not tools_by_name[name].needs_approval
+    assert "chrome_final_click" in tools_by_name["chrome_click_at"].spec.description

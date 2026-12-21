@@ -271,7 +271,9 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     sheet_edit.RUN.set({"run_id": uuid.uuid4().hex[:12], "previews": 0})
     screen = office_pc.new_session()  # filled in when the user approves screen control of an office PC
     office_pc.SCREEN.set(screen)
-    chrome = chrome_link.new_session(tab)  # filled in when the user approves chrome_start; tab = side panel's page
+    # Filled in when the user approves chrome_start; tab = side panel's page. In Auto (with auto_mode) Chrome may use
+    # any site that is not blocked, without the start card.
+    chrome = chrome_link.new_session(tab, auto=auto)
     chrome_link.SESSION.set(chrome)
     started = time.monotonic()
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0

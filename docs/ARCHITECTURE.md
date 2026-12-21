@@ -386,7 +386,7 @@ Both use the same pattern (`office_pc.Link`): the device opens a WebSocket to th
 (`/api/chrome/connect`, `/api/pc/connect`), sends its key in the first message, and then answers tool calls.
 Nothing connects *to* the device, so no ports are opened.
 
-- **Chrome extension** (`apps/chrome_extension`, Manifest V3, v1.3.0): the side panel frames the web app at
+- **Chrome extension** (`apps/chrome_extension`, Manifest V3, v1.4.0): the side panel frames the web app at
   `/?panel=1` and tells it which tab is open. Pairing needs no copied key: **Connect this Chrome** in the panel
   posts `bsm-pair` to the chat frame, which makes a key with `POST /api/chrome/devices` (Google sign-in) and posts
   it back only to `chrome-extension://oagfbncmihdlcaafmlibdjljbfcoaaej` (`src/lib/extension.ts`); the ID is
@@ -394,7 +394,15 @@ Nothing connects *to* the device, so no ports are opened.
   `chrome_open/read/click/type/select/scroll/key/screenshot`, `chrome_final_click` (approval before
   Send/Submit/Pay/Delete/Save). Typing and keys are real key presses through `chrome.debugger` (Input commands on
   the session tab only, after the page script checked the field): Google Sheets and Docs ignore script-made keys.
-  `chrome_type` without a ref types where the cursor is (the selected Sheets cell). After changing it, run `node make-zip.js` so the website's download zip is
+  `chrome_type` without a ref types where the cursor is (the selected Sheets cell). Asked from the side panel, the
+  open tab's site is always on the `chrome_start` card (`chrome_link.card_sites`) and the work happens in that tab;
+  `chrome_open` of any other page opens a BSM AI tab, never the person's own (`lib.openIn`). Like Claude in Chrome:
+  `chrome_allow_site` (a small card for a new site mid-task), tabs (`chrome_tabs/new_tab/switch_tab/close_tab/back/
+  forward`; it closes only tabs it opened, and bank or browser pages appear without address or title), and
+  `chrome_click_at/hover/drag` at a point of the last screenshot (real mouse events through `chrome.debugger`; the page
+  checks the element there first and refuses final-action buttons and other sites' frames). Permission mode Auto with
+  `auto_mode` (checked again before each tool, `chrome_link.auto_now`): `chrome_start` runs without a card and the
+  session's sites are `*` (every site that is not blocked); final clicks still ask. After changing it, run `node make-zip.js` so the website's download zip is
   rebuilt (CI checks the zip is current).
 - **PC connector** (`apps/pc_connector`, Python): read folders listed in `config.toml`, run tasks listed there
   (with approval), and screen control through Claude's computer-use toolset (one approval per question).
