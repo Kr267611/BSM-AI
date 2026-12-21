@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { EXTENSION_ID, EXTENSION_ORIGIN, PAIR_SIGN_IN, deviceName, isPairRequest, pairError } from "../src/lib/extension.ts";
+import { EXTENSION_ID, EXTENSION_ORIGIN, PAIR_SIGN_IN, deviceName, isPairRequest, isTabMessage, pairError } from "../src/lib/extension.ts";
 
 test("the fixed ID is the one Chrome computes from the manifest key", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../chrome_extension/manifest.json", import.meta.url), "utf8"));
@@ -37,4 +37,14 @@ test("a failed key says why in words", () => {
   assert.equal(pairError(new Error("500")), PAIR_SIGN_IN);
   assert.equal(pairError("oops"), PAIR_SIGN_IN);
   assert.equal(pairError(new Error("x".repeat(500))).length, 200);
+});
+
+test("only the BSM AI extension around the chat may say which tab is open", () => {
+  const msg = { type: "bsm-tab", tab: { id: 1, url: "https://example.com", title: "x" } };
+  assert.equal(isTabMessage(true, EXTENSION_ORIGIN, msg), true);
+  assert.equal(isTabMessage(false, EXTENSION_ORIGIN, msg), false); // not the parent frame
+  assert.equal(isTabMessage(true, "chrome-extension://abcdefghijklmnopabcdefghijklmnop", msg), false); // another extension
+  assert.equal(isTabMessage(true, "https://evil.example.com", msg), false);
+  assert.equal(isTabMessage(true, EXTENSION_ORIGIN, { type: "bsm-pair" }), false);
+  assert.equal(isTabMessage(true, EXTENSION_ORIGIN, null), false);
 });

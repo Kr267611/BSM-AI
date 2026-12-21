@@ -3,7 +3,7 @@
 // Its "Connect this Chrome" button asks the chat for a key, which the chat hands to the BSM AI extension only.
 import { useSyncExternalStore } from "react";
 import { post } from "./api";
-import { EXTENSION_ORIGIN, deviceName, isPairRequest, pairError } from "./extension";
+import { EXTENSION_ORIGIN, deviceName, isPairRequest, isTabMessage, pairError } from "./extension";
 
 const KEY = "bsm:panel";
 
@@ -46,15 +46,15 @@ async function answerPair() {
 
 /**
  * Listens for the panel's "bsm-tab" messages, then says it is ready so the panel sends the open tab.
- * Only the parent frame, and only a chrome-extension:// page, may set the tab: another site that frames
- * BSM AI cannot feed it one. Only the BSM AI extension itself may ask for a key ("bsm-pair").
+ * Only the parent frame, and only the BSM AI extension itself, may set the tab ("bsm-tab") or ask for a key
+ * ("bsm-pair"): another site or another extension that frames BSM AI cannot feed it a tab.
  */
 export function listenForPanelTab() {
   if (listening || !isPanel()) return;
   listening = true;
   window.addEventListener("message", (e) => {
     if (isPairRequest(e.source === window.parent, e.origin, e.data)) return void answerPair();
-    if (e.source !== window.parent || !e.origin.startsWith("chrome-extension://") || e.data?.type !== "bsm-tab") return;
+    if (!isTabMessage(e.source === window.parent, e.origin, e.data)) return;
     const t = e.data.tab;
     tab = t && typeof t.id === "number" && typeof t.url === "string"
       ? { id: t.id, url: t.url.slice(0, 500), title: String(t.title ?? "").slice(0, 300) }

@@ -124,9 +124,14 @@ def read_state(state: str, cookie_nonce: str) -> dict:
 
 
 def safe_next(path: str | None) -> str:
-    """Only a path inside the web app, never another site."""
-    path = (path or "/").strip()
-    if not path.startswith("/") or path.startswith("//") or "\\" in path:
+    """Only a path inside the web app, never another site.
+
+    Browsers drop tabs and line breaks from an address, so "/<tab>/evil.example" would turn into
+    "//evil.example": any space or control character is refused, not just the visible tricks.
+    """
+    path = path or "/"
+    if (not path.startswith("/") or path.startswith("//") or "\\" in path
+            or any(c <= " " or c == "\x7f" for c in path)):
         return "/"
     return path[:300]
 

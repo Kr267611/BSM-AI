@@ -47,11 +47,29 @@ async def _whisper(audio: bytes, filename: str, mime: str) -> str:
     return r.text or ""
 
 
+TOO_LONG = "The recording is too long. Please ask a shorter question."
+
+
+async def read_upload(chunks, content_length: str | None) -> bytes:
+    """Reads a recording from the request, stopping as soon as it is bigger than MAX_BYTES (never all of it)."""
+    try:
+        if content_length is not None and int(content_length) > MAX_BYTES:
+            raise VoiceError(413, TOO_LONG)
+    except ValueError:
+        raise VoiceError(400, "No audio received. Tap the mic and speak again.") from None
+    data = bytearray()
+    async for chunk in chunks:
+        data += chunk
+        if len(data) > MAX_BYTES:
+            raise VoiceError(413, TOO_LONG)
+    return bytes(data)
+
+
 async def transcribe(audio: bytes, content_type: str) -> str:
     if not audio:
         raise VoiceError(400, "No audio received. Tap the mic and speak again.")
     if len(audio) > MAX_BYTES:
-        raise VoiceError(413, "The recording is too long. Please ask a shorter question.")
+        raise VoiceError(413, TOO_LONG)
     if not has_key("groq"):
         raise VoiceError(503, "Voice needs GROQ_API_KEY on the server.")
     try:

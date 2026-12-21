@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, title TEXT, creat
 CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, content TEXT,
     meta TEXT, created_at DOUBLE PRECISION);
 CREATE INDEX IF NOT EXISTS messages_conv_idx ON messages (conversation_id, created_at);
+-- Save order: messages saved in one clock tick (15.6 ms on Windows) share created_at, and the id is random.
+CREATE SEQUENCE IF NOT EXISTS messages_seq_seq;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS seq BIGINT DEFAULT nextval('messages_seq_seq');
 CREATE TABLE IF NOT EXISTS usage (id BIGSERIAL PRIMARY KEY, ts DOUBLE PRECISION, conversation_id TEXT, model TEXT,
     provider TEXT, purpose TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
     cost_inr DOUBLE PRECISION);
@@ -326,6 +329,11 @@ def ensure_conversation(conv_id: str | None, first_message: str, bot_id: str | N
     execute("INSERT INTO conversations (id, title, created_at, updated_at, bot_id, user_email) VALUES (%s,%s,%s,%s,%s,%s)",
             (conv_id, title, now, now, bot_id, user_email))
     return conv_id, bot_id
+
+
+def messages(conv_id: str) -> list[dict]:
+    """A chat's messages in the order they were saved."""
+    return rows("SELECT * FROM messages WHERE conversation_id=%s ORDER BY created_at, seq", (conv_id,))
 
 
 def add_message(conv_id: str, role: str, content: str, meta: dict | None = None) -> str:

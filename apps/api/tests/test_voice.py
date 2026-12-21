@@ -149,3 +149,35 @@ def test_speak_endpoint(client, eleven_key, monkeypatch):
     assert client.get("/api/voice/config", headers=H).json() == {"tts": "elevenlabs"}
     r = client.post("/api/voice/speak", json={"text": "namaste"}, headers=H)
     assert r.status_code == 200 and r.content == b"MP3DATA" and r.headers["content-type"] == "audio/mpeg"
+
+
+def test_upload_reading_stops_once_it_is_too_big():
+    pulled = []
+
+    async def chunks():
+        for i in range(100):  # 100 MB if read to the end
+            pulled.append(i)
+            yield b"x" * (1024 * 1024)
+
+    with pytest.raises(voice.VoiceError) as e:
+        run(voice.read_upload(chunks(), None))
+    assert e.value.status == 413
+    assert len(pulled) <= voice.MAX_BYTES // (1024 * 1024) + 2  # stopped near the limit, not at 100 MB
+
+
+def test_upload_with_too_big_length_is_refused_before_reading():
+    async def chunks():
+        raise AssertionError("must not read")
+        yield b""
+
+    with pytest.raises(voice.VoiceError) as e:
+        run(voice.read_upload(chunks(), str(voice.MAX_BYTES + 1)))
+    assert e.value.status == 413
+
+
+def test_small_upload_is_read_whole():
+    async def chunks():
+        yield b"ab"
+        yield b"c"
+
+    assert run(voice.read_upload(chunks(), "3")) == b"abc"

@@ -12,6 +12,8 @@ Safety:
 """
 
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -23,11 +25,12 @@ from typing import Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx2
+from cryptography.fernet import Fernet, InvalidToken
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import streamable_http_client
 
-from . import db, store
+from . import auth, db, store
 from .config import BASE_DIR
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -220,9 +223,10 @@ async def start() -> None:
     with db.connection() as con:
         con.execute(SCHEMA)
     _launch(_gdrive())
+    lock_old_tokens()
     for r in store.rows("SELECT * FROM mcp_servers ORDER BY created_at"):
         _launch(Server(id=r["id"], name=r["name"], description=f"MCP server ({urlparse(r['url']).hostname})",
-                       kind="http", url=r["url"], token=r["token"] or ""))
+                       kind="http", url=r["url"], token=unlock_token(r["token"] or "")))
     await _wait_ready(list(SERVERS.values()), CONNECT_WAIT)
 
 
@@ -252,13 +256,48 @@ def check_url(url: str) -> str:
     raise ValueError("The MCP server URL must start with https://")
 
 
+# ---- connector tokens: locked in the database with a key made from APP_SECRET ---------------------------------
+LOCKED = "enc:"
+
+
+def _fernet() -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"bsm-connector-tokens:" + auth.APP_SECRET).digest()))
+
+
+def lock_token(token: str) -> str:
+    """The token as saved. Without APP_SECRET the key would change on every restart, so it is kept as before."""
+    if not token or not auth.SECRET_SET:
+        return token
+    return LOCKED + _fernet().encrypt(token.encode()).decode()
+
+
+def unlock_token(saved: str) -> str:
+    """The token to send; "" for one locked under another APP_SECRET (the connector must be added again)."""
+    if not saved.startswith(LOCKED):
+        return saved  # saved before tokens were locked
+    try:
+        return _fernet().decrypt(saved[len(LOCKED):].encode()).decode()
+    except InvalidToken:
+        log.warning("A custom connector's token was saved under another APP_SECRET; add the connector again.")
+        return ""
+
+
+def lock_old_tokens() -> None:
+    """Locks tokens saved before tokens were locked (once APP_SECRET is set)."""
+    if not auth.SECRET_SET:
+        return
+    for r in store.rows("SELECT id, token FROM mcp_servers WHERE token <> '' AND token NOT LIKE 'enc:%%'"):
+        store.execute("UPDATE mcp_servers SET token=%s WHERE id=%s", (lock_token(r["token"]), r["id"]))
+
+
 async def add_server(name: str, url: str, token: str = "") -> Server:
     url = check_url(url)
     base = _slug(name)
     sid, n = base, 2
     while sid in SERVERS or sid in {"gdrive", "agent"}:
         sid, n = f"{base[:17]}_{n}", n + 1
-    store.execute("INSERT INTO mcp_servers VALUES (%s,%s,%s,%s,%s)", (sid, name.strip()[:60], url, token.strip(), time.time()))
+    store.execute("INSERT INTO mcp_servers VALUES (%s,%s,%s,%s,%s)",
+                  (sid, name.strip()[:60], url, lock_token(token.strip()), time.time()))
     s = Server(id=sid, name=name.strip()[:60], description=f"MCP server ({urlparse(url).hostname})", kind="http",
                url=url, token=token.strip())
     _launch(s)

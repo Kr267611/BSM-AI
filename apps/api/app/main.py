@@ -391,7 +391,8 @@ def _sse(ev: dict) -> str:
 async def transcribe_voice(request: Request):
     """Body is the raw recording from the 🎤 button; returns the spoken words as text."""
     try:
-        text = await voice.transcribe(await request.body(), request.headers.get("content-type", ""))
+        audio = await voice.read_upload(request.stream(), request.headers.get("content-length"))
+        text = await voice.transcribe(audio, request.headers.get("content-type", ""))
     except voice.VoiceError as e:
         raise HTTPException(e.status, e.message)
     return {"text": text}
@@ -548,7 +549,7 @@ async def file_to_sheet(file_id: str, request: Request):
 @app.get("/api/conversations/{conv_id}")
 def conversation(conv_id: str, request: Request):
     _own(request, conv_id)
-    msgs = store.rows("SELECT * FROM messages WHERE conversation_id=%s ORDER BY created_at", (conv_id,))
+    msgs = store.messages(conv_id)
     for m in msgs:
         m["meta"] = json.loads(m["meta"] or "{}")
     conv = store.rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))

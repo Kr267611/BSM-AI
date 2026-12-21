@@ -175,7 +175,7 @@ def _restore_history(conv_id: str) -> list[dict]:
     """The chat so far, from its saved messages, for a chat this server does not hold: the last RESTORE_MESSAGES
     question/answer texts (tool steps are not kept). The newest saved message is the question being asked now
     (saved before the run starts), so it is left out. Starts with a question and alternates, as every model needs."""
-    saved = store.rows("SELECT role, content FROM messages WHERE conversation_id=%s ORDER BY created_at, id", (conv_id,))
+    saved = store.messages(conv_id)
     if saved and saved[-1]["role"] == "user":
         saved = saved[:-1]
     out: list[dict] = []

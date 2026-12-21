@@ -11,6 +11,12 @@ export function isPairRequest(fromParent: boolean, origin: string, data: unknown
     && (data as { type?: unknown }).type === "bsm-pair";
 }
 
+/** The side panel telling the chat which tab is open: the parent frame, exactly the BSM AI extension. */
+export function isTabMessage(fromParent: boolean, origin: string, data: unknown): boolean {
+  return fromParent && origin === EXTENSION_ORIGIN && typeof data === "object" && data !== null
+    && (data as { type?: unknown }).type === "bsm-tab";
+}
+
 /** The name of the new key on the Connectors page, such as "Chrome on Windows". */
 export function deviceName(platform: string | undefined): string {
   const os = String(platform ?? "").trim().slice(0, 40);

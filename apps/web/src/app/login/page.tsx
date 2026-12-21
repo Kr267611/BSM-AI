@@ -6,11 +6,7 @@ import { API_URL, api, post, setToken, setUserEmail, setUserName } from "@/lib/a
 import { ErrorNote, btnPrimary, inputCls } from "@/components/Page";
 import { Logo } from "@/components/Sidebar";
 import { usePanel } from "@/lib/panel";
-
-/** Only same-site paths, so a crafted link can't bounce someone to another site. */
-function safeNext(next: string | null) {
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/";
-}
+import { safeNext } from "@/lib/safe-next";
 
 type AuthConfig = { password: boolean; google: boolean; domain: string };
 
