@@ -1061,9 +1061,16 @@ async def department_system_add(dept_id: str, body: SystemIn, request: Request):
 
 @app.get("/api/departments/{dept_id}/jobs")
 def department_jobs(dept_id: str, request: Request, system: str = "", doer: str = "", week: str = "",
-                    late: bool = False):
+                    late: bool = False, weeks: int = 1, stage: str = ""):
     _department_access(request, dept_id)
-    return _dept_call(departments.jobs, dept_id, system or None, doer or None, week or None, late)
+    return _dept_call(departments.jobs, dept_id, system or None, doer or None, week or None, late,
+                      weeks=weeks, stage=stage or None)
+
+
+@app.get("/api/fms/weak-spots")
+def fms_weak_spots(request: Request, weeks: int = 4, week: str = ""):
+    """The weakest systems, stages and doers over 1-8 weeks, in the departments this person sees."""
+    return _dept_call(departments.weak_spots, weeks, week or None, _only(request))
 
 
 # ---- FMS panel (admins only): system list import, setup, accuracy check ----------------------

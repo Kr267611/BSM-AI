@@ -193,6 +193,8 @@ lines only); nobody else can.
 | | `dept_score.py` | MIS score maths, pure (section 8) |
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
+| | `fms_weak.py` | Weak spots maths, pure: weakest systems, stages and doers over a period |
+| | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
 | Devices | `office_pc.py` | Server side of the PC connector and the phone app: device keys and `kind` (`pc`/`phone`), WebSocket link, folder/task tools, screen control, `PHONE_TOOLS` |
 | | `phone_screen.py` | Phone screen control on the server: the phone session of a question, `send_whatsapp` and `screen_*` calls, their card lines, `screen_ask` / `screen_end` |
 | | `pc_link.py` | Browser pairing for the desktop and phone apps (one-time code + PKCE), app versions |
@@ -275,7 +277,7 @@ Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
 This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
 `skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
 
-**FMS panel** (`/fms`, people with the FMS module, only their departments), three tabs:
+**FMS panel** (`/fms`, people with the FMS module, only their departments), five tabs:
 
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
@@ -285,6 +287,16 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   they press "Redraft from sheet". The chat lists these skills briefly and reads one before answering
   about that system.
 - **Score**: weekly department scores, trend, latest jobs.
+- **Weak spots** (`?tab=weak`, `GET /api/fms/weak-spots?weeks=1|4|8`): over the last 1, 4 or 8 full weeks, the systems
+  lowest score first (with late-now count and weakest stage), each doer in each system, and each department's doers
+  with their score per system. All counts are pooled over the period and computed on request from
+  `dept_stage_jobs` (`fms_weak.breakdown`); doers with fewer than 5 jobs are left out of the doer lists. Every count
+  opens its jobs (`/api/departments/{id}/jobs` takes `weeks` and `stage`).
+- **Ask FMS** (`?tab=ask`, people with Chat too): the FMS Bot's chat inside the panel (`<Chat bot="fms" />`, the URL
+  does not change). Its tools (`fms_chat.py`, in `tools.FMS_TOOLS`) give the panel's own numbers for the person's
+  departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, or the jobs),
+  `fms_weak_spots` (weakest and best doers department-wise), `fms_scoring` (formula, settings, a system's skill),
+  `fms_sheet_rows` (live cells with their formulas) and `fms_refresh` (FMS edit). Chats are saved like any other.
 - **Accuracy check**: pick a doer's scoring sheet (tab "Task Count"). `fms_check.read_scoring` reads its
   From/To dates and per-system counts; BSM AI recounts the same jobs; ✓ only when all five counts match. A
   mismatch opens BSM AI's job list with row numbers so a person can find the difference.
@@ -333,8 +345,9 @@ the server checks every request again.
 - The person is read from the database on every request, so a change or **Disable** counts from the next click.
 - `access.CURRENT` carries the person through a request and a chat. Its default is nobody: code that forgets to set it
   gets nothing.
-- **FMS for some departments**: pages show only those; in chat such a person gets the `fms_scores` tool instead of SQL,
-  because the text of a query cannot be limited safely to some departments.
+- **FMS for some departments**: pages show only those; in chat such a person gets the FMS tools (`fms_chat.py`) instead
+  of SQL on the dept_ tables, because the text of a query cannot be limited safely to some departments. Everyone with
+  FMS gets these tools; people with every department also keep SQL.
 - On the first start after this feature, everyone who had signed in before was added with Chat, Saved reports and Drive
   changes; an admin gives the rest.
 - **Setup password** (`APP_PASSWORD`): works only while `ADMIN_EMAILS` is empty, for first setup and local work.
@@ -541,7 +554,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 - Every new action that changes something outside the app goes through an approval card, with Undo when possible.
   Give it a `Tool.auto` rule only if it stays inside the company and can be undone or checked afterwards.
 - Keep pure logic (no database, no Google) in its own module so it is easy to test (`dept_score`, `fms_layout`,
-  `sheet_plan`, `fms_check`, `fms_import`, `fms_skill` are examples).
+  `sheet_plan`, `fms_check`, `fms_import`, `fms_skill`, `fms_weak` are examples).
 - Bigger features start with a short design doc in `docs/superpowers/specs/` and a plan in `docs/superpowers/plans/`.
 - Pushing to `main` deploys to production. Work on a branch; merge when checks pass.
 

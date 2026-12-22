@@ -59,14 +59,16 @@ function greeting(hour: number) {
 type Health = { demo_mode: boolean; auth_required: boolean };
 type StoredMessage = { id: string; role: "user" | "assistant"; content: string; meta: { steps?: AgentEvent[]; summary?: RunSummary } };
 
-export function Chat() {
+/** The chat page; with `bot`, a chat with that one bot inside another page (Ask FMS): the URL stays as it is. */
+export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
   const params = useSearchParams();
   const router = useRouter();
-  const convParam = params.get("c");
+  const embedded = Boolean(fixedBot);
+  const convParam = embedded ? null : params.get("c");
   const botParam = params.get("bot");
   const bots = useBots();
   const [convBot, setConvBot] = useState<string | null>(null);
-  const botId = convParam ? (convBot ?? DEFAULT_BOT) : (botParam ?? DEFAULT_BOT);
+  const botId = fixedBot ?? (convParam ? (convBot ?? DEFAULT_BOT) : (botParam ?? DEFAULT_BOT));
   const bot = bots.find((b) => b.id === botId);
 
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -158,7 +160,7 @@ export function Chat() {
               if (convId.current !== ev.conversation_id) {
                 convId.current = ev.conversation_id;
                 ownConv.current = ev.conversation_id;
-                router.replace(`/?c=${ev.conversation_id}`, { scroll: false });
+                if (!embedded) router.replace(`/?c=${ev.conversation_id}`, { scroll: false });
               }
               window.dispatchEvent(new Event(CONVERSATIONS_CHANGED));
               return;
@@ -179,7 +181,7 @@ export function Chat() {
       }
       return latest;
     },
-    [model, router, running, botId, sheets, mode],
+    [model, router, running, botId, sheets, mode, embedded],
   );
 
   const attach = {
@@ -205,12 +207,24 @@ export function Chat() {
 
   const empty = turns.length === 0;
 
+  function startOver() {
+    abort.current?.abort();
+    convId.current = null;
+    ownConv.current = null;
+    setTurns([]);
+    setSheets([]);
+    setInput("");
+  }
+  const starters = embedded
+    ? bot && bot.starters.length > 0 && <BotStarters questions={bot.starters} onPick={send} />
+    : <Starters onPick={send} />;
+
   return (
-    <div className="relative isolate flex h-full flex-col">
+    <div className={`relative isolate flex flex-col ${embedded ? "h-[calc(100dvh-16rem)] min-h-[480px] overflow-hidden rounded-xl border border-line bg-paper" : "h-full"}`}>
       {voiceOpen && <VoiceMode ask={send} onClose={() => setVoiceOpen(false)} />}
       <header className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2.5 md:gap-4 md:px-6 md:py-3">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
-          {!panel && <MenuButton />}
+          {!panel && !embedded && <MenuButton />}
           {bot && bot.id !== DEFAULT_BOT && (
             <span className="flex flex-none items-center gap-1.5 text-[13px] font-medium text-ink-2" title={bot.description}>
               <BotMark bot={bot} size={18} />
@@ -230,7 +244,17 @@ export function Chat() {
         <div className="flex flex-none items-center gap-1 md:gap-2">
           <ModelPicker models={models} value={model} onChange={pickModel} />
           {/* Leave this chat for a fresh one, like the pencil button in Claude and Gemini. */}
-          {!empty && (
+          {!empty && embedded && (
+            <button
+              onClick={startOver}
+              aria-label="New chat"
+              title="New chat"
+              className="grid size-9 place-items-center rounded-lg text-ink-2 hover:bg-line hover:text-ink"
+            >
+              <SquarePen size={18} />
+            </button>
+          )}
+          {!empty && !embedded && (
             <Link
               href="/"
               aria-label="New chat"
@@ -255,7 +279,7 @@ export function Chat() {
         <div className="flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
           {/* Phones: greeting in the middle, input at the bottom (thumb reach). Desktop: both centred. */}
           <div className="flex flex-1 items-center md:flex-none">
-            <Greeting />
+            {embedded && bot ? <BotGreeting name={bot.name} description={bot.description} /> : <Greeting />}
           </div>
           <div className="bsm-fade-up w-full max-w-[760px] md:mt-9" style={{ animationDelay: "380ms" }}>
             <Composer
@@ -269,7 +293,7 @@ export function Chat() {
               mode={mode}
               onVoice={() => setVoiceOpen(true)}
               centered
-              starters={<Starters onPick={send} />}
+              starters={starters || undefined}
             />
           </div>
         </div>
@@ -357,6 +381,32 @@ function Starters({ onPick }: { onPick: (q: string) => void }) {
           {s.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+function BotStarters({ questions, onPick }: { questions: string[]; onPick: (q: string) => void }) {
+  return (
+    <div className="scroll-none -mx-3 flex gap-2 overflow-x-auto px-3 pb-2.5 md:mx-0 md:flex-wrap md:justify-center md:overflow-visible md:px-0 md:pt-4 md:pb-0">
+      {questions.map((q) => (
+        <button
+          key={q}
+          onClick={() => onPick(q)}
+          className="flex flex-none items-center rounded-full border border-line-strong bg-surface px-3.5 py-2 text-[13.5px] text-ink-2 transition duration-200 hover:border-accent hover:text-ink"
+        >
+          {q}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What an embedded chat says before the first question: which bot this is and what it knows. */
+function BotGreeting({ name, description }: { name: string; description: string }) {
+  return (
+    <div className="px-2 text-center">
+      <h2 className="font-serif text-[24px] leading-tight font-medium text-ink md:text-[30px]">{name}</h2>
+      <p className="mx-auto mt-2 max-w-[56ch] text-[14px] text-ink-3">{description}</p>
     </div>
   );
 }

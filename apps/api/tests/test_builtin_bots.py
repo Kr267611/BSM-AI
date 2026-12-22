@@ -11,7 +11,7 @@ pytestmark = pytest.mark.db
 
 def test_builtin_bot_text_updated_unless_edited(client):
     store.execute("UPDATE bots SET description=%s, starters=%s WHERE id='fms'",
-                  (store.OLD_BOT_TEXT["fms"], json.dumps(["FMS mein kaunse tasks pending hain?"])))
+                  (store.OLD_BOT_TEXT["fms"][0], json.dumps(["FMS mein kaunse tasks pending hain?"])))
     store.execute("UPDATE bots SET description=%s WHERE id=%s", ("Our own words", store.DEFAULT_BOT))
     try:
         store.init()

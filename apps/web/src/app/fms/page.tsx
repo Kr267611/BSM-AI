@@ -8,6 +8,9 @@ import { ErrorNote, Page, Section, btnGhost, btnPrimary, inputCls } from "@/comp
 import { can, seesAllDepartments, useMe, type Me } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import DepartmentScore, { JobsPanel, SystemForm, errText, sheetId, type JobFilter } from "@/components/DepartmentScore";
+import WeakSpots from "@/components/WeakSpots";
+import { Chat } from "@/components/Chat";
+import { fmsTabs } from "@/lib/fmsTabs";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
 type State = "juda" | "setup_baaki" | "sheet_nahi_khuli" | "layout_badla" | "sirf_link" | "band";
@@ -29,12 +32,6 @@ type CheckRow = {
   sheet: Counts & { scoring: number | null }; ours: (Counts & { score_pct: number | null }) | null; match: boolean | null;
 };
 type CheckResult = { date_from: string; date_to: string; doer: string; rows: CheckRow[]; matched: number; mismatched: number };
-
-const TABS = [
-  { id: "systems", label: "Systems" },
-  { id: "score", label: "Score" },
-  { id: "check", label: "Accuracy check" },
-] as const;
 
 const STATE_TEXT: Record<State, string> = {
   juda: "Connected", setup_baaki: "Setup pending", sheet_nahi_khuli: "Sheet won't open", layout_badla: "Layout changed",
@@ -70,8 +67,7 @@ function FmsPanel() {
   const params = useSearchParams();
   const router = useRouter();
   const me = useMe();
-  // The accuracy check is company-wide work: it needs every department and the right to change things.
-  const tabs = TABS.filter((t) => t.id !== "check" || mayRunCompanyWide(me));
+  const tabs = fmsTabs({ chat: can(me, "chat"), companyWide: mayRunCompanyWide(me) });
   const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "systems";
 
   return (
@@ -90,6 +86,8 @@ function FmsPanel() {
           </div>
           {tab === "systems" && <SystemsTab />}
           {tab === "score" && <DepartmentScore />}
+          {tab === "weak" && <WeakSpots />}
+          {tab === "ask" && <Chat bot="fms" />}
           {tab === "check" && <CheckTab />}
         </>
       )}

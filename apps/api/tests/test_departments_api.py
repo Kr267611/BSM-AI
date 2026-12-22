@@ -191,3 +191,29 @@ def test_adding_fms_system_drafts_skill(api):
 async def _no_tabs(system):
     """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
     raise LookupError("no tabs in this test")
+
+
+def test_weak_spots_route_shows_own_departments_only(api):
+    from conftest import give_access
+    from app import fms_layout
+    h = H(ADMIN)
+    d = dp.add_department("Production")
+    other = dp.add_department("Store")
+    s = dp.add_system(d["id"], name="Order FMS", kind="fms", source="shared", spreadsheet_id="SA", tab="",
+                      layout=fms_layout.detect(LAYOUT_A), added_by=ADMIN)
+    assert api.post("/api/departments/refresh", headers=h).status_code == 200
+    assert api.get("/api/fms/weak-spots", headers=H(USER)).status_code == 403
+    r = api.get("/api/fms/weak-spots", params={"weeks": 1}, headers=h).json()
+    assert [x["system"] for x in r["systems"]] == ["Order FMS"] and r["few"] == 2 and r["min_jobs"] == 5
+    assert api.get("/api/fms/weak-spots", params={"weeks": 12}, headers=h).status_code == 400
+    jobs = api.get(f"/api/departments/{d['id']}/jobs", headers=h,
+                   params={"system": s["id"], "week": "2026-11-09", "weeks": 4, "stage": "S1 - CRR"}).json()
+    assert len(jobs) == 3 and {j["stage"] for j in jobs} == {"S1 - CRR"}
+    viewer = "viewer@bhaskarsilkmills.in"
+    give_access([viewer], {"fms": "view"}, [other["id"]])
+    try:
+        mine = api.get("/api/fms/weak-spots", headers=H(viewer)).json()
+        assert mine["systems"] == [] and [x["name"] for x in mine["departments"]] == ["Store"]
+    finally:
+        from app import store
+        store.execute("DELETE FROM accounts WHERE email=%s", (viewer,))

@@ -113,7 +113,20 @@ PLUGINS = [
 
 
 DEFAULT_BOT = "agent"
-FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
+FMS_INSTRUCTIONS = """You are the FMS Bot of the FMS panel. You know the company's whole FMS (Flow Management System):
+every department's systems (one Google Sheet each), their stages and doers, the scores, and who is weak or good.
+- Use the FMS tools, never guesses. They give the panel's own numbers and only the departments this person may see:
+  fms_systems (systems, their state, sheet, HOD / owner, stages and doers), fms_scores (score of a department, system or
+  doer over 1 to 8 weeks, with each system, doer and stage inside; show='jobs' for the single jobs and their sheet rows),
+  fms_weak_spots (weakest systems and stages, weakest and best doers, department-wise), fms_scoring (the formula, the
+  settings and a system's own skill), fms_sheet_rows (a sheet's live rows with each cell's value and formula).
+- "Which formula is where": fms_sheet_rows on one or two data rows shows each column's formula; explain it in words.
+- "How is the score worked out": fms_scoring, then show the sum with the real numbers.
+- Weak or good doers: say over which weeks, and how many jobs each had; a doer with few jobs is not yet judged.
+- Answer in tables, weakest first, with the period (from - to) on top. Never invent a department, system or doer.
+- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
+  sheet_edit_preview (sheet name, row, column), then its plan_id to sheet_edit_apply."""
+PREVIOUS_FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
 kaunsa doer late hai, kisko follow-up chahiye.
 - FMS data pehle Google Sheet wali tables (sheet_*) se lo. Wo na hon to warehouse ki fms_tasks table (sample data).
 - Columns ke asli sheet naam neeche 'Google Sheet tables' mein diye hain. Planned/Actual jaise columns se pending nikaalo:
@@ -122,7 +135,7 @@ kaunsa doer late hai, kisko follow-up chahiye.
 - Jawab doer-wise ya HOD-wise table mein, sabse zyada late pehle.
 - Reminder bhejna ho to WhatsApp tool (approval ke saath). Sheet mein actual date ya remark bharna ho to
   sheet_edit_preview (sheet ka naam, kaunsi row, kaunsa column), phir uska plan_id sheet_edit_apply ko."""
-# What the FMS bot was told before sheet edits had their own tools; replaced at start-up unless someone edited it.
+# What the FMS bot was told before (the FMS tools; sheet edits' own tools); replaced at start-up unless someone edited it.
 OLD_FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
 kaunsa doer late hai, kisko follow-up chahiye.
 - FMS data pehle Google Sheet wali tables (sheet_*) se lo. Wo na hon to warehouse ki fms_tasks table (sample data).
@@ -139,13 +152,14 @@ BOT_TEXT = {
     DEFAULT_BOT: ("Everything: ERP data, documents, Google Drive, WhatsApp.",
                   ["Split PO lines into quotation, rate-list and direct PO routes",
                    "Parties outstanding for more than 90 days", "What is the approval limit in the purchase policy?"]),
-    "fms": ("FMS sheet: pending steps, late doers, follow-ups and reminders.",
-            ["Which FMS tasks are pending?", "Which doer is the most late?",
-             "Which step is each order stuck at?", "Which FMS tasks are pending? Send late doers a WhatsApp reminder"]),
+    "fms": ("Everything in FMS: systems, scores, weak and good doers, formulas, late jobs and reminders.",
+            ["Which doers are weakest in each department?", "Which system is weakest this month?",
+             "How is the FMS score worked out?", "Which jobs are late right now?"]),
 }
 OLD_BOT_TEXT = {
-    DEFAULT_BOT: "Sab kuch: ERP data, documents, Google Drive, WhatsApp.",
-    "fms": "FMS sheet: pending steps, late doers, follow-up aur reminder.",
+    DEFAULT_BOT: ("Sab kuch: ERP data, documents, Google Drive, WhatsApp.",),
+    "fms": ("FMS sheet: pending steps, late doers, follow-up aur reminder.",
+            "FMS sheet: pending steps, late doers, follow-ups and reminders."),
 }
 
 BOTS = [
@@ -170,10 +184,10 @@ def init() -> None:
                         (b[0], b[1], b[2], b[3], b[4], None if b[5] is None else json.dumps(b[5]), b[6],
                          json.dumps(b[7]), time.time()))
         for bot_id, (desc, starters) in BOT_TEXT.items():
-            con.execute("UPDATE bots SET description=%s, starters=%s WHERE id=%s AND description=%s",
-                        (desc, json.dumps(starters), bot_id, OLD_BOT_TEXT[bot_id]))
-        con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions=%s",
-                    (FMS_INSTRUCTIONS, OLD_FMS_INSTRUCTIONS))
+            con.execute("UPDATE bots SET description=%s, starters=%s WHERE id=%s AND description = ANY(%s)",
+                        (desc, json.dumps(starters), bot_id, list(OLD_BOT_TEXT[bot_id])))
+        con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions = ANY(%s)",
+                    (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS]))
         _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return

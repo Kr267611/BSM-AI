@@ -162,7 +162,7 @@ def test_fms_scores_only_own_departments(as_person, two):  # noqa: F811
     with pytest.raises(ToolInputError):
         ask({})
     as_person({**DATA, "fms": "view"}, ["*"])
-    assert "fms_scores" not in names()  # they have the SQL tables
+    assert "fms_scores" in names()  # Ask FMS: everyone with FMS gets the FMS tools
 
 
 def test_system_skill_hidden(as_person, two):  # noqa: F811

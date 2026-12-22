@@ -6,11 +6,12 @@ import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
+import { jobsUrl, type JobQuery } from "@/lib/weakSpots";
 
 // ---- types (as the API sends them) ------------------------------------------------
 
-type Score = { planned: number; done: number; done_on_time: number; late: number; pending: number; score_pct: number | null };
-type Grade = [string, string];
+export type Score = { planned: number; done: number; done_on_time: number; late: number; pending: number; score_pct: number | null };
+export type Grade = [string, string];
 type Card = {
   id: string; name: string; score: Score; grade: Grade; trend: "up" | "down" | "flat"; prev: Score;
   history: { week: string; score: number | null }[]; late_now: number; systems: number; scored_systems: number; errors: number;
@@ -32,7 +33,7 @@ type Detail = { id: string; name: string; week: string; score: Score; grade: Gra
 type Stage = { name: string; doer: string; doer_col: number | null; plan_col: number; actual_col: number; status_col: number | null };
 type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string> };
 type Preview = { layout: Layout; header: string[]; jobs: number; unparsed: number; rows: number };
-export type JobFilter = { title: string; dept: string; system?: string; doer?: string; week?: string; late?: boolean; url?: string };
+export type JobFilter = JobQuery & { title: string; url?: string };
 
 // ---- small helpers ----------------------------------------------------------------------
 
@@ -41,21 +42,21 @@ const GRADE_CLS: Record<string, string> = {
 };
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-function pct(v: number | null) {
+export function pct(v: number | null) {
   return v === null ? "—" : v.toFixed(2);
 }
 
-function addDays(iso: string, n: number) {
+export function addDays(iso: string, n: number) {
   const d = new Date(iso + "T00:00:00");
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function day(iso: string) {
+export function day(iso: string) {
   return new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
-function weekLabel(iso: string) {
+export function weekLabel(iso: string) {
   return `${day(iso)} – ${day(addDays(iso, 6))}`;
 }
 
@@ -73,7 +74,7 @@ export function errText(e: unknown) {
   return e instanceof Error ? e.message : String(e);
 }
 
-function GradeChip({ grade }: { grade: Grade }) {
+export function GradeChip({ grade }: { grade: Grade }) {
   return <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${GRADE_CLS[grade[0]] ?? GRADE_CLS.none}`}>{grade[1]}</span>;
 }
 
@@ -559,12 +560,7 @@ export function JobsPanel({ filter, onClose }: { filter: JobFilter; onClose: () 
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const q = new URLSearchParams();
-    if (filter.system) q.set("system", filter.system);
-    if (filter.doer) q.set("doer", filter.doer);
-    if (filter.week) q.set("week", filter.week);
-    if (filter.late) q.set("late", "true");
-    api<Job[]>(filter.url ?? `/api/departments/${filter.dept}/jobs?${q}`).then(setRows).catch((e) => setError(errText(e)));
+    api<Job[]>(filter.url ?? jobsUrl(filter)).then(setRows).catch((e) => setError(errText(e)));
   }, [filter]);
 
   useEffect(() => {

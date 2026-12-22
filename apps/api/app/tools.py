@@ -389,13 +389,26 @@ MEMORY_TOOLS: dict[str, Tool] = {
         plugin=None),
 }
 
-FMS_TOOLS = {"fms_scores": Tool(ToolSpec("fms_scores", fms_chat.DESCRIPTION, fms_chat.SCHEMA), fms_chat.fms_scores, plugin=None)}
+FMS_TOOLS = {  # the FMS Bot's tools (Ask FMS): everyone with FMS, limited to their departments in fms_chat
+    "fms_systems": Tool(ToolSpec("fms_systems", fms_chat.SYSTEMS_DESCRIPTION, fms_chat.SYSTEMS_SCHEMA), fms_chat.fms_systems,
+                        plugin=None),
+    "fms_scores": Tool(ToolSpec("fms_scores", fms_chat.DESCRIPTION, fms_chat.SCHEMA), fms_chat.fms_scores, plugin=None),
+    "fms_weak_spots": Tool(ToolSpec("fms_weak_spots", fms_chat.WEAK_DESCRIPTION, fms_chat.WEAK_SCHEMA),
+                           fms_chat.fms_weak_spots, plugin=None),
+    "fms_scoring": Tool(ToolSpec("fms_scoring", fms_chat.SCORING_DESCRIPTION, fms_chat.SCORING_SCHEMA), fms_chat.fms_scoring,
+                        plugin=None),
+    "fms_sheet_rows": Tool(ToolSpec("fms_sheet_rows", fms_chat.ROWS_DESCRIPTION, fms_chat.ROWS_SCHEMA), None,
+                           arun=fms_chat.fms_sheet_rows, plugin=None),
+    "fms_refresh": Tool(ToolSpec("fms_refresh", fms_chat.REFRESH_DESCRIPTION, fms_chat.REFRESH_SCHEMA), None,
+                        arun=fms_chat.fms_refresh, plugin=None),
+}
+FMS_EDIT_TOOLS = {"fms_refresh"}
 
 
 def module_for(tool: Tool) -> tuple[str, str] | None:
     """The module and level a chat tool needs. None: part of chat itself (own Drive reading, a new sheet in it, skills)."""
     if tool.spec.name in FMS_TOOLS:
-        return "fms", access.VIEW
+        return "fms", access.EDIT if tool.spec.name in FMS_EDIT_TOOLS else access.VIEW
     if not tool.plugin:
         return None
     if tool.plugin == "drive_edit":

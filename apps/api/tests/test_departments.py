@@ -215,3 +215,37 @@ def test_not_rolled_out_not_scored(sheets):
 async def _no_tabs(system):
     """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
     raise LookupError("no tabs in this test")
+
+
+def test_weak_spots_over_one_and_four_weeks(sheets):
+    d = dp.add_department("Production")
+    a, b = add_fms(d["id"], "SA", "Order FMS"), add_fms(d["id"], "SB", "Spare FMS")
+    run(dp.refresh_all())
+    out = dp.weak_spots(weeks=1, min_jobs=1)
+    assert (out["week"], out["start"], out["end"]) == (WEEK.isoformat(), WEEK.isoformat(), "2026-12-06")
+    assert [(s["system"], s["score_pct"]) for s in out["systems"]] == [("Order FMS", -62.5), ("Spare FMS", -50.0)]
+    top = out["systems"][0]
+    assert (top["department"], top["department_id"], top["system_id"]) == ("Production", d["id"], a["id"])
+    assert (top["grade"][0], top["late_now"]) == ("red", 2)
+    assert ("CRM team", "Order FMS", 3) in [(r["doer"], r["system"], r["planned"]) for r in out["system_doers"]]
+    crm = next(x for x in out["doers"] if x["doer"] == "CRM team")
+    assert crm["department"] == "Production" and crm["systems"][0]["system"] == "Order FMS"
+    four = dp.weak_spots(weeks=4)
+    assert four["start"] == "2026-11-09" and four["systems"][0]["planned"] == 4
+    assert four["system_doers"] == [] and four["few"] > 0  # every doer has fewer than 5 jobs
+    assert dp.weak_spots(only=set())["systems"] == []
+    assert dp.weak_spots(only={d["id"]})["systems"] != []
+    for bad in (0, 9):
+        with pytest.raises(ValueError):
+            dp.weak_spots(weeks=bad)
+
+
+def test_jobs_cover_several_weeks_and_one_stage(sheets):
+    d = dp.add_department("Production")
+    add_fms(d["id"], "SA", "Order FMS")
+    run(dp.refresh_all())
+    first = "2026-11-09"
+    assert dp.jobs(d["id"], week=first) == []
+    assert len(dp.jobs(d["id"], week=first, weeks=4)) == 4
+    s2 = dp.jobs(d["id"], stage="S2 - Dispatch")
+    assert [j["stage"] for j in s2] == ["S2 - Dispatch"]

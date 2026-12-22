@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import db, dept_score as ds, fms_check, fms_import, fms_layout, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
+from . import db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -948,7 +948,8 @@ def department_detail(dept_id: str, week: str | None = None, today: date | None 
 
 
 def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, week: str | date | None = None,
-         late: bool = False, today: date | None = None) -> list[dict]:
+         late: bool = False, today: date | None = None, *, weeks: int = 1, stage: str | None = None) -> list[dict]:
+    """A department's stage-jobs, optionally one system, doer, stage, `weeks` weeks from `week`, or late now."""
     today = today or _today()
     _department(dept_id)
     rows = db.rows("SELECT j.*, s.spreadsheet_id, s.tab FROM warehouse.dept_stage_jobs j "
@@ -961,9 +962,98 @@ def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, we
             continue
         if want and ds.normal_doer(r["doer"]) != want:
             continue
-        if start and not start <= r["plan_date"] < start + timedelta(days=7):
+        if stage and r["stage"] != stage:
+            continue
+        if start and not start <= r["plan_date"] < start + timedelta(days=7 * max(1, weeks)):
             continue
         if late and not (r["actual_date"] is None and r["plan_date"] < today):
             continue
         out.append(_job_out(r, today))
     return sorted(out, key=lambda j: (-j["delay_days"], j["system"], j["row_no"], j["stage"]))
+
+
+# ---- weak spots: the weakest systems, stages and doers over a period ------------------------
+
+WEAK_WEEKS = range(1, WEEKS_KEPT + 1)
+
+
+def period(weeks: int, week: str | date | None, today: date) -> tuple[date, date, date]:
+    """(last week, first day, last day) of `weeks` full weeks ending with `week` (default: last full week)."""
+    if weeks not in WEAK_WEEKS:
+        raise ValueError(f"Pick 1 to {WEEKS_KEPT} weeks")
+    head = _headline(week, today)
+    return head, head - timedelta(days=7 * (weeks - 1)), head + timedelta(days=6)
+
+
+def _stage_pairs(dept_ids: list[str], system_id: str | None = None) -> list[tuple[str, ds.StageJob]]:
+    """(department id, stage-job) of these departments; StageJob.system holds the system id."""
+    rows = db.rows("SELECT * FROM warehouse.dept_stage_jobs WHERE department_id = ANY(%s)", (dept_ids,))
+    return [(r["department_id"], ds.StageJob(system=r["system_id"], row_no=r["row_no"], row_key=r["row_key"],
+                                             stage=r["stage"], doer=r["doer"], plan=r["plan_date"],
+                                             actual=r["actual_date"]))
+            for r in rows if not system_id or r["system_id"] == system_id]
+
+
+def period_scores(dept_ids: list[str], weeks: int = 1, week: str | date | None = None, today: date | None = None, *,
+                  system_id: str | None = None, doer: str | None = None) -> dict:
+    """Score of these departments (or one system, or one doer) over `weeks` weeks, pooled, with the score of each
+    system, doer and stage inside it. Same numbers as the panel: dept_score.score_range over the stage-jobs."""
+    today = today or _today()
+    settings = get_settings()
+    _, start, end = period(weeks, week, today)
+    want = ds.normal_doer(doer) if doer else ""
+    every = [j for _, j in _stage_pairs(dept_ids, system_id) if not want or ds.normal_doer(j.doer) == want]
+    inside = [j for j in every if start <= j.plan <= end]
+    names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
+
+    def rows(jobs: list[ds.StageJob], key, label: str) -> list[dict]:
+        groups: dict[str, list[ds.StageJob]] = {}
+        shown: dict[str, str] = {}
+        for j in jobs:
+            k = key(j)
+            groups.setdefault(k, []).append(j)
+            shown.setdefault(k, j.doer.strip() if label == "doer" else names.get(j.system, "") if label == "system"
+                             else j.stage)
+        out = [{label: shown[k], **ds.score_range(g, start, end)} for k, g in groups.items()]
+        return sorted(({**r, "grade": _graded(r, settings)} for r in out), key=lambda r: (r["score_pct"], -r["planned"]))
+
+    total = ds.score_range(inside, start, end)
+    return {"weeks": weeks, "start": start.isoformat(), "end": end.isoformat(), "today": today.isoformat(),
+            "score": total, "grade": _graded(total, settings), "late_now": len(ds.late_now(every, today)),
+            "systems": rows(inside, lambda j: j.system, "system"),
+            "doers": rows([j for j in inside if ds.normal_doer(j.doer)], lambda j: ds.normal_doer(j.doer), "doer"),
+            "stages": rows(inside, lambda j: f"{j.system}|{j.stage}", "stage")}
+
+
+def weak_spots(weeks: int = 4, week: str | None = None, only: set[str] | None = None, today: date | None = None,
+               min_jobs: int = fms_weak.MIN_JOBS) -> dict:
+    """`weeks` full weeks ending with `week` (default: last full week), for the departments in `only` (None = all)."""
+    today = today or _today()
+    settings = get_settings()
+    head, start, end = period(weeks, week, today)
+    depts = [d for d in list_departments() if only is None or d["id"] in only]
+    dept_names = {d["id"]: d["name"] for d in depts}
+    systems = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
+    out = fms_weak.breakdown(_stage_pairs(list(dept_names)), start, end, today, min_jobs)
+
+    def named(row: dict) -> dict:
+        row = {**row, "department_id": row["department"], "department": dept_names.get(row["department"], "")}
+        if "system" in row:
+            row = {**row, "system_id": row["system"], "system": systems.get(row["system"], "")}
+        return {**row, "grade": _graded(row, settings)}
+
+    def system_named(row: dict) -> dict:
+        return {**row, "system_id": row["system"], "system": systems.get(row["system"], ""),
+                "grade": _graded(row, settings)}
+
+    return {
+        "week": head.isoformat(), "weeks": weeks, "start": start.isoformat(), "end": end.isoformat(),
+        "current_week": ds.week_start(today, settings["week_start"]).isoformat(), "today": today.isoformat(),
+        "min_jobs": min_jobs, "settings": settings,
+        "departments": [{"id": d["id"], "name": d["name"]} for d in depts],
+        "systems": [named(s) for s in out["systems"]],
+        "system_doers": [named(s) for s in out["system_doers"]],
+        "doers": [{**named({k: v for k, v in d.items() if k != "systems"}),
+                   "systems": [system_named(s) for s in d["systems"]]} for d in out["doers"]],
+        "few": out["few"],
+    }
