@@ -327,6 +327,7 @@ class ChatIn(BaseModel):
     tab: TabIn | None = None
     # Auto: writes whose tool allows it run without a card, if the person has auto_mode (checked before every call).
     permission: Literal["ask", "auto"] = "ask"
+    voice: bool = False  # asked in voice mode: the answer starts with a few sentences made to be read aloud
 
 
 @app.post("/api/chat")
@@ -351,7 +352,7 @@ async def chat(body: ChatIn, request: Request):
         try:
             async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets,
                                             tab=body.tab.model_dump() if body.tab else None, person=person,
-                                            auto=body.permission == "auto"):
+                                            auto=body.permission == "auto", voice=body.voice):
                 trace.see(ev)
                 if ev["type"] == "answer":
                     answer = ev["text"]
@@ -409,7 +410,7 @@ def voice_config():
 
 @app.post("/api/voice/speak")
 async def speak_voice(body: SpeakIn):
-    """The answer read aloud (mp3) in the ElevenLabs voice, for voice mode."""
+    """The answer read aloud (mp3) in the Fish Audio or ElevenLabs voice, for voice mode."""
     try:
         audio = await voice.speak(body.text)
     except voice.VoiceError as e:

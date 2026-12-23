@@ -133,6 +133,18 @@ Server mein galti aaye to chat mein "(ref: abc123)" dikhta hai: wahi id Run logs
 GitHub pe har push pe **CI** (`.github/workflows/ci.yml`) tests chalata hai: backend tests ek khaali Postgres ke saath,
 aur web ka type/lint check. Isme koi secret ya paid model nahi lagta.
 
+### Natural voice for Voice mode (optional)
+
+Without a key, Voice mode reads answers with the browser's own voice.
+
+1. Make an account on fish.audio and create an API key there.
+2. Pick a Hindi voice in its Voice Library and copy the voice's id.
+3. Render → BSM-AI → **Environment**: `FISH_API_KEY` and `FISH_VOICE_ID`. Never put keys in chat or git.
+4. `FISH_MODEL` is `s3-pro-free` unless set: free, but meant for testing (fair use). Set `s3-pro` (paid) for daily work.
+
+The spoken sentences of each answer are sent to Fish Audio, company numbers included. For ElevenLabs set
+`ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` instead; it is used when both keys are set.
+
 ### Langfuse (zaroorat ho to)
 
 Langfuse har sawaal ko ek timeline mein dikhata hai: har model call (tokens, kharcha, time) aur har tool alag step.

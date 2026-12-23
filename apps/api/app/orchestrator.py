@@ -168,6 +168,14 @@ def _bot_section(bot: dict) -> str:
     return f"\nTum abhi '{bot['name']}' ho. Is bot ke instructions:\n{bot['instructions']}\n"
 
 
+# Added to the end of a question asked in voice mode, only in the model's history (the saved message stays as spoken).
+# Not in the system prompt: changing that between two questions makes Claude lose its earlier thinking and the cache.
+# The web app reads aloud only what comes before the "---" line (apps/web/src/lib/voiceTalk.ts).
+VOICE_NOTE = ("\n\n(Note from the BSM AI app: this was said in voice mode, and the start of your answer is read aloud. "
+              "Begin with 2-3 short, natural spoken sentences that answer directly, the way a person talks: no table, list, "
+              "heading or markdown there. If details help, add an empty line, then a line with only ---, and put them below "
+              "it; that part is shown on the screen and not read aloud. Answer in the language of the person's own words above, not of this note.)")
+
 RESTORE_MESSAGES = 20
 
 
@@ -248,13 +256,15 @@ def _screen_model(current: dict, model_choice: str) -> dict | None:
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
               user_name: str = "", user_email: str = "", sheets: list[dict] | None = None,
               tab: dict | None = None, person: access.Person | None = None,
-              auto: bool = False) -> AsyncIterator[dict]:
-    """auto: the person chose Permission mode Auto. A write then skips its card only if they have auto_mode at that
+              auto: bool = False, voice: bool = False) -> AsyncIterator[dict]:
+    """voice: asked in voice mode, so the answer starts with a few spoken sentences (VOICE_NOTE).
+    auto: the person chose Permission mode Auto. A write then skips its card only if they have auto_mode at that
     moment and the tool allows that call (Tool.auto)."""
     phone = phone_screen.new_session()  # filled in when the user approves screen_start on their phone
     phone_screen.SESSION.set(phone)
     try:
-        async for ev in _run(conv_id, user_text, model_choice, bot_id, user_name, user_email, sheets, tab, person, auto):
+        async for ev in _run(conv_id, user_text, model_choice, bot_id, user_name, user_email, sheets, tab, person, auto,
+                             voice):
             yield ev
     finally:
         phone_screen.end(phone)  # however the answer ends, the phone's bar goes away
@@ -262,7 +272,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
 async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | None, user_name: str, user_email: str,
                sheets: list[dict] | None, tab: dict | None, person: access.Person | None,
-               auto: bool) -> AsyncIterator[dict]:
+               auto: bool, voice: bool) -> AsyncIterator[dict]:
     if person is not None:
         access.CURRENT.set(person)  # what the tools, the SQL and the prompt allow
     # Tools that read the person's own Drive find out who they are from this.
@@ -299,7 +309,7 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     if conv_id not in HISTORY:  # a restart, or another server: pick the chat up from its saved messages
         HISTORY[conv_id] = await asyncio.to_thread(_restore_history, conv_id)
     history = HISTORY[conv_id]
-    history.append({"role": "user", "content": user_text})
+    history.append({"role": "user", "content": user_text + VOICE_NOTE if voice else user_text})
     active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
     by_name = {t.spec.name: t for t in active_tools}
     base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools), user_email)

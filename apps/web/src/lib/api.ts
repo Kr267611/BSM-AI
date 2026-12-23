@@ -113,12 +113,14 @@ export async function transcribeAudio(audio: Blob): Promise<string> {
   return ((await res.json()) as { text: string }).text;
 }
 
-/** Which voice reads answers aloud in voice mode: ElevenLabs (server key set) or the browser's own. */
+/** Which voice reads answers aloud in voice mode: Fish Audio or ElevenLabs (server key set), or the browser's own. */
+export type VoiceService = "fish" | "elevenlabs" | "browser";
+
 export function voiceConfig() {
-  return api<{ tts: "elevenlabs" | "browser" }>("/api/voice/config");
+  return api<{ tts: VoiceService }>("/api/voice/config");
 }
 
-/** The text as ElevenLabs speech (mp3). Throws if the server has no ElevenLabs key or it fails. */
+/** The text as speech (mp3) from the server's voice service. Throws if the server has no voice key or it fails. */
 export async function speakAudio(text: string): Promise<Blob> {
   const res = await fetch(`${API_URL}/api/voice/speak`, {
     method: "POST",
@@ -338,6 +340,7 @@ export async function streamChat(
     sheets?: AttachedSheet[];
     tab?: PanelTab; // the tab open beside the Chrome side panel
     permission?: "ask" | "auto"; // Permission mode; the server checks who may use Auto
+    voice?: boolean; // asked in voice mode: the answer starts with a few sentences made to be read aloud
   },
   onEvent: (ev: AgentEvent) => void,
   signal?: AbortSignal,

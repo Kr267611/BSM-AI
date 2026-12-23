@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2, Mic, Square, Volume2 } from "lucide-react";
 import { transcribeAudio } from "@/lib/api";
+import { speakable } from "@/lib/voiceTalk";
 
 const MAX_SECONDS = 120;
 const noop = () => () => {};
@@ -141,18 +142,6 @@ export function MicButton({
       )}
     </button>
   );
-}
-
-/** Markdown → plain sentences a speech voice can read. */
-export function speakable(md: string) {
-  return md
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\((source|sources?):[^)]*\)/gi, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*\|.*\|\s*$/gm, " ")
-    .replace(/[*_#`>|~]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 /** Long text is cut into short pieces: Chrome stops a single long utterance after ~15 s. */

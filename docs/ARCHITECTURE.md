@@ -206,7 +206,7 @@ lines only); nobody else can.
 | Other | `store.py` | App tables and helpers: chats, messages, usage, memory, bots, skills, plugins, reports, settings |
 | | `personal_memory.py` | Each person's own memory: save, forget, list, and its part of the system prompt |
 | | `seed.py` | Creates the sample ERP warehouse (fake data) |
-| | `voice.py` | 🎤 voice input (Groq Whisper) and voice replies (ElevenLabs) |
+| | `voice.py` | 🎤 voice input (Groq Whisper) and voice replies (Fish Audio or ElevenLabs; with no key, or when it fails, the browser's voice). The spoken text goes to that service |
 
 ---
 
@@ -311,7 +311,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 
 | Page | What it is |
 |---|---|
-| `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode |
+| `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode. Voice mode (`VoiceMode.tsx`) sends `voice: true`, reads only the part of the answer above the `---` line and can be interrupted by talking; its rules are in `lib/voiceTalk.ts` |
 | `/login` | Sign in with Google (and the setup password while no admin is set) |
 | `/access` | Admin: the people who may use BSM AI and what each one may open |
 | `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome, PC and phone devices |
@@ -531,7 +531,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 | Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_COST_INR_PER_RUN`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MAX_COST_INR`, `SCREEN_MODEL` (Claude model for screen-session steps, default `claude-sonnet-5-5`; empty = keep the question's model) |
 | Drive and MCP | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GDRIVE_FOLDER_ID`, `GDRIVE_SAMPLE`, `DRIVE_SYNC_MINUTES`, `MCP_ALLOW_HTTP` |
 | Search | `EMBEDDING_PROVIDER`, `EMBED_OPENAI_MODEL`, `EMBED_GEMINI_MODEL` (+ prices) |
-| Voice | `VOICE_MODEL` (Groq Whisper), `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` |
+| Voice | `VOICE_MODEL` (Groq Whisper); `FISH_API_KEY`, `FISH_VOICE_ID`, `FISH_MODEL`; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` (used when both keys are set) |
 | Tracing | `RUN_LOG_DAYS`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID` / `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_HOST`, `LANGFUSE_SEND_TEXT` |
 | Web (Vercel) | `NEXT_PUBLIC_API_URL` |
 

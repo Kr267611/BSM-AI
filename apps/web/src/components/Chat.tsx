@@ -136,7 +136,8 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
   }, [turns]);
 
   const send = useCallback(
-    async (text: string): Promise<Turn | null> => {
+    // `onTurn` comes from voice mode: it follows the answer while it is being made (tools, approval cards).
+    async (text: string, onTurn?: (t: Turn) => void): Promise<Turn | null> => {
       const message = text.trim();
       if (!message || running) return null;
       setInput("");
@@ -146,6 +147,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
       let latest = newAssistantTurn(key);
       const update = (fn: (t: Turn) => Turn) => {
         latest = fn(latest);
+        onTurn?.(latest);
         setTurns((prev) => prev.map((t) => (t.key === key ? fn(t) : t)));
       };
 
@@ -153,7 +155,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
       try {
         await streamChat(
           { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets,
-            tab: panelTab() ?? undefined, permission: mode },
+            tab: panelTab() ?? undefined, permission: mode, voice: Boolean(onTurn) },
           (ev) => {
             if (ev.type === "conversation") {
               setConvBot(ev.bot);
@@ -216,8 +218,8 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
     setInput("");
   }
   const starters = embedded
-    ? bot && bot.starters.length > 0 && <BotStarters questions={bot.starters} onPick={send} />
-    : <Starters onPick={send} />;
+    ? bot && bot.starters.length > 0 && <BotStarters questions={bot.starters} onPick={(q) => send(q)} />
+    : <Starters onPick={(q) => send(q)} />;
 
   return (
     <div className={`relative isolate flex flex-col ${embedded ? "h-[calc(100dvh-16rem)] min-h-[480px] overflow-hidden rounded-xl border border-line bg-paper" : "h-full"}`}>

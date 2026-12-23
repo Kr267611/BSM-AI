@@ -80,17 +80,48 @@ async def transcribe(audio: bytes, content_type: str) -> str:
     return text.strip()
 
 
-# ---- speaking: the answer read aloud with an ElevenLabs voice -----------------
-# Without ELEVENLABS_API_KEY the web app uses the browser's own (free) voice instead.
+# ---- speaking: the answer read aloud with a Fish Audio or ElevenLabs voice -----
+# With no key the web app uses the browser's own (free) voice; also when the service fails.
+
+FISH_URL = "https://api.fish.audio/v1/tts"
+# "s3-pro-free" costs nothing but is meant for testing (fair use); "s3-pro" is the paid model for daily work.
+FISH_MODEL = os.getenv("FISH_MODEL", "").strip() or "s3-pro-free"
+FISH_VOICE = os.getenv("FISH_VOICE_ID", "").strip()  # a voice from the Fish Audio library; empty = its default voice
+FISH_TIMEOUT = 20  # short, so the browser voice can take over
 
 ELEVEN_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice}"
-ELEVEN_VOICE = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # any voice from the ElevenLabs library
+ELEVEN_VOICE = os.getenv("ELEVENLABS_VOICE_ID", "").strip() or "21m00Tcm4TlvDq8ikWAM"  # any voice from the ElevenLabs library
 ELEVEN_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")  # fast, speaks Hindi and English
 MAX_SPEAK_CHARS = 1500  # a long answer is read only up to here; the full text stays on screen
 
 
+def service() -> str:
+    """Which voice speaks. ElevenLabs wins when both keys are set, so adding its key is enough to switch."""
+    if os.getenv("ELEVENLABS_API_KEY"):
+        return "elevenlabs"
+    return "fish" if os.getenv("FISH_API_KEY") else "browser"
+
+
 def config() -> dict:
-    return {"tts": "elevenlabs" if os.getenv("ELEVENLABS_API_KEY") else "browser"}
+    return {"tts": service()}
+
+
+def _fish_sync(text: str) -> bytes:
+    import requests
+
+    body = {"text": text, "format": "mp3", "latency": "balanced"}
+    if FISH_VOICE:
+        body["reference_id"] = FISH_VOICE
+    r = requests.post(FISH_URL, headers={"Authorization": f"Bearer {os.getenv('FISH_API_KEY', '')}", "model": FISH_MODEL},
+                      json=body, timeout=FISH_TIMEOUT)
+    r.raise_for_status()
+    if not r.content:
+        raise RuntimeError("empty audio")
+    return r.content
+
+
+async def _fish(text: str) -> bytes:
+    return await asyncio.to_thread(_fish_sync, text)
 
 
 def _elevenlabs_sync(text: str) -> bytes:
@@ -112,13 +143,15 @@ async def _elevenlabs(text: str) -> bytes:
 
 
 async def speak(text: str) -> bytes:
-    if not os.getenv("ELEVENLABS_API_KEY"):
-        raise VoiceError(503, "The ElevenLabs key (ELEVENLABS_API_KEY) is not set on the server.")
+    by = service()
+    if by == "browser":
+        raise VoiceError(503, "No voice key (FISH_API_KEY or ELEVENLABS_API_KEY) is set on the server.")
     text = (text or "").strip()[:MAX_SPEAK_CHARS]
     if not text:
         raise VoiceError(400, "There is no text to speak.")
     try:
-        return await _elevenlabs(text)
+        return await (_fish(text) if by == "fish" else _elevenlabs(text))
     except Exception as e:
-        log.warning("ElevenLabs speech failed: %s", e)
-        raise VoiceError(502, "ElevenLabs returned no audio (check the key, plan or credits).") from e
+        name = "Fish Audio" if by == "fish" else "ElevenLabs"
+        log.warning("%s speech failed: %s", name, e)
+        raise VoiceError(502, f"{name} returned no audio (check the key, plan or credits).") from e

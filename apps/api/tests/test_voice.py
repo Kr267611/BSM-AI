@@ -181,3 +181,97 @@ def test_small_upload_is_read_whole():
         yield b"c"
 
     assert run(voice.read_upload(chunks(), "3")) == b"abc"
+
+
+# ---- speaking (Fish Audio) ----------------------------------------------------
+
+@pytest.fixture
+def fish_key(monkeypatch):
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.setenv("FISH_API_KEY", "test-fish")
+
+
+class FakePost:
+    def __init__(self, content=b"FISHMP3", error=None):
+        self.content, self.error, self.calls = content, error, []
+
+    def __call__(self, url, **kw):
+        self.calls.append((url, kw))
+        return self
+
+    def raise_for_status(self):
+        if self.error:
+            raise RuntimeError(self.error)
+
+
+def test_fish_is_used_when_only_its_key_is_set(fish_key):
+    assert voice.config() == {"tts": "fish"}
+
+
+def test_elevenlabs_wins_when_both_keys_are_set(fish_key, eleven_key):
+    assert voice.config() == {"tts": "elevenlabs"}
+
+
+def test_fish_request_uses_the_free_model_and_the_chosen_voice(fish_key, monkeypatch):
+    import requests
+    post = FakePost()
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(voice, "FISH_VOICE", "voice-1")
+    assert run(voice.speak(" namaste ")) == b"FISHMP3"
+    url, kw = post.calls[0]
+    assert url == "https://api.fish.audio/v1/tts"
+    assert kw["headers"] == {"Authorization": "Bearer test-fish", "model": "s3-pro-free"}
+    assert kw["json"] == {"text": "namaste", "format": "mp3", "latency": "balanced", "reference_id": "voice-1"}
+    assert kw["timeout"] <= 20  # the browser voice takes over soon
+
+
+def test_fish_without_a_chosen_voice_sends_none(fish_key, monkeypatch):
+    import requests
+    post = FakePost()
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(voice, "FISH_VOICE", "")
+    run(voice.speak("namaste"))
+    assert "reference_id" not in post.calls[0][1]["json"]
+
+
+@pytest.mark.parametrize("post", [FakePost(error="402"), FakePost(content=b"")])
+def test_fish_failure_becomes_clear_error(fish_key, monkeypatch, post):
+    import requests
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(voice.VoiceError) as e:
+        run(voice.speak("namaste"))
+    assert e.value.status == 502 and "Fish Audio" in e.value.message and "test-fish" not in e.value.message
+
+
+def test_speak_needs_some_key(monkeypatch):
+    for k in ("ELEVENLABS_API_KEY", "FISH_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(voice.VoiceError) as e:
+        run(voice.speak("namaste"))
+    assert e.value.status == 503 and "FISH_API_KEY" in e.value.message
+
+
+# ---- a question asked by voice --------------------------------------------------
+
+@pytest.mark.db
+@pytest.mark.parametrize("spoken", [True, False])
+def test_voice_question_asks_for_a_spoken_answer(client, monkeypatch, spoken):
+    from app import orchestrator, store
+    from app.llm.base import LLMResult, Usage
+
+    seen = {}
+
+    class Fake:
+        async def complete(self, model, system, history, specs, **kw):
+            seen.update(system=system, last=history[-1]["content"])
+            return LLMResult(text="42 PO pending hain.", tool_calls=[], usage=Usage(), stop="end", served_model="demo")
+
+    monkeypatch.setattr(orchestrator, "get_provider", lambda name: Fake())
+    H = {"authorization": "Bearer " + client.post("/api/login", json={"password": "test-password"}).json()["token"]}
+    r = client.post("/api/chat", json={"message": "kitne PO pending hain?", "voice": spoken}, headers=H)
+    assert "42 PO pending hain." in r.text
+    assert seen["last"].startswith("kitne PO pending hain?")
+    assert (orchestrator.VOICE_NOTE in seen["last"]) == spoken
+    assert orchestrator.VOICE_NOTE not in seen["system"]  # the system prompt stays the same, so Claude keeps its thinking
+    saved = store.rows("SELECT content FROM messages WHERE role='user' ORDER BY created_at DESC LIMIT 1")
+    assert saved[0]["content"] == "kitne PO pending hain?"
