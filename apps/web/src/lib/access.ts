@@ -11,6 +11,8 @@ export type Me = {
   drive: boolean;
   modules: Record<string, Level>;
   departments: string[];
+  /** This login is on the FMS doer list, so it has a score of its own. */
+  my_score: boolean;
 };
 
 /** What this person may open or change. The server checks the same thing on every request; this only shapes the page. */
@@ -39,10 +41,12 @@ export const PAGES: { href: string; label: string; modules: string[] }[] = [
   { href: "/models", label: "Models & routing", modules: ["models"] },
   { href: "/usage", label: "Usage & budget", modules: ["usage"] },
   { href: "/logs", label: "Run logs & evals", modules: ["logs"] },
+  { href: "/my-score", label: "My score", modules: [] }, // people on the FMS doer list (canOpen)
   { href: "/access", label: "Access", modules: [] }, // admins only
 ];
 
 export function canOpen(me: Me | null, href: string): boolean {
+  if (href === "/my-score") return !!me?.my_score;
   const page = PAGES.find((p) => p.href === href);
   return !!me && (me.admin || !!page?.modules.some((m) => can(me, m)));
 }

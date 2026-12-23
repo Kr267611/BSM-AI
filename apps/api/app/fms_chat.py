@@ -8,7 +8,7 @@ numbers as the FMS panel, never other departments. (The dept_ SQL tables stay fo
 import json
 from datetime import date
 
-from . import access, departments, drive_edit, fms_weak, sheet_edit, store
+from . import access, departments, dept_score as ds, drive_edit, fms_lock, fms_weak, sheet_edit, store
 from .errors import ToolInputError
 
 MAX_JOBS = 100
@@ -118,7 +118,7 @@ DESCRIPTION = (
     "show='summary' (default): the score of a department, a system or a doer over 'weeks' full weeks ending with 'week', "
     "with the score of each system, doer and stage inside it; with no department or system, every department. "
     "show='jobs': the single stage-jobs behind a number (filter system, doer, stage, late_only, week/weeks; row_no is the "
-    f"sheet row). Score = {FORMULA}; 0 is best.")
+    f"sheet row). Score = {FORMULA}; 0 is best. at_week_close (one week only) is the score saved when that week ended.")
 SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "department": {"type": "string", "description": "Department name, e.g. Production"},
     "system": _SYSTEM,
@@ -128,6 +128,14 @@ SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "week": _WEEK,
     "weeks": _WEEKS,
     "late_only": {"type": "boolean", "description": "jobs: only jobs that are late right now"}}}
+
+
+def _at_close(week: str | None, weeks: int, dept_id: str, system_id: str = "", doer: str | None = None) -> dict | None:
+    """The saved score of one week as it stood at week close; None for longer periods, or a doer inside one system."""
+    if weeks != 1 or (system_id and doer):
+        return None
+    start = departments.period(1, week, departments._today())[1]
+    return fms_lock.locked(start).get((dept_id, system_id, ds.normal_doer(doer or "")))
 
 
 def fms_scores(args: dict) -> dict:
@@ -144,7 +152,9 @@ def fms_scores(args: dict) -> dict:
         out = []
         for d in mine:
             p = departments.period_scores([d["id"]], weeks, week, doer=doer)
-            out.append({"department": d["name"], "grade": p["grade"], "late_now": p["late_now"], **p["score"]})
+            row = {"department": d["name"], "grade": p["grade"], "late_now": p["late_now"], **p["score"]}
+            closed = _at_close(week, weeks, d["id"], doer=doer)
+            out.append({**row, "at_week_close": closed["score_pct"]} if closed else row)
         p = departments.period(weeks, week, departments._today())
         return {"weeks": weeks, "start": p[1].isoformat(), "end": p[2].isoformat(), "departments": out}
     try:
@@ -159,7 +169,9 @@ def fms_scores(args: dict) -> dict:
         p = departments.period_scores([dept["id"]], weeks, week, system_id=system["id"] if system else None, doer=doer)
     except ValueError as e:
         raise ToolInputError(str(e)) from e
-    return {"department": dept["name"], "system": system["name"] if system else None, "doer": doer, **p}
+    closed = _at_close(week, weeks, dept["id"], system["id"] if system else "", doer)
+    return {"department": dept["name"], "system": system["name"] if system else None, "doer": doer, **p,
+            **({"at_week_close": closed} if closed else {})}
 
 
 # ---- fms_weak_spots --------------------------------------------------------------------------------

@@ -9,6 +9,9 @@ import { can, seesAllDepartments, useMe, type Me } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import DepartmentScore, { JobsPanel, SystemForm, errText, sheetId, type JobFilter } from "@/components/DepartmentScore";
 import WeakSpots from "@/components/WeakSpots";
+import FmsReminders from "@/components/FmsReminders";
+import FmsDoers from "@/components/FmsDoers";
+import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
@@ -67,7 +70,7 @@ function FmsPanel() {
   const params = useSearchParams();
   const router = useRouter();
   const me = useMe();
-  const tabs = fmsTabs({ chat: can(me, "chat"), companyWide: mayRunCompanyWide(me) });
+  const tabs = fmsTabs({ chat: can(me, "chat"), edit: can(me, "fms", "edit"), companyWide: mayRunCompanyWide(me) });
   const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "systems";
 
   return (
@@ -75,11 +78,11 @@ function FmsPanel() {
       intro="Every department's systems in one place: connect each sheet, write how each system works (its skill), and match BSM AI's numbers against the company scoring sheet.">
       {me && (
         <>
-          <div role="tablist" className="mb-6 flex gap-1 border-b border-line">
+          <div role="tablist" className="mb-6 flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-line">
             {tabs.map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id}
                 onClick={() => router.replace(`/fms?tab=${t.id}`)}
-                className={`-mb-px border-b-2 px-3 py-2 text-[14px] font-medium ${tab === t.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
+                className={`flex-none border-b-2 px-3 py-2 text-[14px] font-medium ${tab === t.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
                 {t.label}
               </button>
             ))}
@@ -87,6 +90,9 @@ function FmsPanel() {
           {tab === "systems" && <SystemsTab />}
           {tab === "score" && <DepartmentScore />}
           {tab === "weak" && <WeakSpots />}
+          {tab === "reminders" && <FmsReminders onDoers={() => router.replace("/fms?tab=doers")} />}
+          {tab === "doers" && <FmsDoers />}
+          {tab === "report" && <FmsReport />}
           {tab === "ask" && <Chat bot="fms" />}
           {tab === "check" && <CheckTab />}
         </>

@@ -16,7 +16,8 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
   if (!me) return null; // a moment, until we know who this is
 
   const page = PAGES.find((p) => (p.href === "/" ? pathname === "/" : pathname.startsWith(p.href)));
-  if (!page || canOpen(me, page.href)) return children;
+  // My score says itself what to do when this login is not on the doer list.
+  if (!page || page.href === "/my-score" || canOpen(me, page.href)) return children;
 
   const first = PAGES.find((p) => canOpen(me, p.href));
   return (

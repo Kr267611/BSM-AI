@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
+from . import db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -72,18 +72,26 @@ _lock = asyncio.Lock()
 
 
 def init() -> None:
-    db.APP_TABLES.update({"departments", "dept_systems", "dept_checks", "dept_doer_alias"})
+    db.APP_TABLES.update({"departments", "dept_systems", "dept_checks", "dept_doer_alias", "dept_locked_scores"})
     with db.connection() as con:
         con.execute("CREATE SCHEMA IF NOT EXISTS warehouse")
         con.execute(SCHEMA)
+        con.execute(fms_lock.SCHEMA)
+    from . import fms_doers, fms_remind, fms_report  # they use this module
+    for part in (fms_doers, fms_remind, fms_report):
+        part.init()
 
 
 def _id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _now() -> datetime:
+    return datetime.now(ZoneInfo(APP_TZ))
+
+
 def _today() -> date:
-    return datetime.now(ZoneInfo(APP_TZ)).date()
+    return _now().date()
 
 
 # ---- settings ------------------------------------------------------------------
@@ -184,6 +192,9 @@ def delete_department(dept_id: str) -> None:
         db.execute("DELETE FROM skills WHERE id=%s", (skill_id(sys_["id"]),))
         db.execute("DELETE FROM dept_checks WHERE system_id=%s", (sys_["id"],))
     db.execute("DELETE FROM dept_doer_alias WHERE department_id=%s", (dept_id,))
+    from . import fms_doers, fms_remind  # they use this module
+    for part in (fms_lock, fms_doers, fms_remind):
+        part.forget(dept_id)
     db.execute("DELETE FROM dept_systems WHERE department_id=%s", (dept_id,))
     db.execute("DELETE FROM departments WHERE id=%s", (dept_id,))
     refresh_grants()
@@ -434,7 +445,7 @@ async def refresh_system(system_id: str, values: list[list] | None = None) -> di
         _write_jobs(s, _department(s["department_id"])["name"], jobs)
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \
-            else f"Sheet nahi padh paaye: {e}"
+            else f"Could not read the sheet: {e}"
         if not isinstance(e, (LookupError, ValueError)) and type(e).__name__ != "ToolInputError":
             log.warning("Department system %s read failed: %s", system_id, e)
         db.execute("UPDATE dept_systems SET last_error=%s WHERE id=%s", (msg[:300], system_id))
@@ -446,11 +457,22 @@ async def refresh_system(system_id: str, values: list[list] | None = None) -> di
 
 
 async def refresh_all() -> dict:
+    """Read every connected sheet again; soon after a week ends, also lock its scores and save its Monday report."""
+    from . import fms_report  # it uses this module
     async with _lock:
         out = {}
         for s in db.rows("SELECT id FROM dept_systems WHERE kind='fms' AND layout<>'' AND status=%s "
                           "ORDER BY added_at", (ROLL_OUT,)):
             out[s["id"]] = await refresh_system(s["id"])
+        week = fms_lock.due_week(_now(), get_settings()["week_start"])
+        if week:
+            done = {r["department_id"] for r in fms_lock.rows(week)}
+            for d in list_departments():
+                if d["id"] not in done:  # also those whose sheets were not read now: their rows may be an older version's
+                    recompute(d["id"])
+            new = fms_lock.lock(week, ROLL_OUT)
+            if new or (done and not fms_report.exists(week)):
+                fms_report.build(week, new)
         return out
 
 
@@ -584,6 +606,7 @@ def _status_of(text: str) -> str:
 
 def _apply_master(items: list[dict], added_by: str) -> dict:
     """Add or update every system of the list. Never deletes: a system no longer listed is only marked."""
+    from . import fms_doers  # it uses this module
     new = updated = 0
     touched: set[str] = set()
     depts = {d["name"].strip().lower(): d for d in list_departments()}
@@ -614,6 +637,7 @@ def _apply_master(items: list[dict], added_by: str) -> dict:
             if c["department_id"] != d["id"]:
                 db.execute("UPDATE warehouse.dept_stage_jobs SET department_id=%s, department=%s WHERE system_id=%s",
                            (d["id"], d["name"], c["id"]))
+                fms_doers.copy_contacts(c["id"], c["department_id"], d["id"])
                 touched.update({c["department_id"], d["id"]})
             if c["status"] == ROLL_OUT and status != ROLL_OUT:  # no longer scored: its jobs leave the score
                 db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (c["id"],))
@@ -812,6 +836,17 @@ def _weeks(today: date | None = None) -> list[date]:
     return [cur - timedelta(days=7 * i) for i in range(WEEKS_KEPT)]
 
 
+def _live(week: date, today: date) -> bool:
+    """The live scores of this week are still kept."""
+    return week >= _weeks(today)[-1]
+
+
+def unread(dept_id: str) -> list[str]:
+    """Scored systems whose sheet could not be read the last time: their jobs are from the last good read."""
+    return [r["name"] for r in db.rows("SELECT name FROM dept_systems WHERE department_id=%s AND kind='fms' AND layout<>'' "
+                                       "AND status=%s AND last_error<>'' ORDER BY name", (dept_id, ROLL_OUT))]
+
+
 def recompute(dept_id: str) -> None:
     d = _department(dept_id)
     jobs = _load_jobs(dept_id)
@@ -829,7 +864,7 @@ def recompute(dept_id: str) -> None:
             if s["planned"]:
                 add(sid, "", s)
         for key, s in ds.scores_by(jobs, week, key=lambda j: ds.normal_doer(j.doer)).items():
-            if s["planned"]:
+            if s["planned"] and key:  # a row without a doer would pass for the department total
                 add("", shown[key], s)
     with db.connection() as con, con.transaction():
         con.execute("DELETE FROM warehouse.dept_weekly_scores WHERE department_id=%s", (dept_id,))
@@ -892,6 +927,7 @@ def overview(week: str | None = None, today: date | None = None, only: set[str] 
     settings = get_settings()
     head = _headline(week, today)
     cards = []
+    closed = fms_lock.locked(head)
     depts = [d for d in list_departments() if only is None or d["id"] in only]
     late_all = [j for j in _late(None, today) if j["department"] in {d["name"] for d in depts}]
     systems = db.rows("SELECT department_id, kind, last_error FROM dept_systems")
@@ -901,6 +937,7 @@ def overview(week: str | None = None, today: date | None = None, only: set[str] 
         mine = [s for s in systems if s["department_id"] == d["id"]]
         cards.append({
             "id": d["id"], "name": d["name"], "score": this, "grade": _graded(this, settings),
+            "locked": closed.get((d["id"], "", "")),
             "trend": ds.trend(this, prev), "prev": prev,
             "history": [{"week": (head - timedelta(days=7 * i)).isoformat(),
                          "score": ds.headline(by_week.get(head - timedelta(days=7 * i), {}))} for i in range(3, -1, -1)],
@@ -913,7 +950,7 @@ def overview(week: str | None = None, today: date | None = None, only: set[str] 
     drop = max(drops, key=lambda x: x[0], default=None)
     return {
         "week": head.isoformat(), "current_week": ds.week_start(today, settings["week_start"]).isoformat(),
-        "today": today.isoformat(), "settings": settings, "departments": cards,
+        "today": today.isoformat(), "live": _live(head, today), "settings": settings, "departments": cards,
         "summary": {
             "worst": [{"id": c["id"], "name": c["name"], "score": ds.headline(c["score"])}
                       for c in sorted(scored, key=lambda c: ds.headline(c["score"]))[:3]],
@@ -929,22 +966,28 @@ def department_detail(dept_id: str, week: str | None = None, today: date | None 
     settings = get_settings()
     d = _department(dept_id)
     head = _headline(week, today)
+    closed = fms_lock.locked(head)
     score = _scores(dept_id).get(head, _score_row(None))
     rows = db.rows("SELECT * FROM warehouse.dept_weekly_scores WHERE department_id=%s AND week_start=%s "
                    "AND system_id='' AND doer<>''", (dept_id, head))
-    doers = sorted(({"doer": r["doer"], **_score_row(r), "grade": _graded(_score_row(r), settings)} for r in rows),
+    known = {ds.normal_doer(r["doer"]) for r in rows}  # then those with only a saved score: their rows left the sheet
+    rows += [{**_score_row(None), "doer": r["doer"]} for r in fms_lock.rows(fms_lock.near(head))
+             if r["department_id"] == dept_id and not r["system_id"] and ds.normal_doer(r["doer"])
+             and ds.normal_doer(r["doer"]) not in known]
+    doers = sorted(({"doer": r["doer"], **_score_row(r), "grade": _graded(_score_row(r), settings),
+                     "locked": closed.get((dept_id, "", ds.normal_doer(r["doer"])))} for r in rows),
                    key=lambda x: (ds.headline(x) if ds.headline(x) is not None else 1, x["doer"]))
     late = _late(dept_id, today)
     systems = []
     for s in db.rows("SELECT * FROM dept_systems WHERE department_id=%s ORDER BY added_at", (dept_id,)):
         sc = _scores(dept_id, system_id=s["id"]).get(head, _score_row(None))
         systems.append({"id": s["id"], "name": s["name"], "kind": s["kind"], "source": s["source"], "link": s["link"],
-                        "tab": s["tab"], "score": sc, "grade": _graded(sc, settings),
+                        "tab": s["tab"], "score": sc, "grade": _graded(sc, settings), "locked": closed.get((dept_id, s["id"], "")),
                         "late_now": sum(1 for j in late if j["system_id"] == s["id"]),
                         "last_read_at": s["last_read_at"], "last_error": s["last_error"], "unparsed": s["unparsed"],
                         "stages": len(json.loads(s["layout"])["stages"]) if s["layout"] else 0})
-    return {"id": d["id"], "name": d["name"], "week": head.isoformat(), "score": score,
-            "grade": _graded(score, settings), "doers": doers, "systems": systems, "late_now": len(late)}
+    return {"id": d["id"], "name": d["name"], "week": head.isoformat(), "live": _live(head, today), "score": score,
+            "grade": _graded(score, settings), "locked": closed.get((dept_id, "", "")), "doers": doers, "systems": systems, "late_now": len(late)}
 
 
 def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, week: str | date | None = None,

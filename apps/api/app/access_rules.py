@@ -57,6 +57,9 @@ RULES: list[tuple[str, str, str]] = [
     (READ, "/api/evals*", "logs:view"),
     (WRITE, "/api/evals*", "logs:edit"),
 
+    (READ, "/api/my-score", "signed_in"),  # the person's own score only, by their login email
+    (READ, "/api/fms/doers", "fms:edit"),  # phone numbers
+    (READ, "/api/fms/reminders", "fms:edit"),
     (READ, "/api/fms*", "fms:view"),
     (WRITE, "/api/fms*", "fms:edit"),
     (READ, "/api/departments*", "fms:view"),

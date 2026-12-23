@@ -6,14 +6,17 @@ import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
+import { closeNote } from "@/lib/followUp";
 import { jobsUrl, type JobQuery } from "@/lib/weakSpots";
 
 // ---- types (as the API sends them) ------------------------------------------------
 
 export type Score = { planned: number; done: number; done_on_time: number; late: number; pending: number; score_pct: number | null };
 export type Grade = [string, string];
+/** A score saved when its week ended; `unread` = systems whose sheet could not be read at that moment. */
+export type Locked = Score & { unread: number; locked_at: number; from: string };
 type Card = {
-  id: string; name: string; score: Score; grade: Grade; trend: "up" | "down" | "flat"; prev: Score;
+  id: string; name: string; score: Score; locked: Locked | null; grade: Grade; trend: "up" | "down" | "flat"; prev: Score;
   history: { week: string; score: number | null }[]; late_now: number; systems: number; scored_systems: number; errors: number;
 };
 type Job = {
@@ -22,14 +25,17 @@ type Job = {
 };
 type Settings = { week_start: number; yellow: number; red: number };
 type Overview = {
-  week: string; current_week: string; today: string; settings: Settings; departments: Card[];
+  week: string; current_week: string; today: string; live: boolean; settings: Settings; departments: Card[];
   summary: { worst: { id: string; name: string; score: number }[]; stuck: Job[]; biggest_drop: { id: string; name: string; points: number } | null };
 };
 type SystemRow = {
-  id: string; name: string; kind: "fms" | "link"; source: string; link: string; tab: string; score: Score; grade: Grade;
+  id: string; name: string; kind: "fms" | "link"; source: string; link: string; tab: string; score: Score; locked: Locked | null; grade: Grade;
   late_now: number; last_read_at: number | null; last_error: string; unparsed: number; stages: number;
 };
-type Detail = { id: string; name: string; week: string; score: Score; grade: Grade; late_now: number; systems: SystemRow[]; doers: (Score & { doer: string; grade: Grade })[] };
+type Detail = {
+  id: string; name: string; week: string; live: boolean; score: Score; locked: Locked | null; grade: Grade; late_now: number; systems: SystemRow[];
+  doers: (Score & { doer: string; grade: Grade; locked: Locked | null })[];
+};
 type Stage = { name: string; doer: string; doer_col: number | null; plan_col: number; actual_col: number; status_col: number | null };
 type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string> };
 type Preview = { layout: Layout; header: string[]; jobs: number; unparsed: number; rows: number };
@@ -76,6 +82,17 @@ export function errText(e: unknown) {
 
 export function GradeChip({ grade }: { grade: Grade }) {
   return <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${GRADE_CLS[grade[0]] ?? GRADE_CLS.none}`}>{grade[1]}</span>;
+}
+
+/** The score saved at week close beside the live one. */
+function CloseNote({ locked, now, live }: { locked: Locked | null; now: number | null; live: boolean }) {
+  if (!locked) return null;
+  return (
+    <p className="mt-2 text-[12.5px] text-ink-2">
+      {closeNote(locked, now, live)}
+      {locked.unread > 0 && <span className="text-attn"> ({locked.unread} {locked.unread === 1 ? "sheet" : "sheets"} could not be read then)</span>}
+    </p>
+  );
 }
 
 function Trend({ trend }: { trend: Card["trend"] }) {
@@ -213,6 +230,7 @@ export default function DepartmentScore() {
                       ) : (
                         <ScoreBlock s={c.score} />
                       )}
+                      <CloseNote locked={c.locked} now={c.score.score_pct} live={data.live} />
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12.5px] text-ink-2">
                       <span className="flex items-center gap-2 whitespace-nowrap"><Trend trend={c.trend} /><Spark points={c.history} /></span>
@@ -316,6 +334,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
           <div className="flex items-center gap-2"><h2 className="text-[20px] font-semibold">{d.name}</h2><GradeChip grade={d.grade} /></div>
           <p className="mt-1 text-[13.5px] text-ink-3">Week {weekLabel(d.week)}</p>
           <div className="mt-3 max-w-xs"><ScoreBlock s={d.score} /></div>
+          <CloseNote locked={d.locked} now={d.score.score_pct} live={d.live} />
         </div>
         <div className="flex flex-wrap gap-2">
           {d.late_now > 0 && (
@@ -336,7 +355,8 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
                 <tr className="border-b border-line">
                   <th className="px-3 py-2 font-medium">Doer</th><th className="px-3 py-2 font-medium">Planned</th><th className="px-3 py-2 font-medium">Done</th>
                   <th className="px-3 py-2 font-medium">On time</th><th className="px-3 py-2 font-medium">Late</th>
-                  <th className="px-3 py-2 font-medium">Pending</th><th className="px-3 py-2 font-medium">Score</th><th className="px-3 py-2" />
+                  <th className="px-3 py-2 font-medium">Pending</th><th className="px-3 py-2 font-medium">Score</th>
+                  {d.locked && <th className="px-3 py-2 font-medium whitespace-nowrap">At week close</th>}<th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody>
@@ -352,6 +372,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
                     <td className="px-3 py-2 tabular-nums">{x.late}</td>
                     <td className="px-3 py-2 tabular-nums">{x.pending}</td>
                     <td className="px-3 py-2 font-semibold tabular-nums">{pct(x.score_pct)}</td>
+                    {d.locked && <td className="px-3 py-2 tabular-nums text-ink-2">{pct(x.locked?.score_pct ?? null)}</td>}
                     <td className="px-3 py-2"><GradeChip grade={x.grade} /></td>
                   </tr>
                 ))}
@@ -494,7 +515,7 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
           </div>
         </div>
         {kind === "fms" && (
-          <label className="text-[13px] text-ink-2">Tab (khaali = pehla tab)
+          <label className="text-[13px] text-ink-2">Tab (empty = first tab)
             <input className={`${inputCls} mt-1`} value={tab} onChange={(e) => { setTab(e.target.value); setPreview(null); }} />
           </label>
         )}

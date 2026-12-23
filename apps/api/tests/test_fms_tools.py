@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from test_fms_layout import LAYOUT_A
 
-from app import access, db, departments as dp, fms_chat, fms_layout, tools
+from app import access, db, departments as dp, fms_chat, fms_layout, fms_lock, tools
 from app.access import Person
 from app.errors import ToolInputError
 
@@ -170,3 +170,23 @@ def test_fms_bot_upgraded_to_the_fms_tools():
     store.init()
     assert store.rows("SELECT instructions FROM bots WHERE id='fms'")[0]["instructions"] == "my own"
     store.execute("UPDATE bots SET instructions=%s WHERE id='fms'", (store.FMS_INSTRUCTIONS,))
+
+
+def test_one_week_scores_also_say_the_score_at_week_close(fms):
+    fms_lock.lock(date(2026, 11, 30), "Roll out")
+    db.execute("UPDATE warehouse.dept_stage_jobs SET actual_date='2026-12-09' WHERE actual_date IS NULL")
+    s = fms_chat.fms_scores({"department": "Production"})
+    assert (s["score"]["score_pct"], s["at_week_close"]["score_pct"]) == (-37.5, -62.5)
+    assert fms_chat.fms_scores({"system": "Order FMS"})["at_week_close"]["score_pct"] == -62.5
+    assert fms_chat.fms_scores({"department": "Production", "doer": "store team"})["at_week_close"]["score_pct"] == -100.0
+    assert fms_chat.fms_scores({})["departments"][0]["at_week_close"] == -62.5
+    assert "at_week_close" not in fms_chat.fms_scores({"department": "Production", "weeks": 4})
+
+
+def test_bot_does_not_promise_whatsapp_messages():
+    from app import store
+    assert "Reminders tab" in store.FMS_INSTRUCTIONS and "WhatsApp tool (with approval)" not in store.FMS_INSTRUCTIONS
+    store.init()
+    store.execute("UPDATE bots SET instructions=%s WHERE id='fms'", (store.FMS_INSTRUCTIONS_2026_12_21,))
+    store.init()
+    assert store.get_bot("fms")["instructions"] == store.FMS_INSTRUCTIONS

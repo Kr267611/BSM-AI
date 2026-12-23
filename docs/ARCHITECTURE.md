@@ -196,6 +196,10 @@ lines only); nobody else can.
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
 | | `fms_weak.py` | Weak spots maths, pure: weakest systems, stages and doers over a period |
 | | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
+| | `fms_lock.py` | Locked weeks: a week's scores saved once after it ends (`dept_locked_scores`) |
+| | `fms_doers.py` | Doer list (WhatsApp number, login email, HOD) and My score (a person's own jobs by their login email) |
+| | `fms_remind.py` | Ready WhatsApp messages for doers and HODs with late jobs, and who opened them; sends nothing itself |
+| | `fms_report.py` | Weekly report: built once when a week is locked, read per person's departments |
 | Devices | `office_pc.py` | Server side of the PC connector and the phone app: device keys and `kind` (`pc`/`phone`), WebSocket link, folder/task tools, screen control, `PHONE_TOOLS` |
 | | `phone_screen.py` | Phone screen control on the server: the phone session of a question, `send_whatsapp` and `screen_*` calls, their card lines, `screen_ask` / `screen_end` |
 | | `pc_link.py` | Browser pairing for the desktop and phone apps (one-time code + PKCE), app versions |
@@ -226,7 +230,7 @@ lines only); nobody else can.
 | Search | `doc_files`, `doc_chunks` (text + pgvector embedding) |
 | Devices | `pc_devices`, `chrome_devices` (only SHA-256 hashes of keys) |
 | Quality | `runs`, `eval_runs` |
-| Departments | `departments`, `dept_systems`, `dept_checks`, `dept_doer_alias` |
+| Departments | `departments`, `dept_systems`, `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers`, `dept_heads`, `dept_reminders`, `dept_reports` |
 
 **`warehouse` = business data the agent may query** with SQL:
 
@@ -288,7 +292,7 @@ Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
 This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
 `skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
 
-**FMS panel** (`/fms`, people with the FMS module, only their departments), five tabs:
+**FMS panel** (`/fms`, people with the FMS module, only their departments), eight tabs:
 
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
@@ -308,6 +312,17 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, or the jobs),
   `fms_weak_spots` (weakest and best doers department-wise), `fms_scoring` (formula, settings, a system's skill),
   `fms_sheet_rows` (live cells with their formulas) and `fms_refresh` (FMS edit). Chats are saved like any other.
+- **Locked weeks**: the live score follows the sheet, so a past week changes when late jobs get done. At the first full
+  refresh after 10:00 on the first day of the next week `fms_lock.lock` copies that week's scores; they never change
+  again. The Score tab shows "At week close X, now Y". This happens only on the first two days of the week: a week missed
+  then, or a department connected later, is not made up. After a change of the first weekday, the old locked weeks are
+  shown for the new weeks with nearly the same days, and those days are not locked a second time.
+- **Doers** and **Reminders** (FMS edit only, they hold phone numbers): numbers and emails per doer and department; every
+  day a ready message per doer with late jobs, and one for the HOD with jobs 3 or more days late. A person opens it in
+  WhatsApp (`wa.me` link) and presses Send. The wording can be changed on the Reminders tab.
+- **Weekly report**: saved with the lock, in locked numbers; copy it or share it on WhatsApp.
+- **My score** (`/my-score`, `GET /api/my-score`): any signed-in person whose email is on the doer list sees only their own
+  score and late jobs. The FMS module is not needed.
 - **Accuracy check**: pick a doer's scoring sheet (tab "Task Count"). `fms_check.read_scoring` reads its
   From/To dates and per-system counts; BSM AI recounts the same jobs; ✓ only when all five counts match. A
   mismatch opens BSM AI's job list with row numbers so a person can find the difference.
@@ -333,6 +348,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | `/usage` | Usage and budget |
 | `/logs` | Run logs and evals |
 | `/fms` | FMS panel (section 8). `/departments` redirects to its Score tab |
+| `/my-score` | A doer's own score and late jobs; in the rail only for people on the doer list |
 
 The login token is kept in `localStorage` (`bsm:token`); the backend sends a renewed token in the
 `X-BSM-Token` header while the app is used. A 401 sends the browser to `/login`.
@@ -550,7 +566,8 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
   (`orchestrator.PENDING`) and device WebSocket links live in server memory. A restart drops them: a waiting
   approval card stops working, and an open chat goes on from its saved texts only (earlier tool steps are gone).
 - **ERP data is sample data** (`seed.py`) until the real ERP export is connected.
-- **WhatsApp is a demo**: `wa_send` saves to the `outbox` table and sends nothing.
+- **WhatsApp is a demo in chat**: `wa_send` saves to the `outbox` table and sends nothing. FMS reminders open WhatsApp for a
+  person to press Send; sending by itself would need a WhatsApp Business account.
 - **Reports and alerts have a schedule field but no scheduler yet**: they run when someone presses run.
 - The repository is **public**: no company sheet ids or links, no real people's names, no emails, no keys in
   code, tests, skills or docs. Use sample names and the sample Drive.

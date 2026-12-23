@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import access, access_rules, attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_import, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -243,7 +243,7 @@ def me(request: Request):
     u = google_login.get_user(p.email) if p.email else None
     return {"email": p.email, "name": access.name_of(p.email) if p.email else "", "picture": (u or {}).get("picture", ""),
             "drive": bool(p.email) and google_login.drive_connected(p.email), "admin": p.admin, "modules": p.modules,
-            "departments": list(p.departments)}
+            "departments": list(p.departments), "my_score": fms_doers.is_linked(p.email)}
 
 
 # ---- the Access page (admins only, see access_rules.py) -------------------------
@@ -1074,11 +1074,88 @@ def fms_weak_spots(request: Request, weeks: int = 4, week: str = ""):
     return _dept_call(departments.weak_spots, weeks, week or None, _only(request))
 
 
-# ---- FMS panel (admins only): system list import, setup, accuracy check ----------------------
+# ---- FMS follow-up: doer list, reminders, Monday report, My score ------------------------------
 
 class FmsImportIn(BaseModel):
     text: str
 
+
+class DoerIn(BaseModel):
+    department_id: str
+    doer: str
+    phone: str = ""
+    email: str = ""
+
+
+class HeadIn(BaseModel):
+    department_id: str
+    name: str = ""
+    phone: str = ""
+
+
+class ReminderTextIn(BaseModel):
+    doer: str = ""
+    head: str = ""
+
+
+class ReminderOpenedIn(BaseModel):
+    department_id: str
+    kind: str
+    name: str = ""
+
+
+@app.get("/api/fms/doers")
+def fms_doer_list(request: Request):
+    return fms_doers.listing(_only(request))
+
+
+@app.put("/api/fms/doers")
+def fms_doer_save(body: DoerIn, request: Request):
+    _department_access(request, body.department_id)
+    return _dept_call(fms_doers.save, body.department_id, body.doer, body.phone, body.email, _user(request))
+
+
+@app.post("/api/fms/doers/import")
+def fms_doer_paste(body: FmsImportIn, request: Request):
+    return _dept_call(fms_doers.paste, body.text, _only(request), _user(request))
+
+
+@app.put("/api/fms/heads")
+def fms_head_save(body: HeadIn, request: Request):
+    _department_access(request, body.department_id)
+    return _dept_call(fms_doers.save_head, body.department_id, body.name, body.phone, _user(request))
+
+
+@app.get("/api/fms/reminders")
+def fms_reminders(request: Request):
+    """Today's messages, ready to open in WhatsApp. Nothing is sent from here."""
+    return fms_remind.listing(_only(request))
+
+
+@app.put("/api/fms/reminders/text")
+def fms_reminder_text(body: ReminderTextIn, request: Request):
+    _all_departments(request)
+    return _dept_call(fms_remind.save_texts, body.doer, body.head)
+
+
+@app.post("/api/fms/reminders/opened")
+def fms_reminder_opened(body: ReminderOpenedIn, request: Request):
+    _department_access(request, body.department_id)
+    _dept_call(fms_remind.opened, body.department_id, body.kind, body.name, _user(request))
+    return {"ok": True}
+
+
+@app.get("/api/fms/reports")
+def fms_reports(request: Request, week: str = ""):
+    return _dept_call(fms_report.read, week or None, _only(request))
+
+
+@app.get("/api/my-score")
+def my_score(request: Request):
+    return fms_doers.my_score(_user(request))
+
+
+# ---- FMS panel (admins only): system list import, setup, accuracy check ----------------------
 
 @app.post("/api/fms/import")
 def fms_import_list(body: FmsImportIn, request: Request):

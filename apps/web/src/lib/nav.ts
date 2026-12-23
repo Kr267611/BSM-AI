@@ -11,6 +11,7 @@ export const MAIN_PAGES: NavItem[] = [
   { href: "/sheet-changes", label: "Drive changes" },
   { href: "/artifacts", label: "Saved reports" },
   { href: "/fms", label: "FMS" },
+  { href: "/my-score", label: "My score" },
 ];
 
 /** Less used pages, behind the rail's Settings icon. */

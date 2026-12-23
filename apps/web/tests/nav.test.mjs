@@ -15,7 +15,7 @@ test("panel per page", () => {
 });
 
 test("rail for an admin", () => {
-  assert.deepEqual(hrefs(railItems(() => true)), ["/", "/plugins", "/skills", "/sheet-changes", "/artifacts", "/fms"]);
+  assert.deepEqual(hrefs(railItems(() => true)), ["/", "/plugins", "/skills", "/sheet-changes", "/artifacts", "/fms", "/my-score"]);
 });
 
 test("rail for a person with chat and FMS", () => {

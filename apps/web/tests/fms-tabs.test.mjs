@@ -5,9 +5,12 @@ import { fmsTabs } from "../src/lib/fmsTabs.ts";
 
 const ids = (o) => fmsTabs(o).map((t) => t.id);
 
-test("Ask FMS needs chat; the accuracy check needs company-wide edit", () => {
-  assert.deepEqual(ids({ chat: true, companyWide: true }), ["systems", "score", "weak", "ask", "check"]);
-  assert.deepEqual(ids({ chat: true, companyWide: false }), ["systems", "score", "weak", "ask"]);
-  assert.deepEqual(ids({ chat: false, companyWide: false }), ["systems", "score", "weak"]);
-  assert.equal(fmsTabs({ chat: true, companyWide: false }).find((t) => t.id === "ask").label, "Ask FMS");
+test("each tab only for those who can use it", () => {
+  assert.deepEqual(ids({ chat: true, edit: true, companyWide: true }),
+    ["systems", "score", "weak", "reminders", "doers", "report", "ask", "check"]);
+  assert.deepEqual(ids({ chat: true, edit: true, companyWide: false }),
+    ["systems", "score", "weak", "reminders", "doers", "report", "ask"]);
+  assert.deepEqual(ids({ chat: true, edit: false, companyWide: false }), ["systems", "score", "weak", "report", "ask"]);
+  assert.deepEqual(ids({ chat: false, edit: false, companyWide: false }), ["systems", "score", "weak", "report"]);
+  assert.equal(fmsTabs({ chat: true, edit: false, companyWide: false }).find((t) => t.id === "ask").label, "Ask FMS");
 });

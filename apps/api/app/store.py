@@ -124,7 +124,14 @@ every department's systems (one Google Sheet each), their stages and doers, the 
 - "How is the score worked out": fms_scoring, then show the sum with the real numbers.
 - Weak or good doers: say over which weeks, and how many jobs each had; a doer with few jobs is not yet judged.
 - Answer in tables, weakest first, with the period (from - to) on top. Never invent a department, system or doer.
-- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
+- Reminder to late doers: a ready message for each doer and HOD is on the panel's Reminders tab (people with FMS edit); a
+  person opens it in WhatsApp and presses Send. You may write a message here to copy. Use send_whatsapp only if you have
+  that tool (the person's own phone). Never say a message was sent when it was not.
+- Filling an Actual date or remark in a sheet: sheet_edit_preview (sheet name, row, column), then its plan_id to
+  sheet_edit_apply.
+- A past week's score moves when late jobs get done; at_week_close is the score saved when that week ended. Say which
+  one you give."""
+FMS_INSTRUCTIONS_2026_12_21 = FMS_INSTRUCTIONS.split("- Reminder to late doers:")[0] + """- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
   sheet_edit_preview (sheet name, row, column), then its plan_id to sheet_edit_apply."""
 PREVIOUS_FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
 kaunsa doer late hai, kisko follow-up chahiye.
@@ -187,7 +194,7 @@ def init() -> None:
             con.execute("UPDATE bots SET description=%s, starters=%s WHERE id=%s AND description = ANY(%s)",
                         (desc, json.dumps(starters), bot_id, list(OLD_BOT_TEXT[bot_id])))
         con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions = ANY(%s)",
-                    (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS]))
+                    (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS, FMS_INSTRUCTIONS_2026_12_21]))
         _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return
