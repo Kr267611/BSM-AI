@@ -246,10 +246,14 @@ text filter takes their place; `/api/health` shows which one is in use (`sql_gua
 
 - Tiers: `fast` (routing, small talk), `main` (data, docs, actions), `power` (hard analysis). Default policy:
   chat → fast, data/docs/action → main, complex → power. Editable on the Models page (stored in `settings`).
-- Main model: **Claude Opus 5.5**, then Sonnet 5.5, Grok, OpenAI, Gemini, then free models (Groq, Zhipu,
+- Main model: **Claude Opus 5.6**, then Sonnet 5.6, Opus 5.5, Sonnet 5.5, Grok, OpenAI, Gemini, then free models (Groq, Zhipu,
   OpenRouter). Free models may keep prompts for training: **use them with sample data only**. Company-PC
   tools are hidden from non-Claude models (`Tool.claude_only`).
 - Effort: `low` for chat, `medium` normally, `high` when complex.
+- Claude's thinking blocks are valid only while the system prompt, tools and earlier messages stay the same. Ours can
+  change between two questions of one chat, so every Claude call sets `prefix_mismatch_behavior: "drop_block"`: the API
+  leaves out the old thinking instead of refusing the request, and the server logs a warning. This can cost some extra
+  output tokens. The lasting fix is to keep a chat's prompt and tools fixed and add changes as new messages.
 - Every model call writes tokens and ₹ to `usage` (`catalog.cost_inr`, `USD_INR`=88). The Usage page sums it.
 - Limits per question: 15 steps, 10 minutes, ₹60 (PC screen, Chrome and phone screen sessions: 50 steps, 15 minutes,
   ₹150).

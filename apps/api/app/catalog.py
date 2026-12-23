@@ -2,8 +2,8 @@
 
 Tiers:
   fast  - routing, small talk, simple lookups (cheapest)
-  main  - data / document / action questions (Claude Opus 5.5 first)
-  power - long or tricky analysis (Claude Opus 5.5 at high effort)
+  main  - data / document / action questions (Claude Opus 5.6 first)
+  power - long or tricky analysis (Claude Opus 5.6 at high effort)
 
 Claude prices are Anthropic first-party list prices (USD per 1M tokens).
 OpenAI / Gemini IDs and prices come from .env because they change often.
@@ -67,14 +67,24 @@ def _free_models() -> list[dict]:
 def _models() -> list[dict]:
     return [
         {
-            "id": "claude-opus-5-5", "provider": "anthropic", "label": "Claude Opus 5.5", "tier": "main",
+            "id": "claude-opus-5-6", "provider": "anthropic", "label": "Claude Opus 5.6", "tier": "main",
             "input_usd": 4.0, "output_usd": 20.0, "cache_read_usd": 0.20,
             "about": "Main model: data, documents, actions and hard analysis",
         },
         {
-            "id": "claude-sonnet-5-5", "provider": "anthropic", "label": "Claude Sonnet 5.5", "tier": "main",
+            "id": "claude-sonnet-5-6", "provider": "anthropic", "label": "Claude Sonnet 5.6", "tier": "main",
             "input_usd": 2.0, "output_usd": 10.0, "cache_read_usd": 0.10,
             "about": "Cheaper backup to Opus for everyday questions",
+        },
+        {
+            "id": "claude-opus-5-5", "provider": "anthropic", "label": "Claude Opus 5.5", "tier": "main",
+            "input_usd": 4.0, "output_usd": 20.0, "cache_read_usd": 0.20,
+            "about": "Previous Opus; takes over when Opus 5.6 does not answer",
+        },
+        {
+            "id": "claude-sonnet-5-5", "provider": "anthropic", "label": "Claude Sonnet 5.5", "tier": "main",
+            "input_usd": 2.0, "output_usd": 10.0, "cache_read_usd": 0.10,
+            "about": "Previous Sonnet; runs screen control",
         },
         {
             "id": "claude-haiku-5-5", "provider": "anthropic", "label": "Claude Haiku 5.5", "tier": "fast",
@@ -113,13 +123,13 @@ def _models() -> list[dict]:
 
 # Which model to try first for each tier. The first one that is enabled and has a key wins;
 # if it fails or hits its limit, the next one takes over.
-# Claude Opus 5.5 is the main model; Sonnet, Grok, OpenAI, Gemini are paid backups, then the free models.
+# Claude Opus 5.6 is the main model; Sonnet, the 5.5 models, Grok, OpenAI, Gemini are paid backups, then the free models.
 TIER_ORDER = {
-    "fast": ["claude-haiku-5-5", "gemini-fast", "groq-fast", "groq-main", "zai", "claude-sonnet-5-5"],
-    "main": ["claude-opus-5-5", "claude-sonnet-5-5", "grok-main", "openai-main", "gemini-main",
-             "groq-main", "zai", "groq-qwen", "openrouter-free", "gemini-fast"],
-    "power": ["claude-opus-5-5", "grok-main", "claude-sonnet-5-5", "openai-main", "gemini-main",
-              "groq-main", "zai", "groq-qwen", "openrouter-free"],
+    "fast": ["claude-haiku-5-5", "gemini-fast", "groq-fast", "groq-main", "zai", "claude-sonnet-5-6"],
+    "main": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "grok-main",
+             "openai-main", "gemini-main", "groq-main", "zai", "groq-qwen", "openrouter-free", "gemini-fast"],
+    "power": ["claude-opus-5-6", "claude-opus-5-5", "grok-main", "claude-sonnet-5-6", "claude-sonnet-5-5",
+              "openai-main", "gemini-main", "groq-main", "zai", "groq-qwen", "openrouter-free"],
 }
 
 # Which tier each kind of question uses by default (editable from the Models page).

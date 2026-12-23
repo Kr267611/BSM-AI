@@ -16,7 +16,7 @@ Order zaroori hai: pehle Render (backend ka URL chahiye), phir Vercel, phir Rend
    |---|---|
    | `APP_PASSWORD` | Setup password: works only until `ADMIN_EMAILS` is set (section 6) |
    | `CORS_ORIGINS` | Abhi `https://example.com` daal do; step 3 mein Vercel ka URL daalenge |
-   | `ANTHROPIC_API_KEY` | Claude Console se (Opus 5.5 main model) |
+   | `ANTHROPIC_API_KEY` | Claude Console se (Opus 5.6 main model) |
    | `XAI_API_KEY` | xAI console se (Grok) |
    | `GEMINI_API_KEY` | Google AI Studio se. Documents ki "meaning wali" search (pgvector) ke liye; khaali chhodo to sirf keyword search chalegi |
 
@@ -200,7 +200,7 @@ CI ka test purani zip pakad leta hai.
 ## Check list
 
 - [ ] Login ke bina koi page data nahi dikhata (seedha URL kholo, login pe bhejna chahiye).
-- [ ] Ek sawaal puchho; steps mein model "Claude Opus 5.5" dikhe, "Demo" nahi.
+- [ ] Ek sawaal puchho; steps mein model "Claude Opus 5.6" dikhe, "Demo" nahi.
 - [ ] Usage & budget page pe kharcha aata hai.
 - [ ] Render restart ke baad bhi purani chats dikhti hain (database sahi juda hai).
 - [ ] "Purchase policy mein approval limit kya hai?" puchho; steps mein documents search ke result aayein.

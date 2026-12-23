@@ -1,6 +1,7 @@
 """Claude models through the official Anthropic SDK."""
 
 import inspect
+import logging
 from datetime import datetime, timedelta, timezone
 
 import anthropic
@@ -8,9 +9,19 @@ import anthropic
 from .. import config
 from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage
 
+log = logging.getLogger(__name__)
+
 # Models where the API can re-run a refused request on a fallback model
 # inside the same call (server-side fallback, routed by refusal category).
-FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
+FALLBACK_MODELS = {"claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5"}
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+# A Claude thinking block is valid only while the instructions, tools and messages before it stay the same. Ours can
+# change between two questions of one chat (the date, memory, skills, access, an attached sheet, screen control), and
+# Opus / Sonnet 5.6 then refuse the request. With "drop_block" the API leaves out just that old thinking and answers;
+# when nothing changed, nothing is dropped.
+BINDING_BETA = "thinking-binding-controls-2026-08-01"
+THINKING = {"type": "adaptive", "display": "summarized", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
 
 # Anthropic's ready-made skills, run inside the code execution container.
 SKILLS = ("xlsx", "docx", "pptx", "pdf")
@@ -137,7 +148,7 @@ class AnthropicProvider:
             max_tokens=16000,
             system=system_blocks,
             cache_control={"type": "ephemeral"},  # caches the stable prefix: tools + system + history
-            thinking={"type": "adaptive", "display": "summarized"},
+            thinking=THINKING,
             output_config={"effort": effort},
         )
         all_tools = [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools]
@@ -180,11 +191,10 @@ class AnthropicProvider:
     async def _call(self, model, kwargs) -> dict:
         try:
             if model in FALLBACK_MODELS:
-                resp = await self.client.beta.messages.create(
-                    betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs
-                )
+                kwargs = {**kwargs, "betas": [BINDING_BETA, FALLBACK_BETA], "fallbacks": "default"}
             else:
-                resp = await self.client.messages.create(**kwargs)
+                kwargs = {**kwargs, "betas": [BINDING_BETA]}
+            resp = await self.client.beta.messages.create(**kwargs)
         except anthropic.AuthenticationError as e:
             raise LLMError("The Claude API key is wrong or has expired (check ANTHROPIC_API_KEY).") from e
         except anthropic.PermissionDeniedError as e:
@@ -199,7 +209,12 @@ class AnthropicProvider:
             raise LLMError(f"Claude server error ({e.status_code}). Please try again shortly.") from e
         except anthropic.APIConnectionError as e:
             raise LLMError("Could not connect to the Claude API. Check the internet connection.") from e
-        return resp.to_dict()
+        data = resp.to_dict()
+        dropped = sum(1 for t in data.get("input_transformations") or []
+                      if t.get("type") == "thinking_dropped" and t.get("reason") == "prefix_binding_mismatch")
+        if dropped:
+            log.warning("%s left out %d thinking block(s): the chat's instructions or tools changed", model, dropped)
+        return data
 
     async def _meta(self, file_id: str) -> tuple[str, str]:
         try:

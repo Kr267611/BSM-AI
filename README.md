@@ -4,7 +4,7 @@ The AI business agent for Bhaskar Silk Mills. Staff ask questions in English, Hi
 the same language from ERP / FMS data (SQL), company documents and WhatsApp tools. Every answer shows its steps (which
 query ran, how many rows were read, which model, what it cost), and it asks for approval before sending anything.
 
-Several AI models (Claude Opus 5.5 as the main one, plus Sonnet, Haiku, xAI Grok, OpenAI, Gemini) run behind a router.
+Several AI models (Claude Opus 5.6 as the main one, plus Sonnet, Haiku, xAI Grok, OpenAI, Gemini) run behind a router.
 Details: [docs/MODEL-PLAN.md](docs/MODEL-PLAN.md). The whole system for a new developer: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Folders
@@ -67,7 +67,7 @@ Open http://localhost:3000 in the browser.
 Without an API key the app runs in **Demo mode**: real SQL runs on sample data, but the "model" is a fixed script. For a
 real model, copy `apps/api/.env.example` to `apps/api/.env` and fill in at least one key:
 
-- Claude (Opus 5.5, the main model): `ANTHROPIC_API_KEY` (from the Claude Console)
+- Claude (Opus 5.6, the main model): `ANTHROPIC_API_KEY` (from the Claude Console)
 - Grok: `XAI_API_KEY` (from the xAI console), model `GROK_MODEL=grok-4.7`
 - OpenAI: `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`
 - Gemini: `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`
