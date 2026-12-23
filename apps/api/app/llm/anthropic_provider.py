@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 import anthropic
 
 from .. import config
-from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage
+from . import on_demand
+from .base import CHANGING, LLMError, LLMResult, ToolCall, ToolSpec, Usage
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +97,8 @@ def _server_note(block: dict) -> str:
     return "Code chalaya"
 
 
-def _to_claude(messages: list[dict]) -> list[dict]:
+def _to_claude(messages: list[dict], known: set[str], searching: bool) -> list[dict]:
+    """known: the names of the tools in this request; searching: it has the tool search tool."""
     out: list[dict] = []
     for m in messages:
         role = m["role"]
@@ -105,8 +107,8 @@ def _to_claude(messages: list[dict]) -> list[dict]:
         elif role == "assistant":
             raw = m.get("raw") or {}
             if raw.get("provider") == "anthropic":
-                # Pass Claude's own blocks back unchanged (thinking, fallback blocks).
-                content = raw["content"]
+                # Pass Claude's own blocks back unchanged (thinking, fallback blocks), except found tools that are gone.
+                content = on_demand.without_missing(raw["content"], known, searching)
             else:
                 content = []
                 if m.get("text"):
@@ -139,19 +141,29 @@ class AnthropicProvider:
     async def complete(self, model, system, messages, tools: list[ToolSpec], effort="medium",
                        computer: dict | None = None) -> LLMResult:
         """computer: the computer toolset entry while an office PC screen session is open."""
-        system_blocks = [{"type": "text", "text": system}]
-        extra = [n for n, on in ((FILES_NOTE, config.CLAUDE_CODE_EXEC), (WEB_NOTE, config.CLAUDE_WEB_SEARCH)) if on]
+        waiting = {t.name: t for t in tools if on_demand.group_of(t.name)} if config.CLAUDE_TOOL_SEARCH else {}
+        stable, _, changing = system.partition(CHANGING)
+        system_blocks = [{"type": "text", "text": stable}]
+        extra = [n for n, on in ((FILES_NOTE, config.CLAUDE_CODE_EXEC), (WEB_NOTE, config.CLAUDE_WEB_SEARCH),
+                                 (on_demand.note(waiting.values()), waiting)) if on]
         if extra:
             system_blocks.append({"type": "text", "text": "\n\n".join(extra)})
+        # A cache entry ends exactly at a marked block. The mark below on the whole request ends at the newest message,
+        # so only the same chat finds it; this one lets every new chat reuse the tools and instructions.
+        system_blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        if changing:
+            system_blocks.append({"type": "text", "text": changing})
         kwargs = dict(
             model=model,
             max_tokens=16000,
             system=system_blocks,
-            cache_control={"type": "ephemeral"},  # caches the stable prefix: tools + system + history
+            cache_control={"type": "ephemeral"},  # the chat so far, for its next question
             thinking=THINKING,
             output_config={"effort": effort},
         )
-        all_tools = [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools]
+        all_tools: list[dict] = [dict(on_demand.SEARCH)] if waiting else []
+        all_tools += [{"name": t.name, "description": t.description, "input_schema": t.input_schema,
+                       **({"defer_loading": True} if t.name in waiting else {})} for t in tools]
         all_tools += server_tools()
         if computer:
             all_tools.append(computer)
@@ -159,7 +171,7 @@ class AnthropicProvider:
             kwargs["tools"] = all_tools
         container = container_for(messages)
 
-        sent = _to_claude(messages)
+        sent = _to_claude(messages, {t.name for t in tools}, bool(waiting))
         blocks: list[dict] = []
         totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
                   "cache_creation_input_tokens": 0, "web_search_requests": 0}
@@ -241,8 +253,8 @@ class AnthropicProvider:
         for block in data.get("content", []):
             t = block.get("type") or ""
             if t == "server_tool_use":
-                note = _server_note(block)
-                if note not in notes:
+                note = "" if block.get("name") == on_demand.SEARCH["name"] else _server_note(block)
+                if note and note not in notes:
                     notes.append(note)
             elif t.endswith("_tool_result"):
                 file_ids += [f for f in _file_ids(block.get("content")) if f not in file_ids]

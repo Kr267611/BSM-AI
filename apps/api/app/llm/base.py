@@ -18,6 +18,11 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 
+# In the system text: what comes after this can differ with each question (the page open in Chrome, attached sheets).
+# Claude caches the part before it, so a new chat pays for that part only once in a while; other models just read on.
+CHANGING = "\n\n[About this question]\n"
+
+
 @dataclass
 class ToolSpec:
     name: str

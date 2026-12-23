@@ -21,7 +21,7 @@ from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SEC
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
                      SCREEN_MODEL)
 from .errors import ToolInputError
-from .llm.base import LLMError
+from .llm.base import CHANGING, LLMError
 from .llm.registry import get_provider
 
 log = logging.getLogger(__name__)
@@ -120,6 +120,12 @@ Verified queries (pehle inse milta-julta dekho):
 {verified}
 
 Aaj ki date: {date.today().isoformat()}"""
+
+
+def with_changing(stable: str, *parts: str) -> str:
+    """The instructions, then what can differ with each question (CHANGING), so Claude's cache of the first part holds."""
+    changing = "".join(parts).strip()
+    return stable + CHANGING + changing if changing else stable
 
 
 def clean_name(name: str | None) -> str:
@@ -313,12 +319,13 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
     by_name = {t.spec.name: t for t in active_tools}
     base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools), user_email)
-    base_system += await attached_sheets.prompt_section(sheets, user_email)
+    sheet_part, tab_part = await attached_sheets.prompt_section(sheets, user_email), ""
     if any(t.plugin == "chrome" for t in active_tools):
-        base_system += chrome_link.tab_prompt(chrome)
+        tab_part = chrome_link.tab_prompt(chrome)
     elif chrome["tab"]:  # asked from the side panel, but no Chrome tools: the model says why instead of a bare "can't"
         why = await asyncio.to_thread(chrome_link.why_off, user_email, access.CURRENT.get(), bot.get("plugins"))
-        base_system += chrome_link.off_prompt(why)
+        tab_part = chrome_link.off_prompt(why)
+    base_system = with_changing(base_system, sheet_part, tab_part)
     claude_plugins = {t.plugin for t in active_tools if t.claude_only}  # hidden from other models
     effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""

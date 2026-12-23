@@ -282,7 +282,7 @@ def test_content_text_for_other_providers():
 def test_claude_messages_echo_toolset():
     hist = [{"role": "tool", "results": [{"id": "c1", "name": "screenshot", "toolset": "computer", "is_error": False,
                                            "content": [{"type": "text", "text": "OK"}]}]}]
-    block = anthropic_provider._to_claude(hist)[0]["content"][0]
+    block = anthropic_provider._to_claude(hist, set(), False)[0]["content"][0]
     assert block["toolset_name"] == "computer" and block["content"] == [{"type": "text", "text": "OK"}]
 
 

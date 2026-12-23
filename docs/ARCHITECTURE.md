@@ -174,6 +174,7 @@ lines only); nobody else can.
 | | `catalog.py` | Every model: provider, tier, price; tier order; cost in ₹ |
 | | `llm/base.py` | Neutral types: ToolSpec, ToolCall, Usage, LLMResult, Provider |
 | | `llm/anthropic_provider.py` | Claude (main). Prompt caching, adaptive thinking, server-side fallback, Claude's own code execution (Excel/Word/PDF files) and web search/fetch, computer-use toolset for screen control |
+| | `llm/on_demand.py` | Which tools Claude loads only after searching for them, and what the instructions say about them |
 | | `llm/openai_provider.py` | OpenAI, and every OpenAI-compatible API: xAI Grok, Groq, Zhipu GLM, OpenRouter |
 | | `llm/gemini_provider.py` | Gemini |
 | | `llm/demo_provider.py` | Fixed script, no key needed: the whole app runs free on sample data |
@@ -254,6 +255,12 @@ text filter takes their place; `/api/health` shows which one is in use (`sql_gua
   change between two questions of one chat, so every Claude call sets `prefix_mismatch_behavior: "drop_block"`: the API
   leaves out the old thinking instead of refusing the request, and the server logs a warning. This can cost some extra
   output tokens. The lasting fix is to keep a chat's prompt and tools fixed and add changes as new messages.
+- What a short question costs on Claude is mostly the instructions and tool descriptions, so:
+  - The instructions end with their own cache mark, so every new chat of a person within 5 minutes reads them from the cache
+    (5% of the price). What differs per question (the Chrome tab, attached sheets) comes after it (`llm.base.CHANGING`).
+  - Rarely used tools (`llm/on_demand.py`: Chrome, phone, PC, connected servers, sheet and Drive changes) are sent as
+    `defer_loading`: Claude sees one line per group and loads the tools with its tool search. A new tool is always loaded unless
+    its name fits a group there. `CLAUDE_TOOL_SEARCH=0` sends every tool again.
 - Every model call writes tokens and ₹ to `usage` (`catalog.cost_inr`, `USD_INR`=88). The Usage page sums it.
 - Limits per question: 15 steps, 10 minutes, ₹60 (PC screen, Chrome and phone screen sessions: 50 steps, 15 minutes,
   ₹150).
@@ -527,7 +534,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 |---|---|
 | Core | `DATABASE_URL`, `APP_PASSWORD`, `APP_SECRET`, `APP_TOKEN_DAYS`, `CORS_ORIGINS`, `COMPANY_NAME`, `APP_TZ`, `PUBLIC_API_URL`, `PUBLIC_WEB_URL` |
 | People | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS` |
-| Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `WEB_SEARCH_USD` |
+| Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `CLAUDE_TOOL_SEARCH`, `WEB_SEARCH_USD` |
 | Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_COST_INR_PER_RUN`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MAX_COST_INR`, `SCREEN_MODEL` (Claude model for screen-session steps, default `claude-sonnet-5-5`; empty = keep the question's model) |
 | Drive and MCP | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GDRIVE_FOLDER_ID`, `GDRIVE_SAMPLE`, `DRIVE_SYNC_MINUTES`, `MCP_ALLOW_HTTP` |
 | Search | `EMBEDDING_PROVIDER`, `EMBED_OPENAI_MODEL`, `EMBED_GEMINI_MODEL` (+ prices) |

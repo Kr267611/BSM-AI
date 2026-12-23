@@ -42,6 +42,8 @@ SCREEN_MODEL = os.getenv("SCREEN_MODEL", "claude-sonnet-5-5").strip()
 # code execution with the xlsx/docx/pptx/pdf skills, and web search + fetch. "0" turns one off.
 CLAUDE_CODE_EXEC = os.getenv("CLAUDE_CODE_EXEC", "1").strip() != "0"
 CLAUDE_WEB_SEARCH = os.getenv("CLAUDE_WEB_SEARCH", "1").strip() != "0"
+# Rarely used tools (Chrome, phone, PC, Drive changes) are loaded only when Claude searches for them. "0" = send them all.
+CLAUDE_TOOL_SEARCH = os.getenv("CLAUDE_TOOL_SEARCH", "1").strip() != "0"
 WEB_SEARCH_USD = _f("WEB_SEARCH_USD", 0.01)  # per search
 SQL_ROW_LIMIT = 500
 ROWS_TO_MODEL = 40  # rows of a result the model sees; the UI gets the full preview
