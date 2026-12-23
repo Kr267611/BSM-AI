@@ -1,7 +1,9 @@
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-export function Markdown({ text }: { text: string }) {
+/** Kept while its text stays the same: a new answer redraws many times a second, the ones above it need not. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="prose-bsm">
       <ReactMarkdown
@@ -27,4 +29,4 @@ export function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

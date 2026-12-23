@@ -23,11 +23,15 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { api, del, post, streamChat, downloadFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
+import { api, del, post, streamChat, downloadFile, uploadChatFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ChatFile, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
-import { applyEvent, autoDone, lastSqlResult, newAssistantTurn, pendingApproval, type Turn } from "@/lib/turns";
+import { ACCEPT, fileProblem, holdFiles, isPhoto, jpgName, kindOf, MAX_FILES, pastedFiles, type AddedFile } from "@/lib/chatFiles";
+import { follows } from "@/lib/follow";
+import { readyPhoto } from "@/lib/photo";
+import { applyEvent, autoDone, endTurn, lastSqlResult, newAssistantTurn, pendingApproval, STOPPED, turnTitle, type Turn } from "@/lib/turns";
 import { modeNote, modeToSend, PERMISSION_KEY, type PermissionMode } from "@/lib/permission";
 import { remembered, type MemoryLine } from "@/lib/memory";
+import { FileChips, SentFiles } from "./ChatFiles";
 import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { RunSummaryBar, StepList } from "./RunTrace";
@@ -57,7 +61,7 @@ function greeting(hour: number) {
 }
 
 type Health = { demo_mode: boolean; auth_required: boolean };
-type StoredMessage = { id: string; role: "user" | "assistant"; content: string; meta: { steps?: AgentEvent[]; summary?: RunSummary } };
+type StoredMessage = { id: string; role: "user" | "assistant"; content: string; meta: { steps?: AgentEvent[]; summary?: RunSummary; files?: ChatFile[]; stopped?: boolean } };
 
 /** The chat page; with `bot`, a chat with that one bot inside another page (Ask FMS): the URL stays as it is. */
 export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
@@ -86,13 +90,18 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
   const [health, setHealth] = useState<Health | null>(null);
   // Sheets attached with the + button; they belong to the chat and go with every question.
   const [sheets, setSheets] = useState<AttachedSheet[]>([]);
+  // Photos and files for the next question only.
+  const [files, setFiles] = useState<AddedFile[]>([]);
+  const uploads = useRef(new Map<string, AbortController>());
+  const [dropping, setDropping] = useState(false);
   const [offline, setOffline] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   useEffect(() => onDesktopVoice(() => setVoiceOpen(true)), []); // "Hey BSM" in the desktop app
   const convId = useRef<string | null>(convParam);
   const ownConv = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const place = useRef({ follow: true, top: 0, height: 0 }); // where the page is, and whether it moves with the text
   const running = turns.some((t) => t.status === "running");
 
   useEffect(() => {
@@ -110,6 +119,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
       if (!running) {
         setTurns([]);
         setSheets([]);
+        setFiles([]);
       }
       return;
     }
@@ -118,12 +128,14 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
       .then(({ bot: b, messages, sheets: attached }) => {
         setConvBot(b);
         setSheets(attached ?? []);
+        setFiles([]);
+        place.current.follow = true;
         setTurns(
           messages.map((m) => {
-            if (m.role === "user") return { key: m.id, role: "user", text: m.content, status: "done", steps: [] } as Turn;
+            if (m.role === "user") return { key: m.id, role: "user", text: m.content, attached: m.meta.files, status: "done", steps: [] } as Turn;
             let t = newAssistantTurn(m.id);
             for (const ev of m.meta.steps ?? []) t = applyEvent(t, ev);
-            return { ...t, text: m.content, status: "done", summary: m.meta.summary, messageId: m.id, thinkingStep: undefined };
+            return { ...t, text: m.content, note: m.meta.stopped ? STOPPED : undefined, status: "done", summary: m.meta.summary, messageId: m.id, thinkingStep: undefined };
           }),
         );
       })
@@ -132,17 +144,75 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
   }, [convParam]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const el = scroller.current;
+    if (el && place.current.follow) el.scrollTop = el.scrollHeight;
   }, [turns]);
+
+  /** Checks each file, makes photos smaller and hands them to the server; the question box shows how far they are. */
+  function addFiles(list: File[]) {
+    const added: { entry: AddedFile; file: File }[] = [];
+    for (const file of list) {
+      const count = files.length + added.length;
+      const error = fileProblem(file, count) ?? undefined;
+      added.push({ entry: { key: crypto.randomUUID(), name: file.name, kind: kindOf(file), state: error ? "failed" : "adding", error }, file });
+      if (count >= MAX_FILES) break; // say it once, not for every file too many
+    }
+    setFiles((prev) => [...prev, ...added.map((a) => a.entry)]);
+    for (const { entry, file } of added) if (entry.state === "adding") void upload(entry.key, file);
+  }
+
+  async function upload(key: string, file: File) {
+    const change = (c: Partial<AddedFile>) => setFiles((prev) => prev.map((f) => (f.key === key ? { ...f, ...c } : f)));
+    const control = new AbortController();
+    uploads.current.set(key, control);
+    try {
+      let body: Blob = file;
+      let name = file.name;
+      let thumb = "";
+      if (isPhoto(file)) {
+        const ready = await readyPhoto(file).catch(() => null);
+        if (!ready) throw new Error("This photo can't be opened. Try another one, or a JPG.");
+        body = ready.photo;
+        thumb = ready.thumb;
+        name = jpgName(file.name);
+        change({ thumb });
+      }
+      const saved = await uploadChatFile(body, name, thumb, control.signal);
+      change({ state: "ready", id: saved.id, name: saved.name });
+    } catch (e) {
+      const text = e instanceof TypeError ? "Could not reach the server. Remove it and add it again." : e instanceof Error ? e.message : String(e);
+      if (!control.signal.aborted) change({ state: "failed", error: text });
+    } finally {
+      uploads.current.delete(key);
+    }
+  }
+
+  function removeFile(f: AddedFile) {
+    uploads.current.get(f.key)?.abort();
+    setFiles((prev) => prev.filter((x) => x.key !== f.key));
+    if (f.id) del(`/api/chat-files/${f.id}`).catch(() => {}); // the server also forgets files that were never sent
+  }
+
+  const hold = holdFiles(files, model, models);
 
   const send = useCallback(
     // `onTurn` comes from voice mode: it follows the answer while it is being made (tools, approval cards).
     async (text: string, onTurn?: (t: Turn) => void): Promise<Turn | null> => {
       const message = text.trim();
-      if (!message || running) return null;
+      const sent = files.filter((f) => f.state === "ready");
+      if ((!message && sent.length === 0) || running || hold.hold) return null;
       setInput("");
+      setFiles([]);
+      place.current.follow = true;
       const key = crypto.randomUUID();
-      setTurns((prev) => [...prev, { key: `u-${key}`, role: "user", text: message, status: "done", steps: [] }, newAssistantTurn(key)]);
+      const attached = sent.map((f) => ({ id: f.id ?? "", name: f.name, kind: f.kind, thumb: f.thumb }));
+      setTurns((prev) => [
+        ...prev,
+        { key: `u-${key}`, role: "user", text: message, attached, status: "done", steps: [] },
+        newAssistantTurn(key),
+      ]);
+      // No answer came: the files go back into the box, so asking again does not mean adding them again.
+      const putBack = () => setFiles((prev) => (prev.length ? prev : sent));
       // `latest` mirrors this answer so the caller (voice mode) gets the finished turn back.
       let latest = newAssistantTurn(key);
       const update = (fn: (t: Turn) => Turn) => {
@@ -154,7 +224,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
       abort.current = new AbortController();
       try {
         await streamChat(
-          { message, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets,
+          { message, files: sent.length ? attached.map((f) => f.id) : undefined, conversation_id: convId.current, model, bot: convId.current ? null : botId, user_name: getUserName() || undefined, sheets,
             tab: panelTab() ?? undefined, permission: mode, voice: Boolean(onTurn) },
           (ev) => {
             if (ev.type === "conversation") {
@@ -167,23 +237,22 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
               window.dispatchEvent(new Event(CONVERSATIONS_CHANGED));
               return;
             }
+            if (ev.type === "approval_required") place.current.follow = true; // a card must not wait unseen below
+            if (ev.type === "error") putBack();
             update((t) => applyEvent(t, ev));
           },
           abort.current.signal,
         );
-        update((t) => (t.status === "running" ? { ...t, status: t.text ? "done" : "error", text: t.text || "The answer stopped midway." } : t));
+        update((t) => endTurn(t, "broken"));
       } catch (e) {
         const stopped = e instanceof DOMException && e.name === "AbortError";
-        update((t) => ({
-          ...t,
-          status: stopped ? "done" : "error",
-          thinkingStep: undefined,
-          text: stopped ? t.text || "You stopped it." : `Could not reach the server: ${e instanceof Error ? e.message : e}`,
-        }));
+        const problem = e instanceof Error ? e.message : String(e);
+        if (!stopped && !latest.draft && !latest.text) putBack();
+        update((t) => endTurn(t, stopped ? "stopped" : "broken", e instanceof TypeError ? `Could not reach the server: ${problem}` : problem));
       }
       return latest;
     },
-    [model, router, running, botId, sheets, mode, embedded],
+    [model, router, running, botId, sheets, mode, embedded, files, hold.hold],
   );
 
   const attach = {
@@ -215,14 +284,30 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
     ownConv.current = null;
     setTurns([]);
     setSheets([]);
+    setFiles([]);
     setInput("");
   }
+  const toAdd = { items: files, ...hold, onAdd: addFiles, onRemove: removeFile, dropping };
   const starters = embedded
     ? bot && bot.starters.length > 0 && <BotStarters questions={bot.starters} onPick={(q) => send(q)} />
     : <Starters onPick={(q) => send(q)} />;
 
   return (
-    <div className={`relative isolate flex flex-col ${embedded ? "h-[calc(100dvh-16rem)] min-h-[480px] overflow-hidden rounded-xl border border-line bg-paper" : "h-full"}`}>
+    <div
+      className={`relative isolate flex flex-col ${embedded ? "h-[calc(100dvh-16rem)] min-h-[480px] overflow-hidden rounded-xl border border-line bg-paper" : "h-full"}`}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault(); // without this the browser opens the file in place of the chat
+        setDropping(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+      onDrop={(e) => {
+        setDropping(false);
+        if (e.dataTransfer.files.length === 0) return;
+        e.preventDefault();
+        addFiles(Array.from(e.dataTransfer.files));
+      }}
+    >
       {voiceOpen && <VoiceMode ask={send} onClose={() => setVoiceOpen(false)} />}
       <header className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2.5 md:gap-4 md:px-6 md:py-3">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
@@ -233,7 +318,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
               {bot.name}
             </span>
           )}
-          <h1 className="truncate text-[15px] font-semibold">{empty ? "New chat" : turns[0]?.text}</h1>
+          <h1 className="truncate text-[15px] font-semibold">{empty ? "New chat" : turnTitle(turns[0])}</h1>
           {health?.demo_mode && (
             <span
               className="hidden flex-none rounded-full bg-attn-soft px-2.5 py-0.5 text-[12px] font-medium text-attn sm:inline"
@@ -290,6 +375,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
               onSend={() => send(input)}
               onStop={() => abort.current?.abort()}
               running={running}
+              files={toAdd}
               attach={attach}
               permission={permission}
               mode={mode}
@@ -301,12 +387,18 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
         </div>
       ) : (
         <>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          <div
+            ref={scroller}
+            onScroll={(e) => {
+              const { scrollTop: top, scrollHeight: height, clientHeight: view } = e.currentTarget;
+              place.current = { follow: follows(place.current.follow, { top, height, view }, place.current), top, height };
+            }}
+            className="scroll-thin min-h-0 flex-1 overflow-y-auto"
+          >
             <div className="mx-auto max-w-[860px] px-4 pt-5 pb-6 md:px-6 md:pt-8">
               <div className="space-y-7">
-                {turns.map((t) => (t.role === "user" ? <UserBubble key={t.key} text={t.text} /> : <AssistantTurn key={t.key} turn={t} question={questionFor(turns, t)} />))}
+                {turns.map((t) => (t.role === "user" ? <UserBubble key={t.key} turn={t} /> : <AssistantTurn key={t.key} turn={t} question={questionFor(turns, t)} />))}
               </div>
-              <div ref={bottom} />
             </div>
           </div>
 
@@ -316,6 +408,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
             onSend={() => send(input)}
             onStop={() => abort.current?.abort()}
             running={running}
+            files={toAdd}
             attach={attach}
             permission={permission}
             mode={mode}
@@ -329,7 +422,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
 
 function questionFor(turns: Turn[], t: Turn) {
   const i = turns.indexOf(t);
-  return i > 0 ? turns[i - 1].text : "";
+  return i > 0 ? turnTitle(turns[i - 1]) : "";
 }
 
 /** Claude-style home: a greeting with the name typed at login, nothing else to read. */
@@ -413,12 +506,15 @@ function BotGreeting({ name, description }: { name: string; description: string 
   );
 }
 
-function UserBubble({ text }: { text: string }) {
+function UserBubble({ turn }: { turn: Turn }) {
   return (
-    <div className="flex justify-end">
-      <p className="max-w-[86%] rounded-2xl md:max-w-[78%] rounded-br-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-ink">
-        {text}
-      </p>
+    <div className="flex flex-col items-end gap-1.5">
+      {turn.attached && turn.attached.length > 0 && <SentFiles files={turn.attached} />}
+      {turn.text && (
+        <p className="max-w-[86%] rounded-2xl md:max-w-[78%] rounded-br-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-ink">
+          {turn.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -428,6 +524,7 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
   const approval = pendingApproval(turn);
   // Steps stay open while waiting for approval, so the person sees what led to the card.
   const showSteps = open ?? turn.status === "running";
+  const text = turn.text || turn.draft; // the draft is the same answer while it is being written
 
   return (
     <article className="min-w-0">
@@ -435,11 +532,12 @@ function AssistantTurn({ turn, question }: { turn: Turn; question: string }) {
       {showSteps && <StepList turn={turn} />}
       {approval && <ApprovalCard key={approval.approval_id} approval={approval} />}
       {turn.screen && <ScreenView screen={turn.screen} live={turn.status === "running"} />}
-      {turn.text && (
+      {text && (
         <div className={`mt-3 ${turn.status === "error" ? "rounded-lg border border-bad/30 bg-bad-soft px-4 py-3 text-bad" : ""}`}>
-          <Markdown text={turn.text} />
+          <Markdown text={text} />
         </div>
       )}
+      {turn.note && <p className="mt-2 text-[13px] text-ink-3">{turn.note}</p>}
       <AutoDone turn={turn} />
       <Remembered turn={turn} />
       {turn.files && turn.files.length > 0 && <FileButtons files={turn.files} />}
@@ -641,6 +739,7 @@ function Composer(props: {
   onSend: () => void;
   onStop: () => void;
   running: boolean;
+  files: { items: AddedFile[]; hold: boolean; note: string; onAdd: (f: File[]) => void; onRemove: (f: AddedFile) => void; dropping: boolean };
   attach: { sheets: AttachedSheet[]; onAdd: (s: AttachedSheet) => void; onRemove: (id: string) => void };
   permission?: { mode: PermissionMode; onChange: (mode: PermissionMode) => void };
   mode: PermissionMode;
@@ -649,7 +748,16 @@ function Composer(props: {
   starters?: ReactNode;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [voiceError, setVoiceError] = useState("");
+  const { files } = props;
+
+  function pickFiles() {
+    const el = fileInput.current;
+    if (!el) return;
+    el.accept = window.bsmPhone ? "" : ACCEPT; // the Android app's file window can't work with a list of kinds
+    el.click();
+  }
   // Focus the home input on desktop only: on a phone it would pop the keyboard over the greeting.
   useEffect(() => {
     if (props.centered && matchMedia("(min-width: 768px)").matches) ref.current?.focus();
@@ -667,7 +775,14 @@ function Composer(props: {
       {props.starters && <div className="md:hidden">{props.starters}</div>}
       {/* A 1px frame that turns into a slow-moving silk sheen while the box has focus. */}
       <div className="bsm-sheen mx-auto w-full max-w-[860px] rounded-2xl p-px">
-      <div className="rounded-[15px] bg-surface p-2">
+      <div className={`rounded-[15px] bg-surface p-2 ${files.dropping ? "outline-2 outline-dashed outline-accent" : ""}`}>
+      {files.dropping && <p className="px-2 pb-1 text-[13px] text-accent">Drop the file to add it to your question.</p>}
+      <FileChips files={files.items} onRemove={files.onRemove} />
+      {files.note && (
+        <p role="status" className="px-2 pb-1 text-[12.5px] text-attn">
+          {files.note}
+        </p>
+      )}
       <SheetChips sheets={props.attach.sheets} onRemove={props.attach.onRemove} />
       {voiceError && (
         <p role="alert" className="px-2 pb-1 text-[12.5px] text-bad">
@@ -675,7 +790,20 @@ function Composer(props: {
         </p>
       )}
       <div className="flex items-end gap-1.5">
-        <SheetPicker selected={props.attach.sheets} onAdd={props.attach.onAdd} permission={props.permission} />
+        <SheetPicker selected={props.attach.sheets} onAdd={props.attach.onAdd} onFile={pickFiles} permission={props.permission} />
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          aria-label="Add a photo or file"
+          onChange={(e) => {
+            const picked = Array.from(e.target.files ?? []);
+            e.target.value = ""; // so the same file can be picked again
+            if (picked.length) files.onAdd(picked);
+            ref.current?.focus();
+          }}
+        />
         <label htmlFor="composer" className="sr-only">
           Ask a question
         </label>
@@ -685,13 +813,19 @@ function Composer(props: {
           rows={1}
           value={props.value}
           onChange={(e) => props.onChange(e.target.value)}
+          onPaste={(e) => {
+            const pasted = pastedFiles(e.clipboardData);
+            if (pasted.length === 0) return;
+            e.preventDefault();
+            files.onAdd(pasted);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               props.onSend();
             }
           }}
-          placeholder={props.attach.sheets.length ? "Ask about the attached sheets…" : "Ask anything…"}
+          placeholder={files.items.length ? "Ask about the file…" : props.attach.sheets.length ? "Ask about the attached sheets…" : "Ask anything…"}
           className={`max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none placeholder:text-ink-3 md:text-[15px] ${props.centered ? "md:min-h-[64px]" : ""}`}
         />
         <MicButton
@@ -706,7 +840,7 @@ function Composer(props: {
           <button onClick={props.onStop} aria-label="Stop" className="grid size-10 place-items-center rounded-xl bg-ink text-paper hover:bg-ink-2">
             <Square size={14} fill="currentColor" />
           </button>
-        ) : !props.value.trim() ? (
+        ) : !props.value.trim() && files.items.length === 0 ? (
           // Empty box: the send button becomes "voice mode" (talk with the AI), like Claude and ChatGPT.
           <button
             onClick={props.onVoice}
@@ -719,7 +853,7 @@ function Composer(props: {
         ) : (
           <button
             onClick={props.onSend}
-            disabled={!props.value.trim()}
+            disabled={files.hold}
             aria-label="Send"
             className="grid size-10 place-items-center rounded-xl bg-accent text-white transition duration-200 hover:bg-accent-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
           >

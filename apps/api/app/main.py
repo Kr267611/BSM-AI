@@ -13,13 +13,13 @@ from zoneinfo import ZoneInfo
 
 import asyncio
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 import psycopg
 from pydantic import BaseModel
 
-from . import access, access_rules, attached_sheets, auth, catalog, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -319,6 +319,7 @@ class TabIn(BaseModel):  # the tab open beside the Chrome side panel
 
 class ChatIn(BaseModel):
     message: str
+    files: list[str] = []  # ids from POST /api/chat-files; with files the message may be empty
     sheets: list[SheetRef] | None = None  # None = keep the chat's attached sheets; [] = remove them
     conversation_id: str | None = None
     model: str = "auto"
@@ -333,13 +334,18 @@ class ChatIn(BaseModel):
 @app.post("/api/chat")
 async def chat(body: ChatIn, request: Request):
     text = body.message.strip()
-    if not text:
+    if not text and not body.files:
         raise HTTPException(400, "Message is empty")
     person = _person(request)
     email = person.email
-    conv_id, bot_id = store.ensure_conversation(body.conversation_id, text, body.bot, email)
+    try:
+        files = chat_files.find(body.files, email, body.conversation_id)
+    except chat_files.FileError as e:
+        raise HTTPException(e.status, e.message)
+    title = text or files[0]["name"]
+    conv_id, bot_id = store.ensure_conversation(body.conversation_id, title, body.bot, email)
     user_name = orchestrator.clean_name((access.name_of(email) if email else "") or body.user_name)
-    store.add_message(conv_id, "user", text)
+    store.add_message(conv_id, "user", text, {"files": chat_files.bind(files, conv_id)} if files else None)
     if body.sheets is not None:
         attached_sheets.save(conv_id, attached_sheets.clean([s.model_dump() for s in body.sheets]))
     sheets = attached_sheets.load(conv_id)
@@ -347,13 +353,22 @@ async def chat(body: ChatIn, request: Request):
     async def events():
         steps: list[dict] = []
         answer, done, mid = "", {}, ""
-        trace = tracing.Trace("chat", conv_id, email, bot_id, text)
+        draft = ""  # the answer being written: saved only if the person stops it
+        trace = tracing.Trace("chat", conv_id, email, bot_id, title)
+        trace.has_files = bool(chat_files.of_chat(conv_id))
         yield _sse({"type": "conversation", "conversation_id": conv_id, "bot": bot_id})
         try:
             async for ev in orchestrator.run(conv_id, text, body.model, bot_id, user_name, email, sheets=sheets,
                                             tab=body.tab.model_dump() if body.tab else None, person=person,
-                                            auto=body.permission == "auto", voice=body.voice):
+                                            auto=body.permission == "auto", voice=body.voice, files=files):
+                if ev["type"] == "answer_delta":
+                    draft += ev["text"]
+                    yield _sse(ev)
+                    continue
                 trace.see(ev)
+                if ev["type"] in ("route", "step_start") or (ev["type"] == "llm" and ev.get("text")):
+                    # another model starts over, or the words belong to a tool step
+                    draft = ""
                 if ev["type"] == "answer":
                     answer = ev["text"]
                 elif ev["type"] == "done":
@@ -378,6 +393,8 @@ async def chat(body: ChatIn, request: Request):
         finally:
             if answer and not done:
                 mid = store.add_message(conv_id, "assistant", answer, {"steps": steps, "error": True})
+            elif draft and not done:  # Stop, or the page was closed: keep what was written
+                mid = store.add_message(conv_id, "assistant", draft, {"steps": steps, "stopped": True})
             trace.finish(mid)
 
     return StreamingResponse(events(), media_type="text/event-stream",
@@ -386,6 +403,35 @@ async def chat(body: ChatIn, request: Request):
 
 def _sse(ev: dict) -> str:
     return f"data: {json.dumps(ev, default=str, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/chat-files")
+async def add_chat_file(request: Request):
+    """A photo, PDF or Excel file for the next question: form fields `file` and, for a photo, `thumb` (a small picture)."""
+    size = request.headers.get("content-length", "")
+    if not size.isdigit():
+        raise HTTPException(411, "The size of the file is missing.")
+    if int(size) > chat_files.MAX_BYTES + 100_000:  # refused before it is read; the rest is the form around the file
+        raise HTTPException(413, "This file is over 10 MB. Add a smaller one.")
+    async with request.form(max_files=1, max_fields=2, max_part_size=chat_files.MAX_THUMB + 1000) as form:
+        file = form.get("file")
+        if file is None or isinstance(file, str):
+            raise HTTPException(400, "No file received.")
+        data, name, thumb = await file.read(), file.filename or "", str(form.get("thumb") or "")
+    try:
+        return await chat_files.add(_user(request), data, name, thumb)
+    except chat_files.FileError as e:
+        raise HTTPException(e.status, e.message)
+
+
+@app.delete("/api/chat-files/{file_id}")
+def remove_chat_file(file_id: str, request: Request, background: BackgroundTasks):
+    """Takes a file off before it is sent; a sent one goes with its chat."""
+    gone = chat_files.drop_unsent(file_id, _user(request))
+    if not gone:
+        raise HTTPException(404, "File not found")
+    background.add_task(chat_files.erase, gone)
+    return {"ok": True}
 
 
 @app.post("/api/voice/transcribe")
@@ -553,6 +599,7 @@ def conversation(conv_id: str, request: Request):
     msgs = store.messages(conv_id)
     for m in msgs:
         m["meta"] = json.loads(m["meta"] or "{}")
+    chat_files.with_thumbs(msgs, conv_id)
     conv = store.rows("SELECT bot_id FROM conversations WHERE id=%s", (conv_id,))
     return {"id": conv_id, "bot": (conv[0]["bot_id"] if conv else None) or store.DEFAULT_BOT, "messages": msgs,
             "sheets": attached_sheets.load(conv_id)}
@@ -573,8 +620,9 @@ def rename_conversation(conv_id: str, body: ConvPatch, request: Request):
 
 
 @app.delete("/api/conversations/{conv_id}")
-def delete_conversation(conv_id: str, request: Request):
+def delete_conversation(conv_id: str, request: Request, background: BackgroundTasks):
     _own(request, conv_id)
+    background.add_task(chat_files.erase, chat_files.drop_chat(conv_id))
     store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv_id,))
     store.execute("DELETE FROM conversations WHERE id=%s", (conv_id,))
     attached_sheets.forget(conv_id)

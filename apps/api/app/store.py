@@ -70,12 +70,16 @@ CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations (user_email, 
 CREATE TABLE IF NOT EXISTS conversation_sheets (conversation_id TEXT, sheet_id TEXT, name TEXT,
     added_at DOUBLE PRECISION, PRIMARY KEY (conversation_id, sheet_id));
 ALTER TABLE conversation_sheets ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'shared';
+CREATE TABLE IF NOT EXISTS chat_files (id TEXT PRIMARY KEY, user_email TEXT NOT NULL, conversation_id TEXT NOT NULL DEFAULT '',
+    name TEXT, kind TEXT, way TEXT, claude_id TEXT, expires_at DOUBLE PRECISION, thumb TEXT NOT NULL DEFAULT '',
+    created_at DOUBLE PRECISION);
+CREATE INDEX IF NOT EXISTS chat_files_conv_idx ON chat_files (conversation_id);
 """
 
 APP_TABLES = {"conversations", "messages", "usage", "memory", "verified_queries", "artifacts", "reports", "watches",
               "plugins", "settings", "outbox", "feedback", "doc_files", "doc_chunks", "bots", "mcp_servers",
               "skills", "users", "runs", "eval_runs", "files", "sheet_plans", "sheet_changes", "conversation_sheets", "sheets_made",
-              "drive_plans", "drive_changes"}
+              "drive_plans", "drive_changes", "chat_files"}
 
 PLUGINS = [
     ("warehouse", "ERP data", "Purchase orders, invoices and parties from Decent ERP. Read only.", "Data",

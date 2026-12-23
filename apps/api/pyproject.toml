@@ -17,6 +17,7 @@ dependencies = [
     "google-auth>=2.40",
     "requests>=2.32",
     "pypdf>=5.0",
+    "python-multipart>=0.0.20",  # reads files sent as a form (request.form)
     "cryptography>=43",
 ]
 

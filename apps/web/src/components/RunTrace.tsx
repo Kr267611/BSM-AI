@@ -109,7 +109,7 @@ export function StepList({ turn }: { turn: Turn }) {
       {turn.thinkingStep && (
         <li className="flex gap-3">
           <span className="knot running" style={{ ["--knot" as string]: color }} />
-          <span className="-mt-0.5 text-[13px] text-ink-3">Model is thinking…</span>
+          <span className="-mt-0.5 text-[13px] text-ink-3">{turn.draft ? "Writing…" : "Model is thinking…"}</span>
         </li>
       )}
     </ol>

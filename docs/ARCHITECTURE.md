@@ -112,7 +112,8 @@ apps/android/              BSM AI for Android (Kotlin): the chat + the phone as 
 This is the most important flow. Follow it once in the code and the rest of the project makes sense.
 
 1. **Web** (`components/Chat.tsx`, `lib/api.ts`) sends `POST /api/chat` with the message, the chat id, the
-   chosen model (`auto` by default), the bot, attached sheets and, inside the Chrome side panel, the open tab.
+   chosen model (`auto` by default), the bot, attached sheets, the ids of added photos and files (section 4a) and,
+   inside the Chrome side panel, the open tab.
 2. **Login check** (`main.require_login` → `access.for_token`) reads the `Authorization: Bearer` token, loads that
    person's access from the database and refuses the route when `access_rules.py` does not allow it (section 10).
 3. **`main.chat`** saves the user message (`store.add_message`), loads the chat's attached sheets, starts a run
@@ -135,19 +136,37 @@ This is the most important flow. Follow it once in the code and the rest of the 
      and **wait** (up to 15 minutes) for `POST /api/approvals/{id}`; time spent waiting does not count.
      In Permission mode Auto (see rule 1 in section 11) an allowed call emits `auto_approved` and runs at once →
      feed results back → repeat until the model answers without tools.
+   - **Live text**: Claude's words go out as `answer_delta` events while they are written (`llm/live.py`, one piece
+     every 60 ms). The `answer` event at the end has the whole text and is what counts. Other providers answer in one go.
+     The time limit of a call counts from its last sign of life. Text of a stream that ended early is never an answer.
+   - **Stop**: what was written so far is saved (`stopped` in the message's meta) and stays in the model's memory.
    - **Fallback**: if a model times out, errors, refuses or answers empty, the next model in the tier takes
-     over (`hand_over`) and a `route` event says why. During screen control there is no fallback.
+     over (`hand_over`) and a `route` event says why; the page then drops the words of the first one. During screen
+     control there is no fallback.
 5. **Web** draws each event as it arrives: steps, tables, approval cards, screenshots, the answer.
 6. **After the run**, the assistant message is saved with all steps, the run log row is written (tools, time,
    cost, automatic check flags from `checks.py`) and, if configured, sent to Langfuse.
 
 SSE event types: `conversation`, `route`, `step_start`, `llm`, `tool_call`, `tool_result`,
-`approval_required`, `approval_result`, `auto_approved`, `file`, `screen`, `answer`, `done`, `error`.
+`approval_required`, `approval_result`, `auto_approved`, `file`, `screen`, `answer_delta`, `answer`, `done`, `error`.
 
 Conversation memory for the model is kept in `orchestrator.HISTORY` **in server memory**, in a neutral format
 (`llm/base.py`) so a chat can switch models mid-way. The saved `messages` table is what the web app shows. A chat the
 server does not hold (after a restart) is rebuilt from its last 20 saved question and answer texts
-(`orchestrator._restore_history`; tool steps are not kept).
+(`orchestrator._restore_history`; tool steps are not kept, added files are).
+
+### 4a. Photos and files in a question
+
+`POST /api/chat-files` takes one file (`chat_files.py`): checked by its content, then handed to Claude's file store, which
+deletes it after 90 days. Table `chat_files` keeps the owner, the name, Claude's id and a small picture of a photo. The web
+app only knows our own id; every use checks the owner. Photos are made smaller in the browser first (`lib/photo.ts`).
+
+- Photos and PDFs up to 20 pages go to Claude as pictures and documents. Excel, CSV and longer PDFs go into its code
+  container, so totals are calculated by code.
+- A question with files goes to Claude models only (`claude_only` in `router.py`), also when one fails. In later questions
+  other models read just the file's name.
+- Limits: 5 files with a question, 10 MB each. Deleting the chat, or taking a file off before sending, deletes it from
+  Claude's store. Files that were never sent are deleted after a day, when someone adds the next one.
 
 **Personal memory** (`personal_memory.py`, table `user_memory`): each person's own short lines. The AI saves one with
 `memory_save` when the person says "remember …" or states a lasting preference, and removes one with `memory_forget`;
@@ -174,6 +193,7 @@ lines only); nobody else can.
 | | `catalog.py` | Every model: provider, tier, price; tier order; cost in ₹ |
 | | `llm/base.py` | Neutral types: ToolSpec, ToolCall, Usage, LLMResult, Provider |
 | | `llm/anthropic_provider.py` | Claude (main). Prompt caching, adaptive thinking, server-side fallback, Claude's own code execution (Excel/Word/PDF files) and web search/fetch, computer-use toolset for screen control |
+| | `llm/live.py` | Hands out a model's words while they are written; time limits of one call |
 | | `llm/on_demand.py` | Which tools Claude loads only after searching for them, and what the instructions say about them |
 | | `llm/openai_provider.py` | OpenAI, and every OpenAI-compatible API: xAI Grok, Groq, Zhipu GLM, OpenRouter |
 | | `llm/gemini_provider.py` | Gemini |
@@ -186,6 +206,7 @@ lines only); nobody else can.
 | Google Drive | `drive_sync.py` | Every `DRIVE_SYNC_MINUTES` (15): shared-folder docs → search; chosen sheet tabs → `warehouse.sheet_<name>` tables; then department refresh |
 | | `mydrive.py` | Read the signed-in person's own Drive with their own Google access; totals computed in Python |
 | | `attached_sheets.py` | Sheets attached to a chat with the + button; tells the model their tabs and headings |
+| | `chat_files.py` | Photos, PDFs and Excel files added to a question (section 4a) |
 | | `sheet_plan.py` | Turns "set X to Y for these rows" into exact cells; the model never writes a cell address |
 | | `sheet_edit.py` | Sheet edit: preview → approval card (before/after per cell) → apply → read back → log → Undo |
 | | `drive_edit.py` | Same pattern for the person's own Drive files (rename, move, Trash, content); never permanent delete or sharing |
@@ -221,7 +242,7 @@ lines only); nobody else can.
 
 | Group | Tables |
 |---|---|
-| Chats | `conversations`, `messages`, `feedback`, `files` (Claude-made files, downloadable only by that chat's owner), `conversation_sheets` |
+| Chats | `conversations`, `messages`, `feedback`, `files` (Claude-made files, downloadable only by that chat's owner), `conversation_sheets`, `chat_files` (what people added to a question) |
 | People | `users` (Google sign-ins, encrypted refresh tokens) |
 | Money | `usage` (every model call: tokens and ₹) |
 | Agent setup | `bots`, `skills`, `plugins`, `settings`, `memory`, `verified_queries`, `mcp_servers`, `user_memory` |
@@ -266,6 +287,8 @@ text filter takes their place; `/api/health` shows which one is in use (`sql_gua
     `defer_loading`: Claude sees one line per group and loads the tools with its tool search. A new tool is always loaded unless
     its name fits a group there. `CLAUDE_TOOL_SEARCH=0` sends every tool again.
 - Every model call writes tokens and ₹ to `usage` (`catalog.cost_inr`, `USD_INR`=88). The Usage page sums it.
+- An added photo costs about 4,000 tokens and a PDF page about 3,000, once at full price and then from the cache.
+- An answer that was stopped, or broke off, is not in `usage`: its tokens are only known at the end.
 - Limits per question: 15 steps, 10 minutes, ₹60 (PC screen, Chrome and phone screen sessions: 50 steps, 15 minutes,
   ₹150).
   Monthly limit `MONTHLY_BUDGET_INR` (₹16,000) blocks new questions when reached.

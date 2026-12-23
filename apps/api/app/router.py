@@ -86,24 +86,30 @@ async def classify(text: str, conv_id: str | None, chosen: bool = False) -> dict
 SHORT_CHAT = 40
 
 
-def next_model(route: dict, tried: set[str]) -> dict | None:
+def next_model(route: dict, tried: set[str], claude_only: bool = False) -> dict | None:
     """The model to switch to when the current one fails: same tier order as pick_model, skipping tried ones."""
     policy = store.routing_policy()
     tier = policy["complex"] if route.get("complex") else policy.get(route["intent"], "main")
     for t in [tier, "main", "fast", "power"]:
         for mid in catalog.tier_candidates(t):
             m = catalog.find(mid)
-            if available(m) and m["id"] not in tried and m["provider"] != "demo":
+            if available(m) and m["id"] not in tried and m["provider"] != "demo" and _fits(m, claude_only):
                 return m
     return None
 
 
-def pick_model(choice: str, route: dict) -> tuple[dict, str]:
+def _fits(m: dict, claude_only: bool) -> bool:
+    return m["provider"] == "anthropic" or not claude_only
+
+
+def pick_model(choice: str, route: dict, claude_only: bool = False) -> tuple[dict, str]:
+    """claude_only: the question has files, which only Claude models get. Without one the demo model comes back."""
     if choice and choice != "auto":
         m = catalog.find(choice)
-        if available(m):
+        if available(m) and _fits(m, claude_only):
             return m, "your choice"
-        reason_prefix = f"{choice} not available (check its key or switch), so auto: "
+        reason_prefix = (f"files are read by Claude models only, not {m['label']}: " if available(m) else
+                         f"{choice} not available (check its key or switch), so auto: ")
     else:
         reason_prefix = ""
 
@@ -112,7 +118,7 @@ def pick_model(choice: str, route: dict) -> tuple[dict, str]:
     for t in [tier, "main", "fast", "power"]:
         for mid in catalog.tier_candidates(t):
             m = catalog.find(mid)
-            if available(m):
+            if available(m) and _fits(m, claude_only):
                 kind = "hard question" if route.get("complex") else route["intent"]
                 return m, f"{reason_prefix}{kind} → {t} tier"
     return catalog.find("demo"), f"{reason_prefix}no API key set, Demo mode"

@@ -19,6 +19,7 @@ RULES: list[tuple[str, str, str]] = [
     (WRITE, "/api/auth/google/disconnect", "signed_in"),
 
     (WRITE, "/api/chat", "chat:view"),
+    (WRITE, "/api/chat-files*", "chat:view"),  # each person's own files only (checked in the route)
     (ANY, "/api/voice*", "chat:view"),
     (WRITE, "/api/approvals*", "chat:view"),
     (ANY, "/api/conversations*", "chat:view"),

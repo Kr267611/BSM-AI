@@ -7,7 +7,7 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage, content_text
+from .base import LLMError, LLMResult, ToolCall, ToolSpec, Usage, content_text, user_text
 
 
 def _to_gemini(messages: list[dict]) -> list:
@@ -15,7 +15,7 @@ def _to_gemini(messages: list[dict]) -> list:
     for m in messages:
         role = m["role"]
         if role == "user":
-            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=m["content"])]))
+            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=user_text(m))]))
         elif role == "assistant":
             raw = m.get("raw") or {}
             if raw.get("provider") == "gemini" and raw.get("content") is not None:

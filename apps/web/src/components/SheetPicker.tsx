@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, FileSpreadsheet, Plus, Search, X } from "lucide-react";
+import { Check, FileSpreadsheet, Paperclip, Plus, Search, X } from "lucide-react";
 import { api, timeAgo, type AttachedSheet } from "@/lib/api";
 import { MODES, type PermissionMode } from "@/lib/permission";
 
@@ -22,15 +22,18 @@ const SHOW_AT_ONCE = 200; // the rest are a search away
 
 /**
  * The + button in the question box: every Google Sheet in the person's own Drive and the shared folder, newest first.
- * With `permission` (people who may use Auto) it first opens a small menu: add a sheet, or pick the Permission mode.
+ * In the chat it first opens a small menu: add a photo or file (`onFile`), add a sheet, and, for people who may use
+ * Auto, the Permission mode.
  */
 export function SheetPicker({
   selected,
   onAdd,
+  onFile,
   permission,
 }: {
   selected: AttachedSheet[];
   onAdd: (s: AttachedSheet) => void;
+  onFile?: () => void;
   permission?: { mode: PermissionMode; onChange: (mode: PermissionMode) => void };
 }) {
   const [open, setOpen] = useState(false);
@@ -68,10 +71,11 @@ export function SheetPicker({
     const next = !open;
     setOpen(next);
     if (!next) return;
-    if (permission) setView("menu");
+    if (permission || onFile) setView("menu");
     else showSheets();
   }
 
+  const adds = onFile ? "Add a photo, file or sheet" : "Add a sheet from Drive";
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (data?.sheets ?? []).filter((s) =>
     words.every((w) =>
@@ -85,8 +89,8 @@ export function SheetPicker({
       <button
         type="button"
         onClick={toggle}
-        aria-label={permission ? "Add a sheet or change the permission mode" : "Add a sheet from Drive"}
-        title={permission ? `Add a sheet · Permission mode: ${permission.mode === "auto" ? "Auto" : "Ask every time"}` : "Add a sheet from Drive"}
+        aria-label={`${adds}${permission ? ", or change the permission mode" : ""}`}
+        title={permission ? `${adds} · Permission mode: ${permission.mode === "auto" ? "Auto" : "Ask every time"}` : adds}
         aria-expanded={open}
         className={`relative grid size-10 place-items-center rounded-xl text-ink-2 transition hover:bg-line hover:text-ink ${open ? "bg-line text-ink" : ""}`}
       >
@@ -96,25 +100,47 @@ export function SheetPicker({
         )}
       </button>
 
-      {open && view === "menu" && permission && (
+      {open && view === "menu" && (
         <div
           role="menu"
-          aria-label="Add or change the permission mode"
+          aria-label={adds}
           className="absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-2rem))] rounded-xl border border-line bg-surface p-1.5 shadow-[0_8px_24px_rgba(28,31,29,0.10)]"
         >
+          {onFile && (
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus
+              onClick={() => {
+                setOpen(false);
+                onFile();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-paper"
+            >
+              <Paperclip size={17} className="flex-none text-accent" />
+              <span>
+                <span className="block text-[14px] text-ink">Add a photo or file</span>
+                <span className="block text-[12px] text-ink-3">Photo, PDF, Excel or CSV</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
-            autoFocus
+            autoFocus={!onFile}
             onClick={showSheets}
             className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14px] text-ink hover:bg-paper"
           >
             <FileSpreadsheet size={17} className="flex-none text-ok/80" />
             Add a sheet from Drive
           </button>
-          <div className="my-1 border-t border-line" />
-          <p className="px-2 pt-1 pb-0.5 text-[12px] font-medium text-ink-3">Permission mode</p>
-          {MODES.map((m) => {
+          {permission && (
+            <>
+              <div className="my-1 border-t border-line" />
+              <p className="px-2 pt-1 pb-0.5 text-[12px] font-medium text-ink-3">Permission mode</p>
+            </>
+          )}
+          {permission && MODES.map((m) => {
             const on = permission.mode === m.id;
             return (
               <button

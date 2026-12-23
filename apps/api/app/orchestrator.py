@@ -13,14 +13,16 @@ import logging
 import re
 import time
 import uuid
+from contextlib import aclosing
 from datetime import date
 from typing import AsyncIterator
 
-from . import access, attached_sheets, catalog, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, personal_memory, phone_screen, router, sheet_edit, store, tools
+from . import access, attached_sheets, catalog, chat_files, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, personal_memory, phone_screen, router, sheet_edit, store, tools
 from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
                      MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
                      SCREEN_MODEL)
 from .errors import ToolInputError
+from .llm import live
 from .llm.base import CHANGING, LLMError
 from .llm.registry import get_provider
 
@@ -46,6 +48,7 @@ Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 
 CLAUDE_ONLY_REFUSED = "PC work runs only on Claude models. Choose a Claude model in the model picker."
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."  # exact text the API expects
+STOPPED_NOTE = "\n\n[The person pressed Stop here.]"
 ACCESS_ENDED = "Your access to BSM AI has changed, so I stopped here. Please ask your admin."
 NO_SCREEN = "Screen control is not running: run the PC's screen_control tool first (the user approves it)."
 CLAUDE_ONLY_NOTE = ("\n\nOffice PC (company ke computer ki files/kaam) is model pe band hai: wo sirf Claude model pe chalta hai. "
@@ -192,13 +195,17 @@ def _restore_history(conv_id: str) -> list[dict]:
     saved = store.messages(conv_id)
     if saved and saved[-1]["role"] == "user":
         saved = saved[:-1]
+    known = chat_files.of_chat(conv_id)
     out: list[dict] = []
-    for m in saved:
+    for i, m in enumerate(saved):
         text = m["content"] or ""
         if m["role"] == "user":
             if out and out[-1]["role"] == "user":
                 out.pop()  # that question has no saved answer (it crashed): keep the later one
-            out.append({"role": "user", "content": text})
+            # A question that failed comes back without its files: one of them may be why the model refused it.
+            failed = i + 1 < len(saved) and json.loads(saved[i + 1].get("meta") or "{}").get("error")
+            files = [] if failed else chat_files.again(m, known) if known else []
+            out.append({"role": "user", "content": text, **({"files": files} if files else {})})
         elif m["role"] == "assistant" and out and out[-1]["role"] == "user":
             out.append({"role": "assistant", "text": text, "tool_calls": [], "raw": None})
     if out and out[-1]["role"] == "user":
@@ -262,15 +269,16 @@ def _screen_model(current: dict, model_choice: str) -> dict | None:
 async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: str | None = None,
               user_name: str = "", user_email: str = "", sheets: list[dict] | None = None,
               tab: dict | None = None, person: access.Person | None = None,
-              auto: bool = False, voice: bool = False) -> AsyncIterator[dict]:
-    """voice: asked in voice mode, so the answer starts with a few spoken sentences (VOICE_NOTE).
+              auto: bool = False, voice: bool = False, files: list[dict] | None = None) -> AsyncIterator[dict]:
+    """files: photos, PDFs, Excel files added to this question (chat_files.find); only Claude models get them.
+    voice: asked in voice mode, so the answer starts with a few spoken sentences (VOICE_NOTE).
     auto: the person chose Permission mode Auto. A write then skips its card only if they have auto_mode at that
     moment and the tool allows that call (Tool.auto)."""
     phone = phone_screen.new_session()  # filled in when the user approves screen_start on their phone
     phone_screen.SESSION.set(phone)
     try:
         async for ev in _run(conv_id, user_text, model_choice, bot_id, user_name, user_email, sheets, tab, person, auto,
-                             voice):
+                             voice, files):
             yield ev
     finally:
         phone_screen.end(phone)  # however the answer ends, the phone's bar goes away
@@ -278,7 +286,7 @@ async def run(conv_id: str, user_text: str, model_choice: str = "auto", bot_id: 
 
 async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | None, user_name: str, user_email: str,
                sheets: list[dict] | None, tab: dict | None, person: access.Person | None,
-               auto: bool, voice: bool) -> AsyncIterator[dict]:
+               auto: bool, voice: bool, files: list[dict] | None) -> AsyncIterator[dict]:
     if person is not None:
         access.CURRENT.set(person)  # what the tools, the SQL and the prompt allow
     # Tools that read the person's own Drive find out who they are from this.
@@ -299,23 +307,39 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
         yield {"type": "error", "message": f"This month's AI budget (₹{MONTHLY_BUDGET_INR:,.0f}) is used up. Raise the limit on the Usage page."}
         return
 
+    only_claude = {"claude_only": True} if files else {}
+    if files and model_choice != "auto":
+        chosen = catalog.find(model_choice)
+        if router.available(chosen) and chosen["provider"] != "anthropic":  # chosen by hand: never switched silently
+            yield {"type": "error", "message": f"{chosen['label']} can't open photos and files. Choose Auto or a Claude "
+                                               "model and ask again."}
+            return
+
     bot = store.get_bot(bot_id)
     if model_choice == "auto" and bot.get("model") and bot["model"] != "auto":
         model_choice = bot["model"]
     route = await router.classify(user_text, conv_id, chosen=model_choice != "auto")
-    if sheets and route["intent"] == "chat":  # with a sheet attached, even "total batao" is a question about data
+    if conv_id not in HISTORY:  # a restart, or another server: pick the chat up from its saved messages
+        HISTORY[conv_id] = await asyncio.to_thread(_restore_history, conv_id)
+    history = HISTORY[conv_id]
+    # With a sheet or file in the chat, even "total batao" is a question about data.
+    if route["intent"] == "chat" and (sheets or files or any(m.get("files") for m in history)):
         route = {**route, "intent": "data"}
-    model, reason = router.pick_model(model_choice, route)
+    model, reason = router.pick_model(model_choice, route, **only_claude)
+    if files and model["provider"] != "anthropic":
+        yield {"type": "error", "message": "Photos and files are read by Claude models, and none is switched on. Ask an "
+                                           "admin to check the Models page."}
+        return
     total_cost += route.get("cost_inr", 0.0)
     provider = get_provider(model["provider"])
     yield {"type": "route", "intent": route["intent"], "complex": route["complex"], "router": route["by"],
            "model": model["id"], "model_label": model["label"], "provider": model["provider"], "reason": reason,
            "router_seconds": route.get("seconds"), "bot": bot["id"], "bot_name": bot["name"]}
 
-    if conv_id not in HISTORY:  # a restart, or another server: pick the chat up from its saved messages
-        HISTORY[conv_id] = await asyncio.to_thread(_restore_history, conv_id)
-    history = HISTORY[conv_id]
-    history.append({"role": "user", "content": user_text + VOICE_NOTE if voice else user_text})
+    if history and history[-1].get("tool_calls"):
+        history.pop()  # stopped while a tool ran: no model accepts tool calls without their results
+    history.append({"role": "user", "content": user_text + VOICE_NOTE if voice else user_text,
+                    **({"files": files} if files else {})})
     active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
     by_name = {t.spec.name: t for t in active_tools}
     base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools), user_email)
@@ -335,7 +359,7 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     def hand_over(why: str):
         """The next model to try after the current one failed, plus the route event that says so (None if none left)."""
         failed.append(f"{model['label']}: {why}")
-        nxt = router.next_model(route, tried)
+        nxt = router.next_model(route, tried, **only_claude)
         if nxt is None:
             return None, None
         tried.add(nxt["id"])
@@ -388,10 +412,24 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
         # the screen it stays declared; without an approved session in this question every action is refused.
         used_screen = any(c.toolset == "computer" for m in history for c in m.get("tool_calls") or [])
         extra = {"computer": office_pc.toolset(screen)} if on_claude and (on_screen or used_screen) else {}
-        why = ""
+        why, res, draft = "", None, ""
+
+        def ask(on_text):
+            shown = {"on_text": on_text} if getattr(provider, "streams", False) else {}
+            return provider.complete(model["id"], system, history, specs, effort=effort, **extra, **shown)
         try:
-            res = await asyncio.wait_for(provider.complete(model["id"], system, history, specs, effort=effort, **extra),
-                                         timeout=wait)
+            # `wait` counts from the last sign of life, so a long answer that is still being written is not cut off.
+            async with aclosing(live.pieces(ask, wait, max(wait, time_limit - (time.monotonic() - started)))) as parts:
+                async for kind, part in parts:
+                    if kind == "result":
+                        res = part
+                    else:
+                        draft += part
+                        yield {"type": "answer_delta", "text": part}
+        except (asyncio.CancelledError, GeneratorExit):
+            if draft:  # Stop was pressed: the next question may be about these words ("continue")
+                history.append({"role": "assistant", "text": draft + STOPPED_NOTE, "tool_calls": [], "raw": None})
+            raise
         except asyncio.TimeoutError:
             why = f"no answer within {wait:.0f} seconds"
         except LLMError as e:

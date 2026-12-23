@@ -50,6 +50,7 @@ class Trace:
         self._outputs: list = []
         self.done: dict = {}
         self.message_id = ""
+        self.has_files = False  # the chat has photos or files a person added (chat_files.py)
         self._written = False
         self.ended = 0.0
         self._steps: list[dict] = []  # per model call: model, start/end time, tokens, cost (for Langfuse)
@@ -105,7 +106,9 @@ class Trace:
         if self.status not in ("ok",):
             return []
         errors = sum(1 for t in self.tools if t.get("ok") is False)
-        return checks.flags(self.answer, self._outputs, self.question, errors)
+        found = checks.flags(self.answer, self._outputs, self.question, errors)
+        # Numbers read from the person's own photo or file are in no tool result, so that check says nothing here.
+        return [f for f in found if not (self.has_files and f.startswith("numbers_not_in_data"))]
 
     def export(self, flags: list[str] | None = None) -> dict:
         """The run with step and tool times, for langfuse.build_payload."""

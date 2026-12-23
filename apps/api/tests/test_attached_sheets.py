@@ -153,7 +153,7 @@ def test_chat_keeps_its_sheets(client, monkeypatch):
     seen = []
 
     async def fake(conv_id, text, model, bot_id, user_name, email, sheets=None, tab=None, person=None, auto=False,
-                   voice=False):
+                   voice=False, files=None):
         seen.append(sheets)
         yield {"type": "answer", "text": "ok"}
         yield {"type": "done", "steps": 1, "rows_read": 0, "seconds": 0.1, "cost_inr": 0, "models": []}

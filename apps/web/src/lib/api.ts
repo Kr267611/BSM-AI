@@ -209,6 +209,7 @@ export type AgentEvent =
   | { type: "auto_approved"; id: string; tool: string; summary: string; card?: SheetCard | DriveCard | null } // ran without a card (Auto)
   | { type: "file"; step: number; file_id: string; name: string; mime: string }
   | { type: "screen"; step: number; pc?: string; image?: string }
+  | { type: "answer_delta"; text: string } // the next words of the answer; `answer` brings all of it at the end
   | { type: "answer"; text: string }
   | { type: "error"; message: string }
   | { type: "done"; steps: number; rows_read: number; seconds: number; cost_inr: number; input_tokens: number; output_tokens: number; models: string[]; message_id: string };
@@ -329,10 +330,32 @@ async function downloadAuthed(path: string, name: string): Promise<void> {
 /** A Google Sheet attached to a chat with the + button. */
 export type AttachedSheet = { id: string; name: string; source?: "mine" | "shared" };
 
+/** A photo, PDF or Excel file sent with a question; `thumb` is a small picture (data: URL) of a photo. */
+export type ChatFile = { id: string; name: string; kind: "image" | "pdf" | "sheet"; thumb?: string };
+
+/** Adds a file for the next question. Throws with the server's words when it can't be used. */
+export async function uploadChatFile(file: Blob, name: string, thumb: string, signal?: AbortSignal): Promise<ChatFile> {
+  const form = new FormData();
+  form.append("file", file, name);
+  if (thumb) form.append("thumb", thumb);
+  const res = await fetch(`${API_URL}/api/chat-files`, { method: "POST", headers: authHeaders(), body: form, signal, cache: "no-store" });
+  keepFreshToken(res);
+  if (!res.ok) {
+    handleUnauthorized(res);
+    let detail = `Could not add it (${res.status})`;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {}
+    throw new Error(String(detail));
+  }
+  return (await res.json()) as ChatFile;
+}
+
 /** POST /api/chat and read the Server-Sent Events stream. */
 export async function streamChat(
   body: {
     message: string;
+    files?: string[]; // ids from uploadChatFile
     conversation_id?: string | null;
     model: string;
     bot?: string | null;
@@ -353,7 +376,14 @@ export async function streamChat(
   });
   keepFreshToken(res);
   handleUnauthorized(res);
-  if (!res.ok || !res.body) throw new Error(`The server did not respond (${res.status})`);
+  if (!res.ok || !res.body) {
+    let detail = `The server did not respond (${res.status})`;
+    try {
+      const said = (await res.json()).detail;
+      if (typeof said === "string") detail = said;
+    } catch {}
+    throw new Error(detail);
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

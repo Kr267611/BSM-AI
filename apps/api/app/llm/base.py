@@ -3,7 +3,7 @@
 Conversation history is kept in one neutral shape so the agent can switch
 models mid-conversation:
 
-  {"role": "user", "content": "..."}
+  {"role": "user", "content": "...", "files": [{"name", "way", "claude_id", "expires_at"}]}   (files only if there are any)
   {"role": "assistant", "text": "...", "tool_calls": [ToolCall...], "raw": {"provider": ..., "content": ...}}
   {"role": "tool", "results": [{"id": ..., "name": ..., "content": "...", "is_error": False}]}
 
@@ -49,6 +49,15 @@ def content_text(content) -> str:
         elif isinstance(b, dict) and b.get("type") == "image":
             parts.append("[screenshot]")
     return "\n".join(parts)
+
+
+def user_text(m: dict) -> str:
+    """A question as plain text, for models that can't open the files added to it (every model except Claude)."""
+    names = ", ".join(f["name"] for f in m.get("files") or [])
+    if not names:
+        return m["content"]
+    return (f"{m['content']}\n\n[The person attached: {names}. You can't see attached files; only Claude models can. "
+            "If the question needs them, say so and suggest choosing a Claude model.]").strip()
 
 
 @dataclass

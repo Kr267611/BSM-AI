@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentFile, DriveCard, Provider, RunSummary, SheetCard, SheetMade, SqlResult } from "./api";
+import type { AgentEvent, AgentFile, ChatFile, DriveCard, Provider, RunSummary, SheetCard, SheetMade, SqlResult } from "./api";
 
 export type LlmStep = {
   kind: "llm";
@@ -53,6 +53,9 @@ export type Turn = {
   key: string;
   role: "user" | "assistant";
   text: string;
+  draft?: string; // the answer while it is being written; `text` is the finished one
+  note?: string; // under the answer: why it ends early
+  attached?: ChatFile[]; // photos and files the person sent with this question
   status: "running" | "done" | "error";
   route?: Route;
   steps: StepItem[];
@@ -70,14 +73,17 @@ export function newAssistantTurn(key: string): Turn {
 /** One reducer for both live streaming and restoring a saved chat. */
 export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
   switch (ev.type) {
-    case "route":
-      return { ...turn, route: ev };
+    case "route": // also when another model takes over: it starts with a clean page
+      return { ...turn, route: ev, draft: undefined };
     case "step_start":
-      return { ...turn, thinkingStep: ev.step };
+      return { ...turn, thinkingStep: ev.step, draft: undefined };
+    case "answer_delta":
+      return { ...turn, draft: (turn.draft ?? "") + ev.text };
     case "llm":
       return {
         ...turn,
         thinkingStep: undefined,
+        draft: ev.text ? undefined : turn.draft, // words before a tool call move into the steps
         steps: [
           ...turn.steps,
           {
@@ -131,14 +137,30 @@ export function applyEvent(turn: Turn, ev: AgentEvent): Turn {
     case "screen":
       return ev.image ? { ...turn, screen: { image: ev.image, pc: ev.pc ?? "" } } : turn;
     case "answer":
-      return { ...turn, text: ev.text };
+      return { ...turn, text: ev.text, draft: undefined };
     case "error":
-      return { ...turn, text: ev.message, status: "error", thinkingStep: undefined };
+      return { ...turn, text: ev.message, status: "error", thinkingStep: undefined, draft: undefined };
     case "done":
       return { ...turn, summary: ev, status: turn.status === "error" ? "error" : "done", messageId: ev.message_id, thinkingStep: undefined };
     default:
       return turn;
   }
+}
+
+export const STOPPED = "Stopped here.";
+
+/** The answer ends before it is finished: the person pressed Stop, or the connection broke (`problem` says how). */
+export function endTurn(turn: Turn, why: "stopped" | "broken", problem = "The answer stopped midway."): Turn {
+  if (turn.status !== "running") return turn;
+  const text = turn.text || turn.draft || "";
+  const end = { ...turn, thinkingStep: undefined, draft: undefined };
+  if (text) return { ...end, text, status: "done", note: why === "stopped" ? STOPPED : "The connection broke here. Ask again for the full answer." };
+  return why === "stopped" ? { ...end, text: "You stopped it.", status: "done" } : { ...end, text: problem, status: "error" };
+}
+
+/** A question in one line: its words, or the names of its files. */
+export function turnTitle(turn?: Pick<Turn, "text" | "attached">): string {
+  return turn ? turn.text || (turn.attached ?? []).map((f) => f.name).join(", ") : "";
 }
 
 export function lastSqlResult(turn: Turn): SqlResult | null {
