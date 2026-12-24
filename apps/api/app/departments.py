@@ -33,6 +33,8 @@ HEAD_ROWS = 40       # rows read from the top of every tab when looking for a ta
 TABS_PER_CALL = 25   # tabs in one request to Google
 MASTER_KEY = "fms_master"            # the company's system list sheet (settings table)
 MASTER_TAB = "System Details"
+GOOGLE_WAIT = 20      # seconds to wait when Google says BSM AI reads too fast (it allows about 60 reads a minute)
+GOOGLE_TRIES = 4      # how often to wait for one system
 AUTODETECT_PER_SYNC = 10             # new systems whose stages are looked for after each background sync
 
 SCHEMA = """
@@ -725,7 +727,8 @@ async def sync_master() -> dict:
 # ---- finding a system's stages by itself -------------------------------------------------------
 
 _SKIP_TABS = re.compile(r"^(rules?|how to use|how-to|instructions?|master|data|dashboard|summary|mis|score|scoring)\b", re.I)
-AUTODETECT = {"running": False, "done": 0, "total": 0, "found": 0, "failed": 0}
+# step: "find" (looking for stages) or "connect" (connecting the sure ones)
+AUTODETECT = {"running": False, "step": "find", "done": 0, "total": 0, "found": 0, "failed": 0, "connected": 0}
 
 
 _COPY_TABS = re.compile(r"\b(copy|old|backup|archive|blank|sample|test)\b", re.I)
@@ -750,9 +753,10 @@ async def _open(places: list[dict], login: str = "Login of the admin who connect
     raise ValueError("The sheet did not open. " + " ".join(errors))
 
 
-async def open_system(s: dict) -> tuple[dict, list[str]]:
-    """A system's sheet as it can be read now (set up or not) and all its tabs. ValueError when it does not open."""
-    return await _open([s] if s["layout"] else _places(s, master().get("added_by") or s["added_by"] or ""))
+async def open_system(s: dict, admins_drive: bool = True) -> tuple[dict, list[str]]:
+    """A system's sheet as it can be read now (set up or not) and all its tabs. ValueError when it does not open.
+    `admins_drive`: a sheet not set up yet may also be opened with the login of the admin who connected the list."""
+    return await _open([s] if s["layout"] else _places(s, (master().get("added_by") or s["added_by"] or "") if admins_drive else ""))
 
 
 def find_tab(tabs: list[str], want: str) -> str:
@@ -850,16 +854,32 @@ def _looked_at(s: dict) -> bool:
     """BSM AI has looked for this system's stages. Until 2026-12-24 it looked in at most four tabs and kept no "opened":
     a sheet given up then is looked at once more."""
     p = json.loads(s["proposal"]) if s["proposal"] else {}
-    return bool(p) and ("error" not in p or "opened" in p)
+    return bool(p) and ("error" not in p or "opened" in p) and not _too_fast(p)
+
+
+def _too_fast(answer: dict) -> bool:
+    """Google refused because of too many reads a minute: nothing is wrong with the sheet."""
+    return "(429)" in str(answer.get("error") or "")
+
+
+async def _patiently(step, again=None) -> dict:
+    """The answer of a step that reads sheets; when Google says BSM AI reads too fast, wait and do it (or `again`) once more."""
+    out = await step()
+    for _ in range(GOOGLE_TRIES):
+        if not _too_fast(out):
+            break
+        await asyncio.sleep(GOOGLE_WAIT)
+        out = await (again or step)()
+    return out
 
 
 async def autodetect_all(only_new: bool = False, limit: int | None = None) -> dict:
     """Look for the stages of every system that needs setup (only_new: those never looked at)."""
     todo = [s for s in _candidates() if not (only_new and _looked_at(s))][:limit]
-    AUTODETECT.update(running=True, done=0, total=len(todo), found=0, failed=0)
+    AUTODETECT.update(running=True, step="find", done=0, total=len(todo), found=0, failed=0, connected=0)
     try:
         for s in todo:
-            p = await propose(s["id"])
+            p = await _patiently(lambda: propose(s["id"]))
             AUTODETECT["found" if "error" not in p else "failed"] += 1
             AUTODETECT["done"] += 1
     finally:
@@ -872,9 +892,64 @@ async def accept(system_id: str) -> dict:
     s = _system(system_id)
     p = json.loads(s["proposal"]) if s["proposal"] else {}
     if not p.get("layout"):
-        raise ValueError("No stages found for this system yet. Run 'Find stages' first, or set it up manually.")
+        raise ValueError("No stages found for this system yet. Press 'Connect all sheets' first, or set it up manually.")
     return await setup_system(system_id, source=p["source"], spreadsheet_id=s["spreadsheet_id"], tab=p["tab"],
                               layout=p["layout"])
+
+
+def linked_sheets(s: dict) -> list[str]:
+    """The Google Sheets the company list links for a system, in the order of the panel's Links column."""
+    return [i for x in json.loads(s["links"] or "[]") if (i := fms_master.sheet_id(x["url"]))]
+
+
+def to_check(systems: list[dict]) -> dict[str, list[str]]:
+    """What a person should look at before a system is connected, for every system whose stages were found. An empty
+    list: nothing, it can be connected as it is. `systems`: all of them, so that no tab is counted for two."""
+    systems = [s for s in systems if s["status"] == ROLL_OUT]
+    taken = {(s["spreadsheet_id"], s["tab"]): s for s in systems if s["kind"] == "fms" and s["layout"]}
+    out: dict[str, list[str]] = {}
+    for s in systems:
+        p = json.loads(s["proposal"]) if s["proposal"] and not s["layout"] else {}
+        if not p.get("layout"):
+            continue
+        why = []
+        if not p["jobs"]:
+            why.append("no job with a date was found in it")
+        if p["unparsed"] * 100 > p["jobs"]:
+            why.append(f"{p['unparsed']} Plan / Actual cells are not dates")
+        why += [f"{name} has no Actual column" for name in p.get("left_out") or []]
+        if also := [t for t in p.get("also") or [] if not _COPY_TABS.search(t)]:
+            why.append(f"stages are also in the tab {', '.join(also[:5])}")
+        other = taken.setdefault((s["spreadsheet_id"], p["tab"]), s)
+        if other is not s:
+            same = other.get("department_id") == s.get("department_id")
+            why.append(f"this tab is already counted in {other['name'] if same else 'a system of another department'}")
+        out[s["id"]] = why
+    return out
+
+
+async def connect_sure() -> dict:
+    """Connect every system whose stages were found and that leaves nothing to check, like "Looks right" on each."""
+    sure = [sid for sid, why in to_check(db.rows("SELECT * FROM dept_systems ORDER BY added_at")).items() if not why]
+    AUTODETECT.update(running=True, step="connect", done=0, total=len(sure), connected=0, failed=0)
+    try:
+        for sid in sure:
+            try:
+                ok = (await _patiently(lambda: accept(sid), lambda: first_read(sid))).get("ok")
+            except Exception as e:  # noqa: BLE001 - one system must not stop the others
+                log.warning("System %s not connected: %s", sid, e)
+                ok = False
+            AUTODETECT["connected" if ok else "failed"] += 1
+            AUTODETECT["done"] += 1
+    finally:
+        AUTODETECT["running"] = False
+    return {k: AUTODETECT[k] for k in ("total", "connected", "failed")}
+
+
+async def connect_all() -> dict:
+    """Look in every sheet that needs setup, then connect the sure ones: never on an old look."""
+    await autodetect_all()
+    return await connect_sure()
 
 
 # ---- the FMS panel's list -----------------------------------------------------------------
@@ -898,6 +973,7 @@ def panel(only: set[str] | None = None) -> dict:
     checks = last_checks()
     skills = {r["id"] for r in db.rows("SELECT id FROM skills WHERE id LIKE 'sys-%%'")}
     systems = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
+    look = to_check(systems)
     out = []
     for d in (d for d in list_departments() if only is None or d["id"] in only):
         mine = []
@@ -910,7 +986,7 @@ def panel(only: set[str] | None = None) -> dict:
                          "check": checks.get(x["id"]), "pc": x["pc"], "hod": x["hod"], "owner": x["owner"],
                          "links": json.loads(x["links"] or "[]"), "in_sheet": bool(x["in_master"]),
                          "from_sheet": bool(x["from_master"]),
-                         "proposal": _proposal_out(x["proposal"]) if not x["layout"] else None,
+                         "proposal": _proposal_out(x["proposal"], look.get(x["id"])) if not x["layout"] else None,
                          "health": json.loads(x["health"]) if x["health"] else None,
                          "tabs": json.loads(x["tabs"]) if x["tabs"] else None})
         counts = {k: sum(1 for x in mine if x["state"] == k) for k in STATES}
@@ -925,12 +1001,28 @@ def panel(only: set[str] | None = None) -> dict:
             "autodetect": dict(AUTODETECT)}
 
 
-def _proposal_out(raw: str) -> dict | None:
+def _proposal_out(raw: str, look: list[str] | None = None) -> dict | None:
     if not raw:
         return None
     p = json.loads(raw)
-    return {k: p[k] for k in ("error", "opened", "tab", "source", "stages", "jobs", "unparsed", "unread", "tabs", "also",
-                              "left_out", "at") if k in p}
+    return {**{k: p[k] for k in ("error", "opened", "tab", "source", "stages", "jobs", "unparsed", "unread", "tabs", "also",
+                                 "left_out", "at") if k in p}, "to_check": look or []}
+
+
+def _no_numbers(s: dict, look: list[str] | None) -> str:
+    """Why a rolled-out system has no score."""
+    if _state(s) == "sirf_link":
+        if linked_sheets(s):
+            return f"Not scored: its Format in the company list is {s['format'] or 'empty'}."
+        return "It has no Google Sheet, only a link."
+    p = json.loads(s["proposal"]) if s["proposal"] else {}
+    if _too_fast(p):
+        return "Google was busy when BSM AI looked in its sheet. Press 'Connect all sheets' again."
+    if p.get("error"):
+        return "Its sheet does not open for BSM AI." if p.get("opened") is False else "No stages (Plan / Actual) found in its sheet."
+    if not p:
+        return "BSM AI has not looked in its sheet yet."
+    return f"Stages found, but it needs a look: {'; '.join(look)}." if look else "Stages found, ready to connect."
 
 
 # ---- scores ------------------------------------------------------------------------------
@@ -1186,6 +1278,71 @@ def period_scores(dept_ids: list[str], weeks: int = 1, week: str | date | None =
             "systems": rows(inside, lambda j: j.system, "system"),
             "doers": rows([j for j in inside if ds.normal_doer(j.doer)], lambda j: ds.normal_doer(j.doer), "doer"),
             "stages": rows(inside, lambda j: f"{j.system}|{j.stage}", "stage")}
+
+
+def by_system(weeks: int = 1, week: str | date | None = None, only: set[str] | None = None,
+              today: date | None = None) -> dict:
+    """Every connected system side by side (planned, done, score, delay), pooled totals per department and for all, and
+    the rolled-out systems "without" numbers, with the reason. `only`: the departments this person sees (None = all)."""
+    today = today or _today()
+    settings = get_settings()
+    head, start, end = period(weeks, week, today)
+    depts = {d["id"]: d["name"] for d in list_departments() if only is None or d["id"] in only}
+    every = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
+    look = to_check(every)
+    pairs = _stage_pairs(list(depts))
+    by_id: dict[str, list[ds.StageJob]] = {}
+    for _, j in pairs:
+        by_id.setdefault(j.system, []).append(j)
+
+    def line(jobs: list[ds.StageJob]) -> dict:
+        s = fms_weak.side(jobs, start, end, today)
+        return {**s, "grade": _graded(s, settings)}
+
+    systems, without = [], []
+    for s in every:
+        if s["department_id"] not in depts or s["status"] != ROLL_OUT:
+            continue
+        who = {"system_id": s["id"], "system": s["name"], "department_id": s["department_id"], "department": depts[s["department_id"]]}
+        if s["kind"] == "fms" and s["layout"]:
+            systems.append({**who, **line(by_id.get(s["id"], [])), "last_read_at": s["last_read_at"],
+                            "last_error": s["last_error"], "unparsed": s["unparsed"]})
+        else:
+            without.append({**who, "why": _no_numbers(s, look.get(s["id"]))})
+
+    def total(jobs: list[ds.StageJob], rows: list[dict]) -> dict:
+        worst = max((r for r in rows if r["worst"]), key=lambda r: r["worst"]["days"], default=None)
+        return {**line(jobs), "worst": worst and {**worst["worst"], **{k: worst[k] for k in ("system", "system_id", "department_id")}}}
+
+    return {"week": head.isoformat(), "weeks": weeks, "start": start.isoformat(), "end": end.isoformat(),
+            "today": today.isoformat(), "total": total([j for _, j in pairs], systems),
+            "departments": [{"id": d, "name": n, "total": total([j for dd, j in pairs if dd == d],
+                                                               [r for r in systems if r["department_id"] == d])}
+                            for d, n in depts.items()],
+            "systems": sorted(systems, key=lambda r: (r["score_pct"] is None, r["score_pct"] or 0, -r["planned"])),
+            "without": without}
+
+
+def by_doer(weeks: int = 4, week: str | date | None = None, only: set[str] | None = None, today: date | None = None) -> dict:
+    """Every doer in one list, best score first (fms_weak.by_doer), with names. `only`: the departments this person sees."""
+    today = today or _today()
+    settings = get_settings()
+    head, start, end = period(weeks, week, today)
+    depts = {d["id"]: d["name"] for d in list_departments() if only is None or d["id"] in only}
+    names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
+    out = fms_weak.by_doer(_stage_pairs(list(depts)), start, end, today)
+
+    def system(row: dict | None) -> dict | None:
+        return row and {**row, "system_id": row["system"], "system": names.get(row["system"], "")}
+
+    def named(row: dict) -> dict:
+        return {**row, "department_id": row["department"], "department": depts[row["department"]], "grade": _graded(row, settings),
+                "worst": system(row["worst"]), "systems": [{**system(s), "grade": _graded(s, settings)} for s in row["systems"]]}
+
+    return {"week": head.isoformat(), "weeks": weeks, "start": start.isoformat(), "end": end.isoformat(),
+            "today": today.isoformat(), "min_jobs": fms_weak.MIN_JOBS,
+            "departments": [{"id": d, "name": n} for d, n in depts.items()],
+            "doers": [named(r) for r in out["doers"]], "few": [named(r) for r in out["few"]], "no_name": out["no_name"]}
 
 
 def weak_spots(weeks: int = 4, week: str | None = None, only: set[str] | None = None, today: date | None = None,

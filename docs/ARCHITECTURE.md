@@ -215,7 +215,7 @@ lines only); nobody else can.
 | | `dept_score.py` | MIS score maths, pure (section 8) |
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
-| | `fms_weak.py` | Weak spots maths, pure: weakest systems, stages and doers over a period |
+| | `fms_weak.py` | Weak spots, System-wise and Doer-wise maths, pure: weakest systems, stages and doers over a period; delay in days |
 | | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
 | | `fms_lock.py` | Locked weeks: a week's scores saved once after it ends (`dept_locked_scores`) |
 | | `fms_doers.py` | Doer list (WhatsApp number, login email, HOD) and My score (a person's own jobs by their login email) |
@@ -315,7 +315,7 @@ Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
 This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
 `skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
 
-**FMS panel** (`/fms`, people with the FMS module, only their departments), eight tabs:
+**FMS panel** (`/fms`, people with the FMS module, only their departments), ten tabs:
 
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
@@ -329,11 +329,23 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   12 March in another. Only dates typed as text are read from their look: day first, or month first when the Plan and
   Actual cells show that (`fms_layout.month_first`). Cells that hold something else are counted (`unparsed`) and a few
   are named in the setup (`unread`), because their jobs are missing from the score.
+- **Connect all sheets** (`POST /api/fms/connect-all`, people who edit every department): looks in every sheet that needs
+  setup, then connects those with nothing left to check (`departments.to_check`: no dated jobs, more than 1 in 100
+  cells not a date, a stage without Actual, stages in a second tab, or a tab already counted for another system). The
+  others keep their reason in the list. The background sync only looks; it never connects a system by itself.
+- **Not scored** (Format is not FMS or Checklist): the list's Google Sheets stay links. "Score it too" sets one up by hand.
 - **Per-system skill**: on setup, `fms_skill.draft` writes the system's work method (stages, doers, columns,
   score rule) into a skill `sys-<system id>`. Admins can edit it; an edited skill is never overwritten unless
   they press "Redraft from sheet". The chat lists these skills briefly and reads one before answering
   about that system.
 - **Score**: weekly department scores, trend, latest jobs.
+- **System-wise** (`?tab=bysystem`, `GET /api/fms/by-system?weeks=1|4|8`, `fms_weak.side`): one row per connected system
+  with planned, done, late, pending, score, late now, average delay (days, over the period's jobs behind their plan) and
+  the open job waiting longest (any week); pooled totals per department and for all; and `without`, every rolled-out
+  system that has no numbers, with the reason.
+- **Doer-wise** (`?tab=bydoer`, `GET /api/fms/by-doer?weeks=1|4|8`, `fms_weak.by_doer`): every doer (a name inside one
+  department) in one list, best score first, with the same columns and the score in each of their systems. Doers with fewer
+  than 5 planned jobs are not ranked: they are listed apart (`few`), and jobs without a doer name are counted (`no_name`).
 - **Weak spots** (`?tab=weak`, `GET /api/fms/weak-spots?weeks=1|4|8`): over the last 1, 4 or 8 full weeks, the systems
   lowest score first (with late-now count and weakest stage), each doer in each system, and each department's doers
   with their score per system. All counts are pooled over the period and computed on request from
@@ -341,9 +353,10 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   opens its jobs (`/api/departments/{id}/jobs` takes `weeks` and `stage`).
 - **Ask FMS** (`?tab=ask`, people with Chat too): the FMS Bot's chat inside the panel (`<Chat bot="fms" />`, the URL
   does not change). Its tools (`fms_chat.py`, in `tools.FMS_TOOLS`) give the panel's own numbers for the person's
-  departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, or the jobs),
+  departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, every system or every doer side by side, or the jobs),
   `fms_weak_spots` (weakest and best doers department-wise, or the weak doers of one `system`), `fms_scoring` (formula, settings, a system's skill),
-  `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending: the list of tabs with headings, rows,
+  `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending or when it is not scored; `sheet` picks
+  one of several linked sheets, which open with the admin's login only for people who see every department: the list of tabs with headings, rows,
   search, and exact totals per value; it adds up on the server, not in the model), `fms_sheet_rows` (live cells with
   their formulas, of any tab) and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
   about every tab, and the sheet is read with the shared folder's account or the login of the admin who connected it, so

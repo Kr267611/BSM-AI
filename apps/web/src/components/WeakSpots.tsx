@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { ErrorNote, Section, inputCls } from "@/components/Page";
 import { GradeChip, JobsPanel, day, errText, pct, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
+import { PeriodPicker } from "@/components/PeriodPicker";
 import { api } from "@/lib/api";
-import { PERIODS, periodName } from "@/lib/weakSpots";
 
 // ---- types (as GET /api/fms/weak-spots sends them) --------------------------------------
 
@@ -48,17 +48,7 @@ export default function WeakSpots() {
           Where FMS work falls behind: the systems, stages and doers with the lowest score, lowest first. Same formula as
           the Score tab, with every job in the period counted together.
         </p>
-        <div className="flex items-center gap-2">
-          <div role="radiogroup" aria-label="Period" className="flex rounded-lg border border-line-strong bg-surface p-0.5">
-            {PERIODS.map((w) => (
-              <button key={w} role="radio" aria-checked={weeks === w} onClick={() => setWeeks(w)}
-                className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${weeks === w ? "bg-paper text-ink shadow-sm" : "text-ink-3 hover:text-ink"}`}>
-                {periodName(w)}
-              </button>
-            ))}
-          </div>
-          {period && <span className="text-[13px] tabular-nums text-ink-3">{period}</span>}
-        </div>
+        <PeriodPicker weeks={weeks} onChange={setWeeks} range={period} />
       </div>
       {error && <ErrorNote text={error} />}
       {data && (

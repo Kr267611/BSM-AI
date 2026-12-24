@@ -1122,6 +1122,18 @@ def fms_weak_spots(request: Request, weeks: int = 4, week: str = ""):
     return _dept_call(departments.weak_spots, weeks, week or None, _only(request))
 
 
+@app.get("/api/fms/by-system")
+def fms_by_system(request: Request, weeks: int = 1, week: str = ""):
+    """Every system side by side: planned, done, score, delay; and those without numbers. Own departments only."""
+    return _dept_call(departments.by_system, weeks, week or None, _only(request))
+
+
+@app.get("/api/fms/by-doer")
+def fms_by_doer(request: Request, weeks: int = 4, week: str = ""):
+    """Every doer in one list, best score first; those with too few jobs to rank apart. Own departments only."""
+    return _dept_call(departments.by_doer, weeks, week or None, _only(request))
+
+
 # ---- FMS follow-up: doer list, reminders, Monday report, My score ------------------------------
 
 class FmsImportIn(BaseModel):
@@ -1276,13 +1288,14 @@ async def fms_master_sync(request: Request):
     return await departments.sync_master()
 
 
-@app.post("/api/fms/autodetect")
-async def fms_autodetect(request: Request):
-    """Start looking for the stages of every system that needs setup; the panel polls GET /api/fms for progress."""
+@app.post("/api/fms/connect-all")
+async def fms_connect_all(request: Request):
+    """Start looking for the stages of every system that needs setup, then connect those that leave nothing to check;
+    the panel polls GET /api/fms for progress."""
     _all_departments(request)
     if not departments.AUTODETECT["running"]:
-        departments.AUTODETECT.update(running=True, done=0, total=0, found=0, failed=0)
-        task = asyncio.create_task(departments.autodetect_all())
+        departments.AUTODETECT.update(running=True, step="find", done=0, total=0, found=0, failed=0, connected=0)
+        task = asyncio.create_task(departments.connect_all())
         BACKGROUND.add(task)
         task.add_done_callback(BACKGROUND.discard)
     return dict(departments.AUTODETECT)

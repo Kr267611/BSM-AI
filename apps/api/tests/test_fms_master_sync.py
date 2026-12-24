@@ -99,7 +99,7 @@ def systems(api):
 
 def test_non_admin_gets_403(env):
     for method, url in [("put", "/api/fms/master"), ("post", "/api/fms/master/sync"),
-                        ("post", "/api/fms/autodetect"), ("post", "/api/fms/systems/x/accept")]:
+                        ("post", "/api/fms/connect-all"), ("post", "/api/fms/systems/x/accept")]:
         assert getattr(env, method)(url, json={}, headers=H(USER)).status_code == 403, url
 
 

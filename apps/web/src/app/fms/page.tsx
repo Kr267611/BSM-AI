@@ -8,11 +8,14 @@ import { ErrorNote, Page, Section, btnGhost, btnPrimary, inputCls } from "@/comp
 import { can, seesAllDepartments, useMe, type Me } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import DepartmentScore, { JobsPanel, SystemForm, errText, sheetId, type JobFilter } from "@/components/DepartmentScore";
+import ByDoer from "@/components/ByDoer";
+import BySystem from "@/components/BySystem";
 import WeakSpots from "@/components/WeakSpots";
 import FmsReminders from "@/components/FmsReminders";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
+import { isSheet, sheetNote } from "@/lib/bySystem";
 import { notFound, unreadNote } from "@/lib/fmsSetup";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
@@ -24,7 +27,7 @@ type System = {
   source: string; spreadsheet_id: string; last_read_at: number | null; last_error: string; skill_id: string | null;
   check: LastCheck | null; pc: string; hod: string; owner: string; links: { kind: string; url: string }[];
   in_sheet: boolean; from_sheet: boolean; tabs: string[] | null;
-  proposal: { error?: string; opened?: boolean; also?: string[]; left_out?: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; unread?: { cell: string; text: string }[]; tabs?: string[];
+  proposal: { error?: string; opened?: boolean; to_check: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; unread?: { cell: string; text: string }[]; tabs?: string[];
     stages?: { name: string; doer: string; doer_col: number | null }[] } | null;
   health: { check_status: number; duplicate: number; rows: number; unparsed: number } | null;
 };
@@ -49,6 +52,10 @@ const COUNT_COLS: { key: keyof Counts; label: string }[] = [
   { key: "planned", label: "Planned" }, { key: "actual", label: "Actual" }, { key: "late", label: "Late" },
   { key: "on_time", label: "On time" }, { key: "pending", label: "Pending" },
 ];
+
+function stateText(s: System) {
+  return s.state === "sirf_link" && s.links.some(isSheet) ? "Not scored" : STATE_TEXT[s.state];
+}
 
 function day(iso: string) {
   const [y, m, d] = iso.split("-");
@@ -89,6 +96,8 @@ function FmsPanel() {
             ))}
           </div>
           {tab === "systems" && <SystemsTab />}
+          {tab === "bysystem" && <BySystem />}
+          {tab === "bydoer" && <ByDoer />}
           {tab === "score" && <DepartmentScore />}
           {tab === "weak" && <WeakSpots />}
           {tab === "reminders" && <FmsReminders onDoers={() => router.replace("/fms?tab=doers")} />}
@@ -110,7 +119,7 @@ type Master = {
   spreadsheet_id: string; tab: string; source: string; last_sync_at: number | null; last_error: string; total?: number;
   skipped?: { row: number; name: string; reason: string }[];
 };
-type Auto = { running: boolean; done: number; total: number; found: number; failed: number };
+type Auto = { running: boolean; step: "find" | "connect"; done: number; total: number; found: number; failed: number; connected: number };
 type Panel = { departments: Dept[]; summary: SummaryRow[]; master: Master | null; autodetect: Auto };
 
 const GROUPS: { id: Group; label: string }[] = [
@@ -173,7 +182,8 @@ function SystemsTab() {
   const formats = [...new Set(all.map((s) => s.format).filter(Boolean))].sort();
   const pcs = [...new Set(all.map((s) => s.pc).filter(Boolean))].sort();
   const needSetup = all.filter((s) => s.state === "setup_baaki").length;
-  const ready = all.filter((s) => s.state === "setup_baaki" && s.proposal && !s.proposal.error).length;
+  const found = all.filter((s) => s.state === "setup_baaki" && s.proposal && !s.proposal.error);
+  const ready = found.filter((s) => s.proposal!.to_check.length === 0).length;
   const needle = q.trim().toLowerCase();
   const shown = (s: System) =>
     (!needle || [s.name, s.pc, s.hod, s.owner].some((v) => v.toLowerCase().includes(needle))) &&
@@ -198,22 +208,31 @@ function SystemsTab() {
           {running ? (
             <p className="text-ink-2">
               <RefreshCw size={13} className="mr-1.5 inline animate-spin" />
-              Opening sheets to find their stages: {data.autodetect.done}/{data.autodetect.total}
-              {" "}({data.autodetect.found} found, {data.autodetect.failed} not found)
+              {data.autodetect.step === "connect"
+                ? `Connecting the clear ones: ${data.autodetect.done}/${data.autodetect.total}`
+                : `Opening sheets to find their stages: ${data.autodetect.done}/${data.autodetect.total} (${data.autodetect.found} found, ${data.autodetect.failed} not found)`}
             </p>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-ink-2">
-                {needSetup} {needSetup === 1 ? "system needs" : "systems need"} setup{ready > 0 && <>; stages found for <b className="text-ok">{ready}</b>: just click &quot;Looks right&quot;</>}.
+                {data.autodetect.connected > 0 && <b className="text-ok">{data.autodetect.connected} connected now. </b>}
+                {needSetup} {needSetup === 1 ? "system needs" : "systems need"} setup{found.length > 0 && <>: {ready} ready to connect, {found.length - ready} to look at first</>}.
               </span>
               {companyWide && needSetup > 0 && (
-                <button className={btnGhost} disabled={!!busy} onClick={() => act("auto", () => post("/api/fms/autodetect"))}>
-                  Find stages for all FMS
+                <button className={btnPrimary} disabled={!!busy} onClick={() => act("connect", () => post("/api/fms/connect-all"))}>
+                  Connect all sheets
                 </button>
               )}
               {companyWide && <button className={btnGhost} disabled={!!busy} onClick={() => act("refresh", () => post("/api/departments/refresh"))}>
                 <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy === "refresh" ? "animate-spin" : ""} /> Update scores now</span>
               </button>}
+              {companyWide && needSetup > 0 && (
+                <p className="w-full text-[12.5px] text-ink-3">
+                  Connect all sheets opens each one and connects it if nothing is unclear: its dates can be read, only one tab
+                  has stages, and that tab is not counted twice. The others stay in this list with the reason. Nothing is
+                  written to the sheets.
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -288,10 +307,11 @@ function SystemsTab() {
                       <td className="px-2 py-1.5"><Links system={s} /></td>
                       <td className="px-2 py-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ${STATE_CLS[s.state]}`}>{STATE_TEXT[s.state]}</span>
+                          <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ${STATE_CLS[s.state]}`}>{stateText(s)}</span>
                           {s.state === "setup_baaki" && s.proposal && !s.proposal.error && (
-                            <button className="whitespace-nowrap text-[12.5px] text-accent hover:underline" onClick={() => setOpen({ dept: d, system: s })}>
-                              {s.proposal.stages?.length} stages found · review
+                            <button className="whitespace-nowrap text-[12.5px] text-accent hover:underline" title={s.proposal.to_check.join("; ")}
+                              onClick={() => setOpen({ dept: d, system: s })}>
+                              {s.proposal.stages?.length} {s.proposal.stages?.length === 1 ? "stage" : "stages"} found · {s.proposal.to_check.length ? "needs a look" : "ready to connect"}
                             </button>
                           )}
                           {s.state === "setup_baaki" && s.proposal?.error && (
@@ -525,6 +545,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
   const edit = can(me, "fms", "edit");
   const [setting, setSetting] = useState((system.state === "setup_baaki" && !system.proposal) || system.state === "layout_badla");
   const sheetBased = Boolean(system.spreadsheet_id);
+  const linked = system.links.find(isSheet);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -555,7 +576,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
         {system.last_error && <div className="mt-3"><ErrorNote text={system.last_error} /></div>}
         {!system.in_sheet && <p className="mt-3 text-[13px] text-attn">This system is no longer in the company system list. It has not been removed here.</p>}
 
-        <Section title="Setup" note={sheetBased ? "Which tab, which stages, which doer. Once confirmed, the score and the skill are built." : "This system is not a Google Sheet, so only its link is kept."}>
+        <Section title="Setup" note={sheetBased ? "Which tab, which stages, which doer. Once confirmed, the score and the skill are built." : sheetNote(system.format, system.links)}>
           {edit && sheetBased && !setting && system.state === "setup_baaki" && system.proposal && (
             <Proposal system={system} onDone={() => { onChanged(); onClose(); }} onManual={() => setSetting(true)} />
           )}
@@ -565,13 +586,16 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
               {edit && <button className={btnGhost} onClick={() => setSetting(true)}>{system.state === "juda" ? "Confirm again" : "Set up"}</button>}
             </div>
           )}
-          {edit && sheetBased && setting && (
+          {edit && setting && (
             <SystemForm deptId={dept.id}
-              setup={{ id: system.id, name: system.name, spreadsheet_id: system.spreadsheet_id, source: system.source, tab: system.tab || system.proposal?.tab || "" }}
+              setup={{ id: system.id, name: system.name, spreadsheet_id: system.spreadsheet_id || sheetId(linked?.url ?? ""), source: system.source, tab: system.tab || system.proposal?.tab || "" }}
               onDone={() => { setSetting(false); onChanged(); onClose(); }} onCancel={() => setSetting(false)} />
           )}
-          {!sheetBased && system.link && (
-            <a className="text-[14px] text-accent hover:underline" href={system.link} target="_blank" rel="noreferrer">Open link</a>
+          {!sheetBased && !setting && (
+            <div className="flex flex-wrap items-center gap-3">
+              {edit && linked && system.state === "sirf_link" && <button className={btnGhost} onClick={() => setSetting(true)}>Score it too</button>}
+              {system.link && <a className="text-[14px] text-accent hover:underline" href={system.link} target="_blank" rel="noreferrer">Open link</a>}
+            </div>
           )}
         </Section>
 
@@ -579,7 +603,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
 
         {system.skill_id && <SkillBox id={system.skill_id} systemId={system.id} />}
 
-        <Section title="Last accuracy check">
+        {(sheetBased || system.check) && <Section title="Last accuracy check">
           {system.check ? (
             <p className={`text-[14px] ${system.check.match ? "text-ok" : "text-bad"}`}>
               {system.check.match ? "✓ Matches the sheet" : "✗ Differs from the sheet"}: {system.check.doer}, {day(system.check.date_from)} to {day(system.check.date_to)},
@@ -588,7 +612,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
           ) : (
             <p className="text-[14px] text-ink-2">Not checked yet.{mayRunCompanyWide(me) && <> Run one from the <Link className="text-accent hover:underline" href="/fms?tab=check">Accuracy check</Link> tab.</>}</p>
           )}
-        </Section>
+        </Section>}
       </div>
     </div>
   );
@@ -635,8 +659,9 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
           <li key={i}>{st.name} <span className="text-ink-3">— doer: {st.doer_col != null ? "from the sheet's Doer column" : st.doer || "?"}</span></li>
         ))}
       </ol>
-      {!!p.left_out?.length && <p className="mt-2 text-[13px] text-attn">Left out, because it has no Actual column: {p.left_out.join(", ")}.</p>}
-      {!!p.also?.length && <p className="mt-2 text-[13px] text-attn">Stages are also in: {p.also.join(", ")}. To use another tab, press Edit manually.</p>}
+      {p.to_check.length > 0 && (
+        <p className="mt-2 text-[13px] text-attn">Look at this first: {p.to_check.join("; ")}. To change the tab or the stages, press Edit manually.</p>
+      )}
       {p.tabs && <p className="mt-2 text-[12.5px] text-ink-3">Tabs: {p.tabs.join(", ")}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className={btnPrimary} disabled={busy} onClick={() => run(`/api/fms/systems/${system.id}/accept`)}>

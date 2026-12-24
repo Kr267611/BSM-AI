@@ -5,7 +5,7 @@ export type JobQuery = {
   dept: string; system?: string; doer?: string; stage?: string; week?: string; weeks?: number; late?: boolean;
 };
 
-/** The periods the Weak spots tab offers, in weeks. */
+/** The periods the System-wise, Doer-wise and Weak spots tabs offer, in weeks. */
 export const PERIODS = [1, 4, 8] as const;
 
 export function periodName(weeks: number) {

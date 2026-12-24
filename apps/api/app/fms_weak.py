@@ -72,3 +72,55 @@ def breakdown(jobs: Iterable[tuple[str, StageJob]], start: date, end: date, toda
 
     return {"systems": sorted(systems, key=_order), "system_doers": sorted(system_doers, key=_order),
             "doers": sorted(doers, key=_order), "few": sum(1 for s in pairs.values() if s["planned"] < min_jobs)}
+
+
+def side(jobs: Iterable[StageJob], start: date, end: date, today: date) -> dict:
+    """One line of the System-wise tab, for one system or all of them together: the score of the jobs planned in the
+    period, and their delay.
+
+    delayed / avg_delay: the period's jobs behind their plan (done late, or open after the Plan date) and their average
+                         delay in days; jobs on time are not in it
+    late_now / worst:    open jobs planned before today, whatever their week, and the one waiting longest
+    """
+    every = list(jobs)
+    behind = [((j.actual or today) - j.plan).days for j in every if start <= j.plan <= end and (j.actual or today) > j.plan]
+    late = ds.late_now(every, today)
+    worst = min(late, key=lambda j: (j.plan, j.row_no), default=None)
+    return {**ds.score_range(every, start, end), "delayed": len(behind),
+            "avg_delay": round(sum(behind) / len(behind), 1) if behind else None, "late_now": len(late),
+            "worst": worst and {"stage": worst.stage, "doer": worst.doer, "row_no": worst.row_no, "row_key": worst.row_key,
+                                "plan": worst.plan.isoformat(), "days": (today - worst.plan).days}}
+
+
+def _longest_wait(rows: list[dict]) -> dict | None:
+    """The "worst" of the row whose open job waits longest, with that row's system."""
+    row = max((r for r in rows if r["worst"]), key=lambda r: r["worst"]["days"], default=None)
+    return row and {**row["worst"], "system": row["system"]}
+
+
+def by_doer(jobs: Iterable[tuple[str, StageJob]], start: date, end: date, today: date, min_jobs: int = MIN_JOBS) -> dict:
+    """Every doer (a name inside one department) in one list. `jobs`: (department id, stage-job) pairs.
+
+    doers:   those with at least min_jobs planned in the period, best score first, more jobs first on the same score; each
+             a `side` line with "systems", the same line per system, weakest first
+    few:     the others with a job in the period or an old one still open; too little work to be ranked
+    no_name: department id -> jobs of the period without a doer name; they count for their system only
+    """
+    ranked, few, no_name = [], [], {}
+    for (d, who), group in _groups(list(jobs), lambda d, j: (d, ds.normal_doer(j.doer))).items():
+        inside = [j for j in group if start <= j.plan <= end]
+        if not who:
+            if inside:
+                no_name[d] = len(inside)
+            continue
+        line = side(group, start, end, today)
+        if not line["planned"] and not line["late_now"]:
+            continue
+        systems = [{"system": sid, **side(g, start, end, today)}
+                   for (sid,), g in _groups([(d, j) for j in group], lambda _, j: (j.system,)).items()]
+        systems = sorted((s for s in systems if s["planned"] or s["late_now"]),
+                         key=lambda s: (s["score_pct"] is None, s["score_pct"] or 0, -s["planned"]))
+        row = {"department": d, "doer": (inside or group)[0].doer.strip(), **line, "worst": _longest_wait(systems), "systems": systems}
+        (ranked if line["planned"] >= min_jobs else few).append(row)
+    return {"doers": sorted(ranked, key=lambda r: (-r["score_pct"], -r["planned"], r["doer"])),
+            "few": sorted(few, key=lambda r: (-r["planned"], -r["late_now"], r["doer"])), "no_name": no_name}

@@ -43,6 +43,12 @@ def _column(label: str) -> str | None:
     return None
 
 
+def sheet_id(url: str) -> str:
+    """The Google Sheet a link points to; "" for any other link."""
+    m = _SHEET_ID.search(url)
+    return m[1] if m else ""
+
+
 def link_kind(url: str) -> str:
     u = url.lower()
     if "/spreadsheets/" in u:
@@ -123,7 +129,7 @@ def read(grid: list[list[dict]]) -> dict:
                     urls.append(u)
         links = [{"kind": link_kind(u), "url": u} for u in urls]
         fmt = get("format")
-        sheet = next((m[1] for u in urls if (m := _SHEET_ID.search(u))), "") if is_sheet_format(fmt) else ""
+        sheet = next((i for u in urls if (i := sheet_id(u))), "") if is_sheet_format(fmt) else ""
         systems.append({"row": r + 1, "name": name, "department": dept, "status": status_text(get("status")),
                         "format": fmt, "pc": get("pc"), "hod": get("hod"), "owner": get("owner"),
                         "links": links, "spreadsheet_id": sheet})

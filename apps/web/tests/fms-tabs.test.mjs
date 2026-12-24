@@ -7,10 +7,10 @@ const ids = (o) => fmsTabs(o).map((t) => t.id);
 
 test("each tab only for those who can use it", () => {
   assert.deepEqual(ids({ chat: true, edit: true, companyWide: true }),
-    ["systems", "score", "weak", "reminders", "doers", "report", "ask", "check"]);
+    ["systems", "bysystem", "bydoer", "score", "weak", "reminders", "doers", "report", "ask", "check"]);
   assert.deepEqual(ids({ chat: true, edit: true, companyWide: false }),
-    ["systems", "score", "weak", "reminders", "doers", "report", "ask"]);
-  assert.deepEqual(ids({ chat: true, edit: false, companyWide: false }), ["systems", "score", "weak", "report", "ask"]);
-  assert.deepEqual(ids({ chat: false, edit: false, companyWide: false }), ["systems", "score", "weak", "report"]);
+    ["systems", "bysystem", "bydoer", "score", "weak", "reminders", "doers", "report", "ask"]);
+  assert.deepEqual(ids({ chat: true, edit: false, companyWide: false }), ["systems", "bysystem", "bydoer", "score", "weak", "report", "ask"]);
+  assert.deepEqual(ids({ chat: false, edit: false, companyWide: false }), ["systems", "bysystem", "bydoer", "score", "weak", "report"]);
   assert.equal(fmsTabs({ chat: true, edit: false, companyWide: false }).find((t) => t.id === "ask").label, "Ask FMS");
 });

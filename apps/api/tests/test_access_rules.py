@@ -147,7 +147,7 @@ def test_fms_company_wide_needs_all_departments(client, who, two):
     calls = [("POST", "/api/departments", {"name": "x"}), ("PUT", "/api/departments/settings", {"week_start": 0, "yellow": -10, "red": -25}),
              ("POST", "/api/departments/refresh", None), ("DELETE", f"/api/departments/{two[0]['dept']}", None),
              ("POST", "/api/fms/import", {"text": "x"}), ("PUT", "/api/fms/master", {}), ("POST", "/api/fms/master/sync", None),
-             ("POST", "/api/fms/autodetect", None), ("POST", "/api/fms/check", {"sheet_id": "x"})]
+             ("POST", "/api/fms/connect-all", None), ("POST", "/api/fms/check", {"sheet_id": "x"})]
     H = who({"fms": "edit"}, [two[0]["dept"]])
     for method, path, body in calls:
         assert client.request(method, path, json=body, headers=H).status_code == 403, path
