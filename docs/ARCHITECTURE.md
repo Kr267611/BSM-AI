@@ -211,7 +211,9 @@ lines only); nobody else can.
 | | `sheet_edit.py` | Sheet edit: preview → approval card (before/after per cell) → apply → read back → log → Undo |
 | | `drive_edit.py` | Same pattern for the person's own Drive files (rename, move, Trash, content); never permanent delete or sharing |
 | | `gsheets.py` | Creates new Google Sheets / CSV for reports in the person's Drive (`drive.file` scope only) |
-| Departments | `fms_layout.py` | Finds the stage blocks in an FMS sheet (two layouts used at BSM) and turns rows into stage-jobs |
+| Departments | `fms_layout.py` | Finds the stage blocks in an FMS sheet or checklist, in every heading style used at BSM, and turns rows into stage-jobs |
+| | `fms_feeder.py` | Which tabs and columns the company's own score counts, from the formulas of its "Data Feeder" tab; pure |
+| | `fms_faults.py`, `fms_fix.py` | What is wrong in an FMS sheet (pure), and the FMS Bot's tools that list it and correct cells after a card |
 | | `dept_score.py` | MIS score maths, pure (section 8) |
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
@@ -339,6 +341,13 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   `dept_systems.tab` / `layout`, the others in the layout's `more`: always go through `departments.counted(system)`. Each job
   keeps its `tab`; a read takes all counted tabs or none. A system connected before this names its other tabs (`uncounted`)
   until a person decides.
+- **The company's own score decides** (`fms_feeder.py`, `docs/superpowers/specs/2026-12-24-fms-real-sheets-design.md`): the
+  formulas of a sheet's "Data Feeder" tab name the tabs and columns that the company counts. When they name tabs with stages,
+  those tabs count and no others. The headings still say which columns are a stage's Plan and Actual: a score formula that
+  reads other columns is a fault of the sheet, listed by `fms_problems`.
+- **A better reader reaches old sheets**: `fms_layout.READER` is the version of the stage finder. Raise it when `detect` learns
+  something: sheets waiting for setup are then looked at once more, and connected ones get the new stage names, doers and
+  stages at their next refresh (`_relearn`), as long as every old stage is still found. Which tabs count does not change.
 - **Dates** are read as Google's day numbers, never as the sheet shows them: 12/03 is 3 December in one sheet and
   12 March in another. Only dates typed as text are read from their look: day first, or month first when the Plan and
   Actual cells show that (`fms_layout.month_first`). Cells that hold something else are counted (`unparsed`) and a few
@@ -372,9 +381,16 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending or when it is not scored; `sheet` picks
   one of several linked sheets, which open with the admin's login only for people who see every department: the list of tabs with headings, rows,
   search, and exact totals per value; it adds up on the server, not in the model), `fms_sheet_rows` (live cells with
-  their formulas, of any tab) and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
+  their formulas, of any tab), `fms_problems` and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
   about every tab, and the sheet is read with the shared folder's account or the login of the admin who connected it, so
   a private tab does not belong in an FMS sheet.
+- **Finding and correcting faults** (`fms_fix.py`, `fms_faults.py`): `fms_problems` lists, for every system or cell by cell for
+  one, what no job can be read from (mistyped dates, words in place of a date, `#REF!`, impossible dates, empty headings, a
+  stage without Actual) and where the company's own score differs. `fms_fix_preview` and `fms_fix_apply` (FMS edit) write a value,
+  or a formula copied from a row where it works, into any tab: rows by number, columns by letter or heading. Same card, check,
+  log and Undo as other sheet edits (`sheet_edit.save_plan`, `apply`). Dates are written as 2026-12-05, which every sheet reads the
+  same. A sheet of the shared folder also needs the Company data module. A sheet read with an admin's own login is written only
+  with the login of the person who asks (and their Drive changes module), so Google decides whether they may.
 - **Locked weeks**: the live score follows the sheet, so a past week changes when late jobs get done. At the first full
   refresh after 10:00 on the first day of the next week `fms_lock.lock` copies that week's scores; they never change
   again. The Score tab shows "At week close X, now Y". This happens only on the first two days of the week: a week missed
@@ -667,6 +683,6 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 | add a backend route | `main.py`, plus its rule in `access_rules.py` (a test fails without one) |
 | add a module people can be given | `access.MODULES`, `main.MODULE_LABELS`, rules in `access_rules.py`, `PAGES` in `lib/access.ts`, help text in `AccessForm.tsx` |
 | add a table | the module's `init()` / `SCHEMA` with `CREATE TABLE IF NOT EXISTS` (no migration tool) |
-| understand a sheet being read wrong | `fms_layout.py` (FMS), `drive_sync.build_table` (synced sheets), `fms_check.py` (scoring tab) |
+| understand a sheet being read wrong | ask the FMS Bot "what is wrong in this sheet" (`fms_faults.py`), `fms_layout.py` (FMS), `drive_sync.build_table` (synced sheets), `fms_check.py` (scoring tab) |
 | see why an answer was wrong | `/logs` run log for that question, then its tool inputs |
 | understand a feature's "why" | the dated design doc in `docs/superpowers/specs/` |

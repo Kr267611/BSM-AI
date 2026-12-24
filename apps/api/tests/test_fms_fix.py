@@ -38,6 +38,13 @@ def test_a_formula_that_would_leave_the_sheet_is_refused():
         shifted("=A2+1", -3)
 
 
+@pytest.mark.parametrize("typed, out", [
+    ("05/12/2026", "2026-12-05"), ("5-12-26", "2026-12-05"), ("05.12.2026 14:30", "2026-12-05 14:30"), ("2026-12-05", "2026-12-05"),
+    ("35/12/2026", "35/12/2026"), ("L-12/26", "L-12/26"), (" Done ", "Done"), (None, "")])
+def test_dates_are_written_year_first(typed, out):
+    assert fms_fix._written(typed) == out
+
+
 # ---- the tools ---------------------------------------------------------------------------------------
 
 @pytest.fixture

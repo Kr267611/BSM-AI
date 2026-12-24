@@ -29,7 +29,7 @@ aur formulas batate hain ki ab kya karna hai aur kaun late hai.
 
 **Golden rule:** doer sirf **Actual** aur **Status** bharta hai. Baaki sab formula karta hai.
 
-## Sheet ka dhaancha: BSM mein do tarah ke layout milte hain
+## Sheet ka dhaancha: BSM mein ye layout milte hain
 
 Kabhi bhi column ya row number maan ke mat chalo. Pehle sheet ki upar ki ~10 rows padho (header ke saath raw),
 phir blocks pehchaano.
@@ -48,7 +48,17 @@ phir blocks pehchaano.
 - Uske neeche headers, phir data. Block mein usually Plan/Planned, Actual, Status/Remarks jaise columns.
 - Rules tab ho bhi sakta hai, nahi bhi.
 
-Dono mein matlab same hai: stage ka naam, doer, TAT, aur har row ke liye Plan, Actual, Status.
+**Checklist (roz / hafte / mahine ke kaam):** har row ek task hai, stage blocks nahi. Ek hi jodi: Planned | Actual, aur
+doer ka naam apne column mein. Ek task har tareekh ke liye alag row mein aata hai, isliye aage ke saalon ke Plan bhi likhe hote hain.
+
+**Headings alag-alag likhi milti hain:** Plan / Planned / Planned Date / "S1_Planned" / "Grey check PLANNED"; Actual / Actual Time /
+Timestamp / "Completed Date". Kahin heading galti se mit gayi hoti hai, par neeche tareekhein chalti rehti hain.
+
+Sab mein matlab same hai: stage ka naam, doer, TAT, aur har row ke liye Plan, Actual, Status.
+
+**"Data Feeder" tab** company ka apna score hai: uske formulas batate hain ki company kaunse tab aur columns ginti hai. Wahan ke
+kaam copy hain, unhe dobara mat gino. BSM AI usi hisaab se tab chunta hai. Uska formula galat column padhe, ya koi stage na gine,
+to dono score alag aate hain: fms_problems ye batata hai.
 
 ## Jawab kaise nikaalna hai
 
@@ -106,14 +116,18 @@ MIS Summary, Performance-daily) yahi formula lagati hain:
 
 ## FMS mein badlav (likhna)
 
-Ye kaam hamesha approval card ke baad hota hai. Niyam:
-1. Sirf kisi stage ka **Actual** (date) aur **Status** badlo. Kabhi formula columns (Plan, Next Stage, Delay,
-   Final Status, Key, Duplicate), header rows, master data ya **Rules tab** mat chhedo.
-2. Status sirf wahi likho jo dropdown / Rules tab mein already hai, bilkul same spelling. Naya status chahiye to
+Pehle dekho kya galat hai: **fms_problems** (system ka naam do to har cell milta hai). Phir **fms_fix_preview** (row number, column
+letter, value), phir uska plan_id **fms_fix_apply** ko; user card dekh ke approve kare tabhi likha jaata hai. Niyam:
+1. Naya data sirf kisi stage ke **Actual** (date) aur **Status** mein. Formula columns (Plan, Next Stage, Delay, Final Status, Key,
+   Duplicate), header rows, master data aur **Rules tab** mein value mat likho.
+2. Formula toota ho (#REF!, ya kisi ne upar value likh di) to use usi column ki sahi row se copy karo (same_as_row). Poora
+   column ek formula se bharta ho (ARRAYFORMULA) to usme kuch mat likho.
+3. Status sirf wahi likho jo dropdown / Rules tab mein already hai, bilkul same spelling. Naya status chahiye to
    sheet owner ko bolo: dropdown aur Rules dono mein jode.
-3. Row Key se dhoondho, phir user ko row dikha ke confirm karo (item, stage, purana -> naya).
-4. Date sheet ke format mein (dd/mm/yyyy). Sunday chhutti hai.
-5. Likhne ke baad wahi row dobara padho: Next Stage aur Final Status kya bane, user ko batao.
+4. Row Key se dhoondho, phir user ko row dikha ke confirm karo (item, stage, purana -> naya).
+5. Date hamesha YYYY-MM-DD mein do (2026-12-05): 05/12 kisi sheet mein 5 December hai, kisi mein 12 May. Sunday chhutti hai.
+6. Galat likhi tareekh (12/004/2026) mein asli din saaf na ho to user se poochho; andaza mat likho.
+7. Likhne ke baad wahi row dobara padho: Next Stage aur Final Status kya bane, user ko batao.
    **CHECK STATUS** aaye = Rules tab mein us Stage|Status ki row nahi hai; owner ko batao, khud Rules mat badlo.
 
 ## Common galtiyan (kuch ajeeb dikhe to)
@@ -125,6 +139,8 @@ Ye kaam hamesha approval card ke baad hota hai. Niyam:
 | Linked data (jaise Outward) 0 | Linked tab update nahi hua, ya key match nahi (spelling/space) |
 | Run Bal negative | Purana outward dobara minus ho raha (date condition) |
 | Saare formula ek row khiske | Kisi ne header row delete/insert ki |
+| Kaam ho gaya par pending dikhta hai | Actual mein date nahi: shabd ("Yes", "Done") ya galat likhi tareekh |
+| Company ka score aur BSM AI ka score alag | Data Feeder ka formula galat column padhta hai, ya koi stage / tab nahi ginta |
 | Status same dikhta par match nahi | Dropdown ke bajaye type hua, extra space/spelling |
 
 ## Naya FMS banana ho to

@@ -20,7 +20,7 @@ MAX_PROBLEMS = 40
 MAX_VOCABULARY = 12      # a column with at most so many different words has a fixed list of them (Status)
 NEEDS = {"shared": ("company_data", access.VIEW, "the Company data module"),
          "mine": ("drive_changes", access.EDIT, "the Drive changes module (edit)")}
-DAY = re.compile(r"(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})(\s+\d{1,2}:\d{2}(?::\d{2})?)?")
+DAY = re.compile(r"(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})(\s+\d{1,2}:\d{2}(?::\d{2})?)?")
 SPILLS = re.compile(r"\b(ARRAYFORMULA|QUERY|FILTER|IMPORTRANGE|SORTN?|UNIQUE|MAP|BYROW|MAKEARRAY|SCAN|VSTACK|SEQUENCE|FLATTEN)\s*\(", re.I)
 
 RUNNING: set[asyncio.Task] = set()  # sheets being read again after a change
@@ -93,8 +93,8 @@ async def _faults(s: dict, tabs: list[str]) -> tuple[list[dict], int, list[str]]
             found.append({"tab": tab, "fault": str(e)})
             continue
         read[tab] = (layout, grid)
-        jobs += len(fms_layout.extract(grid, layout, s["name"], tab)[0])
-        found += [{"tab": tab, **f} for f in fms_faults.find(grid, layout, departments._today())]
+        jobs += len((await asyncio.to_thread(fms_layout.extract, grid, layout, s["name"], tab))[0])
+        found += [{"tab": tab, **f} for f in await asyncio.to_thread(fms_faults.find, grid, layout, departments._today())]
     company = await departments._company_counts(s, tabs, heads)
     found += fms_faults.score(company, read, [t for t in counted if t in read])
     for tab in tabs:
@@ -243,11 +243,12 @@ def _doubts(at: str, c: int, row: int, before: dict, after: str, tab: _Tab, used
 async def fms_fix_preview(args: dict) -> dict:
     s = fms_chat._sheet_of(fms_chat._system(args, fms_chat._mine()), args)
     s, tabs = await fms_chat._open(s)
-    if refused := _refused(s["source"]):
-        raise ToolInputError(refused)
+    source = s.get("source") or "shared"
+    if no := _refused(source):
+        raise ToolInputError(no)
     if sheet_edit.previews_left() < 1:
         raise ToolInputError(f"{sheet_edit.MAX_PREVIEWS} cards were made for this question; ask the user what to change")
-    io, name = _io(s["source"]), _tab(s, tabs, str(args.get("tab") or ""))
+    io, name = _io(source), _tab(s, tabs, str(args.get("tab") or ""))
     top = (await _get(io, s, [departments._area(name, f"A1:ZZ{departments.HEAD_ROWS}")]))[0]
     tab = _Tab(name, top.get("values") or [])
 
@@ -298,7 +299,7 @@ async def fms_fix_preview(args: dict) -> dict:
         raise ToolInputError("Those cells already have these values; nothing to change")
     sheet_edit._run()["previews"] += 1
     plan_id = sheet_edit.save_plan({"id": s["spreadsheet_id"], "name": s["name"]}, name, cells, doubts,
-                                   google_login.CURRENT_USER.get() or "", s["source"])
+                                   google_login.CURRENT_USER.get() or "", source)
     return {"status": "ready", "plan_id": plan_id, "system": s["name"], "tab": name, "rows": cells, "count": len(cells),
             "warnings": doubts, "next": "Give this plan_id to fms_fix_apply; the person approves it on the card."}
 
