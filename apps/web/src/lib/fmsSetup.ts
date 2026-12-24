@@ -15,6 +15,15 @@ export function notFound(p: Looked | object): { short: string; title: string } |
     : { short: "no stages found", title: "BSM AI found no stages in this sheet" };
 }
 
+/** The systems list's words for a system whose stages were found: what a person has to look at before it is connected. */
+export function lookNote(stages: number, toCheck: string[]): { found: string; why: string[] } {
+  const found = `${stages} ${stages === 1 ? "stage" : "stages"} found`;
+  if (!toCheck.length) return { found: `${found} · ready to connect`, why: [] };
+  const shown = toCheck.length > 3 ? toCheck.slice(0, 2) : toCheck;
+  const why = shown.map((x) => x.charAt(0).toUpperCase() + x.slice(1));
+  return { found, why: shown.length < toCheck.length ? [...why, `and ${toCheck.length - shown.length} more`] : why };
+}
+
 /** Whose Google login sheets wait for. `back`: that person has signed in, and the sheets are being read. */
 export function signInNote({ name, me, sheets, back }: SignIn): string {
   const [one, whose] = [sheets === 1, me ? "your Google login" : `the Google login of ${name || "the person who connected it"}`];

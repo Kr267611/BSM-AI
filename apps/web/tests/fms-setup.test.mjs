@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foundNote, notFound, signInNote, unreadNote } from "../src/lib/fmsSetup.ts";
+import { foundNote, lookNote, notFound, signInNote, unreadNote } from "../src/lib/fmsSetup.ts";
 
 test("a sheet that did not open is not called a sheet without stages", () => {
   assert.equal(notFound({ error: "The sheet did not open. ...", opened: false }).short, "sheet won't open");
@@ -42,4 +42,18 @@ test("it says whose Google login the sheets wait for", () => {
   assert.equal(signInNote({ name: "", me: false, sheets: 1, back: false }),
     "1 sheet is waiting for the Google login of the person who connected it. They need to sign in to BSM AI again, then it reads it again by itself.");
   assert.equal(signInNote({ name: "Ravi Kumar", me: true, sheets: 12, back: true }), "BSM AI is reading 12 sheets again with your Google login.");
+});
+
+test("the systems list says why a system is not connected yet, not only that it needs a look", () => {
+  assert.deepEqual(lookNote(3, []), { found: "3 stages found · ready to connect", why: [] });
+  assert.deepEqual(lookNote(1, ["no job with a date was found in it"]),
+    { found: "1 stage found", why: ["No job with a date was found in it"] });
+  assert.deepEqual(lookNote(6, ["27 Plan / Actual cells are not dates", "stages are also in the tab Old"]),
+    { found: "6 stages found", why: ["27 Plan / Actual cells are not dates", "Stages are also in the tab Old"] });
+});
+
+test("many reasons do not fill the list: two are shown, the rest are counted", () => {
+  const { why } = lookNote(11, ["S1 has no Actual column", "S2 has no Actual column", "S3 has no Actual column", "S4 has no Actual column"]);
+  assert.deepEqual(why, ["S1 has no Actual column", "S2 has no Actual column", "and 2 more"]);
+  assert.deepEqual(lookNote(4, ["a", "b", "c"]).why, ["A", "B", "C"]); // "and 1 more" would take the same room as the reason
 });

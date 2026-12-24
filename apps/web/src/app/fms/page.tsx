@@ -17,7 +17,7 @@ import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
 import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
-import { notFound, signInNote, unreadNote, type SignIn } from "@/lib/fmsSetup";
+import { lookNote, notFound, signInNote, unreadNote, type SignIn } from "@/lib/fmsSetup";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { useKept } from "@/lib/useKept";
 import { api, googleReloginUrl, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
@@ -300,7 +300,10 @@ function SystemsTab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {d.list.map((s) => (
+                  {d.list.map((s) => {
+                    const look = s.state === "setup_baaki" && s.proposal && !s.proposal.error
+                      ? lookNote(s.proposal.stages?.length ?? 0, s.proposal.to_check) : null;
+                    return (
                     <tr key={s.id} className={`border-b border-line align-top last:border-0 ${groupOf(s.status) === "roll_out" ? "" : "text-ink-3"}`}>
                       <td className="px-2 py-1.5">
                         <button className="text-left font-medium hover:underline" onClick={() => setOpen({ dept: d, system: s })}>{s.name}</button>
@@ -313,12 +316,12 @@ function SystemsTab() {
                       <td className="whitespace-nowrap px-2 py-1.5">{s.owner || "—"}</td>
                       <td className="px-2 py-1.5"><Links system={s} /></td>
                       <td className="px-2 py-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-start gap-1.5">
                           <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ${STATE_CLS[s.state]}`}>{stateText(s)}</span>
-                          {s.state === "setup_baaki" && s.proposal && !s.proposal.error && (
-                            <button className="whitespace-nowrap text-[12.5px] text-accent hover:underline" title={s.proposal.to_check.join("; ")}
-                              onClick={() => setOpen({ dept: d, system: s })}>
-                              {s.proposal.stages?.length} {s.proposal.stages?.length === 1 ? "stage" : "stages"} found · {s.proposal.to_check.length ? "needs a look" : "ready to connect"}
+                          {look && (
+                            <button className="group max-w-[260px] text-left text-[12.5px]" onClick={() => setOpen({ dept: d, system: s })}>
+                              <span className="block text-accent group-hover:underline">{look.found}</span>
+                              {look.why.map((x) => <span key={x} className="block break-words text-attn">{x}</span>)}
                             </button>
                           )}
                           {s.state === "setup_baaki" && s.proposal?.error && (
@@ -338,7 +341,8 @@ function SystemsTab() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
