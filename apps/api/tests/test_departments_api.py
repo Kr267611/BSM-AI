@@ -2,6 +2,7 @@
 from datetime import date
 
 import pytest
+import fms_fakes
 from test_fms_layout import LAYOUT_A
 
 from app import auth, db, departments as dp
@@ -34,9 +35,14 @@ def api(client, monkeypatch):
             return [["Lot", "Party"], ["L1", "Party A"]]
         return [list(r) for r in LAYOUT_A]
 
-    monkeypatch.setattr(dp, "READER", reader)
+    async def tabs(system):
+        if system["spreadsheet_id"] == "BAD":
+            raise ToolInputError("Ye file shared BSM AI folder mein nahi hai")
+        return ["FMS"]
 
-    monkeypatch.setattr(dp, "TABS", _no_tabs)
+    monkeypatch.setattr(dp, "READER", reader)
+    monkeypatch.setattr(dp, "HEADS", fms_fakes.heads)
+    monkeypatch.setattr(dp, "TABS", tabs)
     monkeypatch.setattr(dp, "_today", lambda: date(2026, 12, 10))
     client.seen = seen
     return client
@@ -187,10 +193,6 @@ def test_adding_fms_system_drafts_skill(api):
     s = api.post(f"/api/departments/{d['id']}/systems", json=body, headers=h).json()["system"]
     assert store.get_skill(f"sys-{s['id']}") is not None
 
-
-async def _no_tabs(system):
-    """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
-    raise LookupError("no tabs in this test")
 
 
 def test_weak_spots_route_shows_own_departments_only(api):

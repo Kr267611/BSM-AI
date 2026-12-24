@@ -13,6 +13,7 @@ import FmsReminders from "@/components/FmsReminders";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
+import { notFound } from "@/lib/fmsSetup";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
@@ -23,7 +24,7 @@ type System = {
   source: string; spreadsheet_id: string; last_read_at: number | null; last_error: string; skill_id: string | null;
   check: LastCheck | null; pc: string; hod: string; owner: string; links: { kind: string; url: string }[];
   in_sheet: boolean; from_sheet: boolean; tabs: string[] | null;
-  proposal: { error?: string; tab?: string; source?: string; jobs?: number; unparsed?: number; tabs?: string[];
+  proposal: { error?: string; opened?: boolean; also?: string[]; left_out?: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; tabs?: string[];
     stages?: { name: string; doer: string; doer_col: number | null }[] } | null;
   health: { check_status: number; duplicate: number; rows: number; unparsed: number } | null;
 };
@@ -293,7 +294,12 @@ function SystemsTab() {
                               {s.proposal.stages?.length} stages found · review
                             </button>
                           )}
-                          {s.state === "setup_baaki" && s.proposal?.error && <span className="text-[12px] text-bad">no stages found</span>}
+                          {s.state === "setup_baaki" && s.proposal?.error && (
+                            <button className="whitespace-nowrap text-left text-[12px] text-bad hover:underline" title={s.proposal.error}
+                              onClick={() => setOpen({ dept: d, system: s })}>
+                              {notFound(s.proposal)?.short} · why
+                            </button>
+                          )}
                           {s.check && (
                             <span className={`whitespace-nowrap text-[12px] ${s.check.match ? "text-ok" : "text-bad"}`}>
                               {s.check.match ? "✓ match" : "✗ differs"}
@@ -561,7 +567,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
           )}
           {edit && sheetBased && setting && (
             <SystemForm deptId={dept.id}
-              setup={{ id: system.id, name: system.name, spreadsheet_id: system.spreadsheet_id, source: system.source, tab: system.tab }}
+              setup={{ id: system.id, name: system.name, spreadsheet_id: system.spreadsheet_id, source: system.source, tab: system.tab || system.proposal?.tab || "" }}
               onDone={() => { setSetting(false); onChanged(); onClose(); }} onCancel={() => setSetting(false)} />
           )}
           {!sheetBased && system.link && (
@@ -609,7 +615,8 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
   if (p.error) {
     return (
       <div className="text-[14px]">
-        <p className="text-bad">BSM AI found no stages in this sheet: {p.error}</p>
+        <p className="font-medium text-bad">{notFound(p)?.title}</p>
+        <p className="mt-1 text-ink-2">{p.error}</p>
         <div className="mt-2 flex gap-2">
           <button className={btnGhost} onClick={onManual}>Set up manually</button>
         </div>
@@ -627,6 +634,8 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
           <li key={i}>{st.name} <span className="text-ink-3">— doer: {st.doer_col != null ? "from the sheet's Doer column" : st.doer || "?"}</span></li>
         ))}
       </ol>
+      {!!p.left_out?.length && <p className="mt-2 text-[13px] text-attn">Left out, because it has no Actual column: {p.left_out.join(", ")}.</p>}
+      {!!p.also?.length && <p className="mt-2 text-[13px] text-attn">Stages are also in: {p.also.join(", ")}. To use another tab, press Edit manually.</p>}
       {p.tabs && <p className="mt-2 text-[12.5px] text-ink-3">Tabs: {p.tabs.join(", ")}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className={btnPrimary} disabled={busy} onClick={() => run(`/api/fms/systems/${system.id}/accept`)}>

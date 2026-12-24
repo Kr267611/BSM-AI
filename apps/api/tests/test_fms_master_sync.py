@@ -4,6 +4,7 @@ import asyncio
 from datetime import date
 
 import pytest
+import fms_fakes
 from test_fms_layout import LAYOUT_A
 from test_fms_skill import RULES
 
@@ -81,6 +82,7 @@ def env(client, monkeypatch):
     monkeypatch.setattr(dp, "MASTER_READER", master_reader)
     monkeypatch.setattr(dp, "TABS", tabs)
     monkeypatch.setattr(dp, "READER", reader)
+    monkeypatch.setattr(dp, "HEADS", fms_fakes.heads)
     monkeypatch.setattr(dp, "_today", lambda: date(2026, 12, 10))
     client.grid, client.reads = grid, reads
     return client

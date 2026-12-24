@@ -29,6 +29,8 @@ LAYOUT_CHANGED = "The layout changed; please confirm again"
 SHEET_URL = "https://docs.google.com/spreadsheets/d/{}/edit"
 ROLL_OUT = "Roll out"  # only systems with this status are read and scored
 MAX_ROWS = 50_000
+HEAD_ROWS = 40       # rows read from the top of every tab when looking for a tab or its headings
+TABS_PER_CALL = 25   # tabs in one request to Google
 MASTER_KEY = "fms_master"            # the company's system list sheet (settings table)
 MASTER_TAB = "System Details"
 AUTODETECT_PER_SYNC = 10             # new systems whose stages are looked for after each background sync
@@ -279,16 +281,18 @@ def import_systems(rows: list[dict], added_by: str) -> dict:
     return {"new": new, "updated": updated, "skipped": skipped}
 
 
-async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab: str, layout: dict) -> dict:
-    """Confirm a sheet's layout for a system (imported or re-checked) and read it now."""
+async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab: str, layout: dict, by: str = "") -> dict:
+    """Confirm a sheet's layout for a system (imported or re-checked) and read it now. `by`: who confirmed it; a sheet
+    from their own Drive is read with their Google login from now on, never with someone else's."""
     s = _system(system_id)
     if source not in ("shared", "mine"):
         raise ValueError("source must be 'shared' or 'mine'")
     if not (spreadsheet_id and layout and layout.get("stages")):
         raise ValueError("An FMS needs a sheet and its stages (from the preview)")
     link = s["link"] if s["link"] and spreadsheet_id == s["spreadsheet_id"] else SHEET_URL.format(spreadsheet_id)
-    db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, "
-               "last_error='' WHERE id=%s", (source, spreadsheet_id, tab or "", link, json.dumps(layout), system_id))
+    who = by if source == "mine" and by else s["added_by"]
+    db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, added_by=%s, "
+               "last_error='' WHERE id=%s", (source, spreadsheet_id, tab or "", link, json.dumps(layout), who, system_id))
     refresh_grants()
     return await first_read(system_id)
 
@@ -368,18 +372,22 @@ def remove_system(system_id: str) -> None:
 
 # ---- reading sheets -------------------------------------------------------------------
 
-async def _read(system: dict) -> list[list]:
+async def _as_owner(system: dict, fn, *args):
+    """Run one Google read with the login of the person who added this sheet from their own Drive."""
+    token = google_login.CURRENT_USER.set(system.get("added_by") or "")
+    try:
+        return await asyncio.to_thread(fn, *args)
+    finally:
+        google_login.CURRENT_USER.reset(token)
+
+
+async def _read(system: dict, raw: bool = True) -> list[list]:
     """The whole tab as a grid. Shared-folder sheets via the folder's service account (raw values: dates as
     serial numbers); sheets from someone's own Drive via the Google login of the admin who added them."""
     sid, tab = system["spreadsheet_id"], system.get("tab") or ""
     if system.get("source") == "mine":
-        token = google_login.CURRENT_USER.set(system.get("added_by") or "")
-        try:
-            _, _, values = await asyncio.to_thread(mydrive._sheet_values, sid, tab)
-        finally:
-            google_login.CURRENT_USER.reset(token)
-        return values
-    args = {"spreadsheet_id": sid, "header_row": 1, "max_rows": MAX_ROWS, "raw": True}
+        return (await _as_owner(system, mydrive._sheet_values, sid, tab))[2]
+    args = {"spreadsheet_id": sid, "header_row": 1, "max_rows": MAX_ROWS, "raw": raw}
     if tab:
         args["tab"] = tab
     data = await mcp_hub.call("gdrive", "sheet_read", args, timeout=120)
@@ -390,20 +398,43 @@ async def _read(system: dict) -> list[list]:
 READER = _read  # tests replace this
 
 
+async def _shown(system: dict) -> list[list]:
+    """The whole tab as the sheet shows it (dates as dates), for the chat."""
+    return await _read(system, raw=False)
+
+
+SHOWN = _shown  # tests replace this
+
+
 async def _tabs(system: dict) -> list[str]:
+    """Every tab with cells, in the sheet's order."""
     sid = system["spreadsheet_id"]
     if system.get("source") == "mine":
-        token = google_login.CURRENT_USER.set(system.get("added_by") or "")
-        try:
-            info = await asyncio.to_thread(mydrive.sheet_info, sid)
-        finally:
-            google_login.CURRENT_USER.reset(token)
-    else:
-        info = await mcp_hub.call("gdrive", "sheet_info", {"spreadsheet_id": sid}, timeout=60)
-    return [t["tab"] for t in info.get("tabs", [])]
+        return await _as_owner(system, mydrive.tab_names, sid)
+    info = await mcp_hub.call("gdrive", "sheet_info", {"spreadsheet_id": sid}, timeout=60)
+    return [t["tab"] for t in info.get("tabs", []) if t.get("rows", 1)]
 
 
 TABS = _tabs  # tests replace this
+
+
+async def _heads(system: dict, tabs: list[str]) -> dict[str, list[list]]:
+    """The top HEAD_ROWS rows of these tabs, as the sheet shows them: a few Google calls however many tabs there are."""
+    out = {}
+    for i in range(0, len(tabs), TABS_PER_CALL):
+        some = tabs[i:i + TABS_PER_CALL]
+        wanted = ["'" + t.replace("'", "''") + f"'!A1:ZZ{HEAD_ROWS}" for t in some]
+        if system.get("source") == "mine":
+            grids = await _as_owner(system, mydrive.ranges, system["spreadsheet_id"], wanted)
+        else:
+            got = await mcp_hub.call("gdrive", "sheet_cells_get",
+                                     {"spreadsheet_id": system["spreadsheet_id"], "ranges": wanted}, timeout=60)
+            grids = [r.get("values") or [] for r in got["ranges"]]
+        out.update(zip(some, grids))
+    return out
+
+
+HEADS = _heads  # tests replace this
 
 
 def _job_json(j: ds.StageJob) -> dict:
@@ -412,12 +443,22 @@ def _job_json(j: ds.StageJob) -> dict:
 
 
 async def preview(spreadsheet_id: str, tab: str, source: str, email: str) -> dict:
-    """What BSM AI finds in a sheet, for the admin to confirm before saving. ValueError when no stages."""
-    values = await READER({"spreadsheet_id": spreadsheet_id, "tab": tab, "source": source, "added_by": email})
-    layout = fms_layout.detect(values)
-    jobs, unparsed = fms_layout.extract(values, layout, "")
+    """What BSM AI finds in a sheet, for the admin to confirm before saving; with no tab, in whichever tab has the
+    stages. ValueError when the sheet does not open or has no stages."""
+    probe, tabs = await _open(_places({"spreadsheet_id": spreadsheet_id, "source": source}, email), "Your Google login")
+    if tab.strip():
+        tab = find_tab(tabs, tab)
+        try:
+            found = await _stages_in(probe, tab, "")
+        except ValueError as e:
+            raise ValueError(f"Tab '{tab}': {e}") from e
+        found["also"] = []
+    else:
+        found = await _find_stages(probe, tabs, "")
+    layout, values = found["layout"], found["values"]
     return {"layout": layout, "stages": layout["stages"], "header": [str(c) for c in values[layout["header_row"] - 1]],
-            "sample": [_job_json(j) for j in jobs[:5]], "jobs": len(jobs), "unparsed": unparsed, "rows": len(values)}
+            "sample": [_job_json(j) for j in found["jobs"][:5]], "jobs": len(found["jobs"]), "unparsed": found["unparsed"],
+            "rows": len(values), "tab": found["tab"], "tabs": tabs, "also": found["also"], "source": probe["source"]}
 
 
 def _write_jobs(system: dict, department: str, jobs: list[ds.StageJob]) -> None:
@@ -685,11 +726,91 @@ _SKIP_TABS = re.compile(r"^(rules?|how to use|how-to|instructions?|master|data|d
 AUTODETECT = {"running": False, "done": 0, "total": 0, "found": 0, "failed": 0}
 
 
-def _tab_order(tabs: list[str]) -> list[str]:
-    exact = [t for t in tabs if t.strip().lower() == "fms"]
-    named = [t for t in tabs if "fms" in t.lower() and t not in exact]
-    rest = [t for t in tabs if t not in exact + named and not _SKIP_TABS.match(t.strip())]
-    return (exact + named + rest)[:4]
+_COPY_TABS = re.compile(r"\b(copy|old|backup|archive|blank|sample|test)\b", re.I)
+
+
+def _places(system: dict, who: str) -> list[dict]:
+    """Where a sheet not set up yet may open: its own source first, then the other (shared folder / `who`'s Drive)."""
+    first = system.get("source") or "shared"
+    return [{**system, "source": x, "added_by": who} for x in (first, "mine" if first == "shared" else "shared")
+            if x == "shared" or who]
+
+
+async def _open(places: list[dict], login: str = "Login of the admin who connected it") -> tuple[dict, list[str]]:
+    """The first place the sheet opens in, and all its tabs. ValueError with each place's reason when none does;
+    `login`: what to call the Google login that was tried."""
+    errors = []
+    for place in places:
+        try:
+            return place, await TABS(place)
+        except Exception as e:  # noqa: BLE001 - try the other place, then report both
+            errors.append(f"{login if place['source'] == 'mine' else 'Shared folder'}: {e}")
+    raise ValueError("The sheet did not open. " + " ".join(errors))
+
+
+async def open_system(s: dict) -> tuple[dict, list[str]]:
+    """A system's sheet as it can be read now (set up or not) and all its tabs. ValueError when it does not open."""
+    return await _open([s] if s["layout"] else _places(s, master().get("added_by") or s["added_by"] or ""))
+
+
+def find_tab(tabs: list[str], want: str) -> str:
+    """The tab a person means: its name (case- and space-blind), else the only one containing it."""
+    def plain(x: str) -> str:
+        return " ".join(x.split()).casefold()
+    w = plain(want)
+    hits = [t for t in tabs if plain(t) == w] or [t for t in tabs if w and w in plain(t)]
+    if len(hits) == 1:
+        return hits[0]
+    raise ValueError(f"This sheet has {'more than one' if hits else 'no'} tab '{want.strip()}'. Its tabs: {', '.join(tabs)}")
+
+
+def stage_tabs(tabs: list[str], heads: dict[str, list[list]]) -> tuple[list[dict], dict[str, str]]:
+    """The tabs with stage blocks, best first, and for the tabs that came close why they were not taken.
+    A tab whose Plan cells hold no date at all has counts under "Planned" (a score or summary tab), not jobs."""
+    good, close = [], {}
+    for i, tab in enumerate(tabs):
+        grid = heads.get(tab) or []
+        try:
+            layout = fms_layout.detect(grid)
+        except ValueError as e:
+            if "no Actual column" in str(e):
+                close[tab] = str(e).partition(": ")[2]
+            continue
+        jobs, unparsed = fms_layout.extract(grid, layout, "")
+        if unparsed and not jobs:
+            close[tab] = "its Plan cells are not dates."
+            continue
+        name = tab.strip().lower()
+        group = 0 if name == "fms" else 1 if "fms" in name else 3 if _SKIP_TABS.match(name) else 2
+        good.append({"tab": tab, "stages": len(layout["stages"]),
+                     "rank": (bool(_COPY_TABS.search(name)), not jobs, group, -len(layout["stages"]), i)})
+    return sorted(good, key=lambda g: g["rank"]), close
+
+
+def _nothing_found(tabs: list[str], close: dict[str, str]) -> str:
+    def some(names: list[str]) -> str:
+        return ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+    looked = f"all {len(tabs)} tabs" if len(tabs) != 1 else "the sheet's only tab"
+    rest = [t for t in tabs if t not in close]
+    parts = [f"No stage blocks found: BSM AI looked in {looked}.", *(f"'{t}': {why}" for t, why in list(close.items())[:3])]
+    if rest:
+        parts.append(f"No 'Plan' / 'Planned' heading in the first {fms_layout.SCAN_ROWS} rows of: {some(rest)}.")
+    return " ".join(parts)
+
+
+async def _stages_in(probe: dict, tab: str, name: str) -> dict:
+    values = await READER({**probe, "tab": tab})
+    layout = fms_layout.detect(values)
+    jobs, unparsed = fms_layout.extract(values, layout, name)
+    return {"tab": tab, "layout": layout, "values": values, "jobs": jobs, "unparsed": unparsed}
+
+
+async def _find_stages(probe: dict, tabs: list[str], name: str) -> dict:
+    """Look at the top of every tab, then read the best one with stages in full. ValueError when no tab has them."""
+    good, close = stage_tabs(tabs, await HEADS(probe, tabs) if tabs else {})
+    if not good:
+        raise ValueError(_nothing_found(tabs, close))
+    return {**await _stages_in(probe, good[0]["tab"], name), "also": [g["tab"] for g in good[1:]]}
 
 
 def _candidates() -> list[dict]:
@@ -700,43 +821,37 @@ def _candidates() -> list[dict]:
 
 
 async def propose(system_id: str) -> dict:
-    """Open the system's sheet, pick its FMS tab and find its stage blocks; saved for the admin to accept."""
+    """Open the system's sheet and find its stage blocks in whichever tab has them; saved for the admin to accept."""
     s = _system(system_id)
     who = master().get("added_by") or s["added_by"]
-    sources = [s["source"] or "shared"] + [x for x in ("shared", "mine") if x != (s["source"] or "shared")]
-    errors = []
-    for source in sources:
-        if source == "mine" and not who:
-            continue
-        probe = {**s, "source": source, "added_by": who}
-        try:
-            tabs = await TABS(probe)
-        except Exception as e:  # noqa: BLE001 - try the other place, then report
-            errors.append(str(e))
-            continue
-        for tab in _tab_order(tabs):
-            try:
-                values = await READER({**probe, "tab": tab})
-                layout = fms_layout.detect(values)
-                jobs, unparsed = fms_layout.extract(values, layout, s["name"])
-            except Exception as e:  # noqa: BLE001
-                errors.append(str(e))
-                continue
-            p = {"source": source, "tab": tab, "layout": layout, "tabs": tabs, "jobs": len(jobs), "unparsed": unparsed,
-                 "stages": [{"name": x["name"], "doer": x["doer"], "doer_col": x["doer_col"]} for x in layout["stages"]],
-                 "at": time.time()}
-            db.execute("UPDATE dept_systems SET proposal=%s, added_by=%s WHERE id=%s", (json.dumps(p), who, system_id))
-            return p
-        break  # the sheet opened but no tab had stage blocks: no need to try the other place
-    msg = next((e for e in errors if "Stage blocks" in e), errors[-1] if errors else "No FMS tab found in the sheet")
-    p = {"error": msg[:300], "at": time.time()}
-    db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(p), system_id))
+    opened, tabs = False, []
+    try:
+        probe, tabs = await _open(_places(s, who))
+        opened = True
+        f = await _find_stages(probe, tabs, s["name"])
+    except Exception as e:  # noqa: BLE001 - the panel shows why
+        # "opened" with an error means: read, and no stages in it. A Google error halfway is not that.
+        p = {"error": str(e)[:900], "opened": opened and isinstance(e, ValueError), "tabs": tabs, "at": time.time()}
+        db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(p), system_id))
+        return p
+    p = {"source": probe["source"], "tab": f["tab"], "layout": f["layout"], "tabs": tabs, "also": f["also"],
+         "left_out": f["layout"].get("left_out", []), "jobs": len(f["jobs"]), "unparsed": f["unparsed"],
+         "stages": [{"name": x["name"], "doer": x["doer"], "doer_col": x["doer_col"]} for x in f["layout"]["stages"]],
+         "at": time.time()}
+    db.execute("UPDATE dept_systems SET proposal=%s, added_by=%s WHERE id=%s", (json.dumps(p), who, system_id))
     return p
+
+
+def _looked_at(s: dict) -> bool:
+    """BSM AI has looked for this system's stages. Until 2026-12-24 it looked in at most four tabs and kept no "opened":
+    a sheet given up then is looked at once more."""
+    p = json.loads(s["proposal"]) if s["proposal"] else {}
+    return bool(p) and ("error" not in p or "opened" in p)
 
 
 async def autodetect_all(only_new: bool = False, limit: int | None = None) -> dict:
     """Look for the stages of every system that needs setup (only_new: those never looked at)."""
-    todo = [s for s in _candidates() if not (only_new and s["proposal"])][:limit]
+    todo = [s for s in _candidates() if not (only_new and _looked_at(s))][:limit]
     AUTODETECT.update(running=True, done=0, total=len(todo), found=0, failed=0)
     try:
         for s in todo:
@@ -810,7 +925,7 @@ def _proposal_out(raw: str) -> dict | None:
     if not raw:
         return None
     p = json.loads(raw)
-    return {k: p[k] for k in ("error", "tab", "source", "stages", "jobs", "unparsed", "tabs", "at") if k in p}
+    return {k: p[k] for k in ("error", "opened", "tab", "source", "stages", "jobs", "unparsed", "tabs", "also", "left_out", "at") if k in p}
 
 
 # ---- scores ------------------------------------------------------------------------------

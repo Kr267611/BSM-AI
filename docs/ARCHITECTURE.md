@@ -320,6 +320,11 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
+- **Finding the stages** (`departments.propose` for the system list, `preview` for the form): BSM AI reads the top 40
+  rows of every tab in batches of 25 (`HEADS`), ranks the tabs with stage blocks (`stage_tabs`: copies last, tabs with
+  real Plan dates first, then the name "FMS") and reads only the best one in full. A tab with numbers under "Planned" is
+  a summary, not jobs. When nothing is found the reason names the tab that came close; `opened: false` means the sheet
+  itself did not open. A stage without an Actual column is left out and shown in the review (`left_out`).
 - **Per-system skill**: on setup, `fms_skill.draft` writes the system's work method (stages, doers, columns,
   score rule) into a skill `sys-<system id>`. Admins can edit it; an edited skill is never overwritten unless
   they press "Redraft from sheet". The chat lists these skills briefly and reads one before answering
@@ -334,7 +339,11 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   does not change). Its tools (`fms_chat.py`, in `tools.FMS_TOOLS`) give the panel's own numbers for the person's
   departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, or the jobs),
   `fms_weak_spots` (weakest and best doers department-wise), `fms_scoring` (formula, settings, a system's skill),
-  `fms_sheet_rows` (live cells with their formulas) and `fms_refresh` (FMS edit). Chats are saved like any other.
+  `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending: the list of tabs with headings, rows,
+  search, and exact totals per value; it adds up on the server, not in the model), `fms_sheet_rows` (live cells with
+  their formulas, of any tab) and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
+  about every tab, and the sheet is read with the shared folder's account or the login of the admin who connected it, so
+  a private tab does not belong in an FMS sheet.
 - **Locked weeks**: the live score follows the sheet, so a past week changes when late jobs get done. At the first full
   refresh after 10:00 on the first day of the next week `fms_lock.lock` copies that week's scores; they never change
   again. The Score tab shows "At week close X, now Y". This happens only on the first two days of the week: a week missed

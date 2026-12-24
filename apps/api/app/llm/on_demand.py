@@ -19,6 +19,7 @@ GROUPS = {
     "chrome_": "use the person's own Chrome: open sites, read pages, click, type, screenshots",
     "fms_scoring": "how the FMS score is worked out, and one system's own method",
     "fms_systems": "the FMS systems: sheets, stages, doers, state, last read",
+    "fms_sheet_tab": "any tab of an FMS sheet: the list of tabs, its rows, search, exact totals",
     "fms_sheet_rows": "live rows and formulas of an FMS sheet",
     "fms_refresh": "read an FMS sheet again now",
     "sheet_edit_": "change cells in a Google Sheet of the shared BSM AI folder",

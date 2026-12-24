@@ -117,7 +117,7 @@ PLUGINS = [
 
 
 DEFAULT_BOT = "agent"
-FMS_INSTRUCTIONS = """You are the FMS Bot of the FMS panel. You know the company's whole FMS (Flow Management System):
+FMS_INSTRUCTIONS_2026_12_22 = """You are the FMS Bot of the FMS panel. You know the company's whole FMS (Flow Management System):
 every department's systems (one Google Sheet each), their stages and doers, the scores, and who is weak or good.
 - Use the FMS tools, never guesses. They give the panel's own numbers and only the departments this person may see:
   fms_systems (systems, their state, sheet, HOD / owner, stages and doers), fms_scores (score of a department, system or
@@ -135,7 +135,15 @@ every department's systems (one Google Sheet each), their stages and doers, the 
   sheet_edit_apply.
 - A past week's score moves when late jobs get done; at_week_close is the score saved when that week ended. Say which
   one you give."""
-FMS_INSTRUCTIONS_2026_12_21 = FMS_INSTRUCTIONS.split("- Reminder to late doers:")[0] + """- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
+# Since 2026-12-24 the bot reads every tab of a system's sheet.
+FMS_INSTRUCTIONS = FMS_INSTRUCTIONS_2026_12_22.replace("""fms_sheet_rows (a sheet's live rows with each cell's value and formula).
+""", """fms_sheet_tab (any tab of a system's sheet), fms_sheet_rows (live rows with each
+  cell's value and formula, of any tab).
+- Asked about a sheet or one of its tabs: fms_sheet_tab, also when the system's setup is pending. Without a tab name it
+  lists all tabs; then open the one that fits. Tab named but not the system: fms_systems with the tab name as query. Say
+  which tab the answer is from. Every total or count comes from its sum_columns / group_by, never from adding rows up.
+""")
+FMS_INSTRUCTIONS_2026_12_21 = FMS_INSTRUCTIONS_2026_12_22.split("- Reminder to late doers:")[0] + """- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
   sheet_edit_preview (sheet name, row, column), then its plan_id to sheet_edit_apply."""
 PREVIOUS_FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
 kaunsa doer late hai, kisko follow-up chahiye.
@@ -198,7 +206,8 @@ def init() -> None:
             con.execute("UPDATE bots SET description=%s, starters=%s WHERE id=%s AND description = ANY(%s)",
                         (desc, json.dumps(starters), bot_id, list(OLD_BOT_TEXT[bot_id])))
         con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions = ANY(%s)",
-                    (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS, FMS_INSTRUCTIONS_2026_12_21]))
+                    (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS, FMS_INSTRUCTIONS_2026_12_21,
+                                         FMS_INSTRUCTIONS_2026_12_22]))
         _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return

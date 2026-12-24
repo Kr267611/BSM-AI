@@ -612,8 +612,12 @@ def sheet_info(spreadsheet_id: str) -> dict:
     f = _file(spreadsheet_id, GSHEET)
     meta = B.sheet_meta(spreadsheet_id)
     for t in meta["tabs"]:
-        head = B.values(spreadsheet_id, f"{_quote_tab(t['tab'])}!A1:ZZ1", False)
-        t["header"] = head[0] if head else []
+        t["header"] = []
+    cells = [t for t in meta["tabs"] if t["rows"]]  # a chart on its own tab has no cells to read
+    if cells:
+        heads = B.batch_get(spreadsheet_id, [f"{_quote_tab(t['tab'])}!A1:ZZ1" for t in cells], "FORMATTED_VALUE")
+        for t, head in zip(cells, heads):
+            t["header"] = head[0] if head else []
     return {"id": f["id"], "title": meta["title"], "path": f["path"], "tabs": meta["tabs"], "link": f["link"]}
 
 

@@ -1,14 +1,15 @@
 """The FMS Bot's chat tools (Ask FMS in the FMS panel): systems, scores over any weeks, weak spots, how the score
-works, a sheet's live rows with formulas, and reading a sheet again.
+works, every tab of a system's sheet, live rows with formulas, and reading a sheet again.
 
 Everyone with the FMS module gets them, and every answer covers only the departments that person sees: the same
 numbers as the FMS panel, never other departments. (The dept_ SQL tables stay for people with full company data.)
 """
 
 import json
+import re
 from datetime import date
 
-from . import access, departments, dept_score as ds, drive_edit, fms_lock, fms_weak, sheet_edit, store
+from . import access, departments, dept_score as ds, drive_edit, fms_layout, fms_lock, fms_weak, mydrive, sheet_edit, store
 from .errors import ToolInputError
 
 MAX_JOBS = 100
@@ -82,14 +83,22 @@ def _stages(s: dict) -> list[dict]:
     return [{"name": st["name"], "doer": st.get("doer") or "(doer column)"} for st in layout.get("stages", [])]
 
 
+def _known_tabs(s: dict) -> list[str]:
+    """The sheet's tabs as BSM AI last saw them (at setup, or when it looked for stages); no Google call."""
+    if s["tabs"]:
+        return json.loads(s["tabs"])
+    return (json.loads(s["proposal"]) if s["proposal"] else {}).get("tabs") or []
+
+
 # ---- fms_systems -------------------------------------------------------------------------------
 
 SYSTEMS_DESCRIPTION = (
     "FMS systems (one Google Sheet each) of the departments this person may see: department, state (Connected, Setup "
     "pending, Sheet won't open, Layout changed, Link only, Not rolled out), sheet link and tab, HOD / PC / owner, last "
-    "read and last error, stages with their doers, and the last accuracy check. 'query' filters by system or department name.")
+    "read and last error, stages with their doers, and the last accuracy check. 'query' filters by system, "
+    "department or tab name, and adds each sheet's tabs.")
 SYSTEMS_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
-    "query": {"type": "string", "description": "Part of a system or department name; empty = all"}}}
+    "query": {"type": "string", "description": "Part of a system, department or tab name; empty = all"}}}
 
 
 def fms_systems(args: dict) -> dict:
@@ -100,14 +109,16 @@ def fms_systems(args: dict) -> dict:
     out = []
     for s in _systems(mine):
         dept = names[s["department_id"]]
-        if q and q not in s["name"].casefold() and q not in dept.casefold():
+        tabs = _known_tabs(s)
+        if q and not any(q in x.casefold() for x in (s["name"], dept, *tabs)):
             continue
         check = checks.get(s["id"])
         out.append({"name": s["name"], "department": dept, "state": STATES.get(departments._state(s), "Unknown"),
                     "kind": s["kind"], "link": s["link"], "tab": s["tab"], "hod": s.get("hod") or "",
                     "pc": s.get("pc") or "", "owner": s.get("owner") or "", "last_read_at": s["last_read_at"],
                     "last_error": s["last_error"], "stages": _stages(s),
-                    "check": {k: check[k] for k in ("match", "at") if k in check} if check else None})
+                    "check": {k: check[k] for k in ("match", "at") if k in check} if check else None,
+                    **({"tabs": tabs} if q else {})})
     return {"systems": out, "count": len(out)}
 
 
@@ -247,14 +258,173 @@ def fms_scoring(args: dict) -> dict:
     return out
 
 
+# ---- fms_sheet_tab ---------------------------------------------------------------------------------
+
+MAX_TAB_ROWS = 40
+MAX_CHARS = 9_000        # rows of one answer; the rest is reached with find, column or totals
+MAX_CELL = 200
+MAX_HEADINGS = 20
+# What formulas and checkboxes filled down to the last row leave in rows nobody has used yet.
+UNUSED = {"", "false", "0", "0.0", "0.00", "-", "–", "#n/a", "#ref!", "#value!", "#name?", "#div/0!", "#error!"}
+SERIAL = {"sr", "srno", "sn", "sno", "sl", "slno", "serial", "serialno", "serialnumber", "no"}  # so do serial numbers
+
+TAB_DESCRIPTION = (
+    "Any tab of a system's Google Sheet, read live; also of a system whose setup is pending. Without 'tab': every tab with "
+    f"its headings. With 'tab': its headings, how many rows are filled, and up to {MAX_TAB_ROWS} rows (the first; last=true "
+    "for the newest at the bottom). 'find' keeps rows with a text in any cell; 'column' + 'value' rows with it in that "
+    "column. For any total or count use sum_columns / group_by: exact, worked out over all kept rows. Never add up rows "
+    "yourself. Formulas: fms_sheet_rows.")
+TAB_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["system"], "properties": {
+    "system": _SYSTEM,
+    "tab": {"type": "string", "description": "Tab name, or part of it; empty = list the tabs"},
+    "find": {"type": "string", "description": "Only rows with this text in any cell"},
+    "column": {"type": "string", "description": "With 'value': the column to look in, exactly as in 'columns'"},
+    "value": {"type": "string"},
+    "sum_columns": {"type": "array", "items": {"type": "string"}, "maxItems": 5,
+                    "description": "Columns to add up, exactly as in 'columns'"},
+    "group_by": {"type": "string", "description": "One total and row count per value of this column"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TAB_ROWS, "description": "Rows to show (default 20)"},
+    "last": {"type": "boolean", "description": "Show the last rows instead of the first"},
+    "header_row": {"type": "integer", "minimum": 1, "description": "Only if the headings came out wrong: their sheet row"}}}
+
+
+async def _open(s: dict) -> tuple[dict, list[str]]:
+    if not s["spreadsheet_id"]:
+        raise ToolInputError(f"{s['name']} has no Google Sheet, only a link.")
+    try:
+        return await departments.open_system(s)
+    except ValueError as e:
+        raise ToolInputError(f"The sheet of {s['name']} did not open: {str(e).removeprefix('The sheet did not open. ')}") from e
+
+
+def _find_tab(tabs: list[str], want: str) -> str:
+    try:
+        return departments.find_tab(tabs, want)
+    except ValueError as e:
+        raise ToolInputError(str(e)) from e
+
+
+def _text(v) -> str:
+    return " ".join(str("" if v is None else v).split())
+
+
+def _is_word(cell: str) -> bool:
+    return bool(cell) and mydrive._number(cell) is None and fms_layout.parse_date(cell) is None
+
+
+def _header(grid: list[list]) -> int:
+    """The sheet row of a tab's headings: the stage headings, else the first well-filled row of words near the top.
+    0 when the tab is not a table (notes, instructions)."""
+    try:
+        return fms_layout.detect(grid)["header_row"]
+    except ValueError:
+        pass
+    top = [[_text(c) for c in r] for r in grid[:departments.HEAD_ROWS]]
+    widest = max((sum(1 for c in r if c) for r in top), default=0)
+    for i, r in enumerate(top[:15]):
+        filled = sum(1 for c in r if c)
+        if filled >= max(2, 0.6 * widest) and sum(1 for c in r if _is_word(c)) > filled / 2:
+            return i + 1
+    return 0
+
+
+def _columns(grid: list[list], header: int) -> list[str]:
+    """One name per column, never the same twice: the heading; a repeated one ("Plan") with its stage or column letter."""
+    head = [_text(c) for c in grid[header - 1]] if 0 < header <= len(grid) else []
+    width = max([len(head), *(len(r) for r in grid[header:])])
+    head += [""] * (width - len(head))
+    try:
+        layout = fms_layout.detect(grid)
+        stages = layout["stages"] if layout["header_row"] == header else []
+    except ValueError:
+        stages = []
+    out: list[str] = []
+    for c, h in enumerate(head):
+        name = h or f"Column {_col(c)}"
+        if h and head.count(h) > 1:
+            stage = next((s["name"] for s in reversed(stages) if s["plan_col"] <= c), "")
+            name = f"{stage}: {h}" if stage else f"{h} ({_col(c)})"
+        out.append(name if name not in out else f"{name} ({_col(c)})")
+    return out
+
+
+async def fms_sheet_tab(args: dict) -> dict:
+    s = _system(args, _mine())
+    probe, tabs = await _open(s)
+    fms_tab = (s["tab"] or (tabs[0] if tabs else "")) if s["layout"] else ""
+    base = {"system": s["name"], "fms_tab": fms_tab}
+    try:
+        if not str(args.get("tab") or "").strip():
+            return {**base, "tabs": _tab_list(tabs, await departments.HEADS(probe, tabs) if tabs else {})}
+        tab = _find_tab(tabs, str(args["tab"]))
+        grid = await departments.SHOWN({**probe, "tab": tab})
+    except ToolInputError:
+        raise
+    except Exception as e:  # noqa: BLE001 - tell the model the tab was not read, not a stack trace
+        raise ToolInputError(f"The sheet of {s['name']} could not be read: {e}") from e
+    return {**base, "tab": tab, **_tab_view(tab, grid, args)}
+
+
+def _tab_list(tabs: list[str], heads: dict[str, list[list]]) -> list[dict]:
+    stages = {g["tab"]: g["stages"] for g in departments.stage_tabs(tabs, heads)[0]}
+    out = []
+    for t in tabs:
+        grid = heads.get(t) or []
+        header = _header(grid)
+        names = list(dict.fromkeys(h[:MAX_CELL // 4] for h in map(_text, grid[header - 1]) if h)) if header else []
+        out.append({"tab": t, "header_row": header, "headings": names[:MAX_HEADINGS],
+                    **({"more_headings": len(names) - MAX_HEADINGS} if len(names) > MAX_HEADINGS else {}),
+                    **({"stages": stages[t]} if t in stages else {})})
+    return out
+
+
+def _tab_view(tab: str, grid: list[list], args: dict) -> dict:
+    header = int(args.get("header_row") or 0) or _header(grid)
+    names = _columns(grid, header)
+    rows = [(i, [_text(c) for c in r] + [""] * (len(names) - len(r))) for i, r in enumerate(grid[header:], header + 1)]
+    serial = {c for c, n in enumerate(names) if re.sub(r"[^a-z]", "", n.lower()) in SERIAL}
+    rows = [(i, r) for i, r in rows if any(v.casefold() not in UNUSED for c, v in enumerate(r) if c not in serial)]
+    out = {"header_row": header, "rows_filled": len(rows)}
+    find, value = _text(args.get("find")).casefold(), _text(args.get("value")).casefold()
+    if find:
+        rows = [(i, r) for i, r in rows if any(find in c.casefold() for c in r)]
+    if str(args.get("column") or "").strip():
+        c = mydrive._col(names, args["column"])
+        rows = [(i, r) for i, r in rows if (value in r[c].casefold() if value else not r[c])]
+    if find or args.get("column"):
+        out["rows_found"] = len(rows)
+    if args.get("sum_columns") or args.get("group_by"):
+        got = mydrive.total(tab, names, [r for _, r in rows], {k: args.get(k) for k in ("sum_columns", "group_by")})
+        return {**out, "totals": {k: got[k] for k in ("group_by", "groups", "group_count", "grand_total", "note") if got[k]}}
+    try:
+        limit = max(1, min(int(args.get("limit") or 20), MAX_TAB_ROWS))
+    except (TypeError, ValueError) as e:
+        raise ToolInputError("limit must be a number") from e
+    used = [c for c in range(len(names)) if not names[c].startswith("Column ") or any(r[c] for _, r in rows)]
+    newest = bool(args.get("last"))
+    shown, size = [], 0
+    for i, r in (reversed(rows[-limit:]) if newest else rows[:limit]):
+        one = {"row": i, "cells": [r[c][:MAX_CELL] for c in used]}
+        size += len(json.dumps(one, ensure_ascii=False))
+        if shown and size > MAX_CHARS:
+            break
+        shown.append(one)
+    out.update(columns=[names[c] for c in used], rows=shown[::-1] if newest else shown, truncated=len(shown) < len(rows))
+    if out["truncated"]:
+        out["note"] = (f"{len(shown)} of {len(rows)} rows shown. Narrow with find or column, see the newest with last=true, "
+                       "and take totals from sum_columns / group_by.")
+    return out
+
+
 # ---- fms_sheet_rows --------------------------------------------------------------------------------
 
 ROWS_DESCRIPTION = (
     f"Live rows of a system's Google Sheet (up to {MAX_ROWS}): every column's header and stage label, and each cell's "
     "value and formula (when it has one). Use it to show what is in a row or which formula sits in which column. Row "
-    "numbers are sheet rows (row_no in fms_scores jobs).")
+    "numbers are sheet rows (row_no in fms_scores jobs, 'row' in fms_sheet_tab).")
 ROWS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["system", "rows"], "properties": {
     "system": _SYSTEM,
+    "tab": {"type": "string", "description": "Another tab of the sheet; empty = the system's FMS tab"},
     "rows": {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": MAX_ROWS,
              "description": "Sheet row numbers, e.g. [7, 8]"}}}
 
@@ -283,24 +453,29 @@ def _cell(grid: list, r: int, c: int) -> str:
 async def fms_sheet_rows(args: dict) -> dict:
     mine = _mine()
     s = _system(args, mine)
-    if not s["spreadsheet_id"] or not s["layout"]:
-        raise ToolInputError(f"{s['name']} is not set up yet, so its sheet rows can't be read.")
-    header = int(json.loads(s["layout"])["header_row"])
+    if str(args.get("tab") or "").strip():
+        s, tabs = await _open(s)
+        s = {**s, "tab": _find_tab(tabs, str(args["tab"]))}
+        header = _header((await departments.HEADS(s, [s["tab"]]))[s["tab"]])
+    elif s["spreadsheet_id"] and s["layout"]:
+        header = int(json.loads(s["layout"])["header_row"])
+    else:
+        raise ToolInputError(f"{s['name']} is not set up yet: say which tab (fms_sheet_tab lists them).")
     try:
         want = sorted({int(r) for r in args.get("rows") or []})
     except (TypeError, ValueError) as e:
         raise ToolInputError("rows must be sheet row numbers") from e
     if not want or len(want) > MAX_ROWS or want[0] <= header:
         raise ToolInputError(f"Give 1 to {MAX_ROWS} row numbers below the header row ({header}).")
-    tab = f"'{s['tab']}'!" if s["tab"] else ""
-    ranges = [f"{tab}{max(1, header - 1)}:{header}", *(f"{tab}{r}:{r}" for r in want)]
+    tab = "'" + s["tab"].replace("'", "''") + "'!" if s["tab"] else ""
+    ranges = [f"{tab}{max(1, header - 1)}:{max(1, header)}", *(f"{tab}{r}:{r}" for r in want)]
     try:
         got = (await sheet_io(s).get(s["spreadsheet_id"], ranges))["ranges"]
     except ToolInputError:
         raise
     except Exception as e:  # noqa: BLE001 - tell the model the sheet did not open, not a stack trace
         raise ToolInputError(f"The sheet of {s['name']} did not open: {e}") from e
-    top = got[0].get("values") or []
+    top = (got[0].get("values") or []) if header else []
     labels, heads = (top[0] if len(top) > 1 else []), (top[-1] if top else [])
     width = max([len(labels), len(heads), *(len((g.get("values") or [[]])[0]) for g in got[1:] if g.get("values"))])
     columns, above = [], ""

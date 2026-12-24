@@ -397,6 +397,8 @@ FMS_TOOLS = {  # the FMS Bot's tools (Ask FMS): everyone with FMS, limited to th
                            fms_chat.fms_weak_spots, plugin=None),
     "fms_scoring": Tool(ToolSpec("fms_scoring", fms_chat.SCORING_DESCRIPTION, fms_chat.SCORING_SCHEMA), fms_chat.fms_scoring,
                         plugin=None),
+    "fms_sheet_tab": Tool(ToolSpec("fms_sheet_tab", fms_chat.TAB_DESCRIPTION, fms_chat.TAB_SCHEMA), None,
+                          arun=fms_chat.fms_sheet_tab, plugin=None),
     "fms_sheet_rows": Tool(ToolSpec("fms_sheet_rows", fms_chat.ROWS_DESCRIPTION, fms_chat.ROWS_SCHEMA), None,
                            arun=fms_chat.fms_sheet_rows, plugin=None),
     "fms_refresh": Tool(ToolSpec("fms_refresh", fms_chat.REFRESH_DESCRIPTION, fms_chat.REFRESH_SCHEMA), None,

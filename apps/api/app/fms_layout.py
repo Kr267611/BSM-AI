@@ -13,8 +13,11 @@ from datetime import date, timedelta
 from .dept_score import StageJob
 
 SERIAL_EPOCH = date(1899, 12, 30)  # Google Sheets day 0
-PLAN = re.compile(r"^plan(ned)?(\s*date)?$", re.I)
-ACTUAL = re.compile(r"^actual(\s*date)?$", re.I)
+SCAN_ROWS = 30  # the header row is looked for in this many top rows
+_WHEN = r"(?:[\s\-_/.&()]*(?:date|dt|time|timestamp|and)\b)*[\s.)]*$"  # "Plan Dt", "Planned Date & Time", ...
+PLAN = re.compile(r"^plan(ned)?\b" + _WHEN, re.I)
+PLAN_TIME = re.compile(r"^plan(ned)?[\s\-_.]*time[\s.]*$", re.I)
+ACTUAL = re.compile(r"^actual\b" + _WHEN, re.I)
 STATUS = re.compile(r"^(status|remarks?)\b", re.I)
 KEY_HINT = re.compile(r"\b(key|lot|order|po|indent|item|party|quality)\b", re.I)
 STEP = re.compile(r"^(step\s*\d+)\s*[-–:]?\s*(?:what\s*[:\-–]\s*)?(.*)$", re.I)
@@ -106,29 +109,37 @@ def _labels(values: list[list], h: int, c0: int, c1: int, first_plan: int) -> tu
     return name, who
 
 
-def detect(values: list[list], scan_rows: int = 12) -> dict:
+def detect(values: list[list], scan_rows: int = SCAN_ROWS) -> dict:
+    """The stage blocks of a tab; ValueError when it has none. A stage without an Actual column can't be scored: it is
+    named in "left_out" (the key is there only then), so that the person setting the system up sees it."""
     h = _header_row(values, scan_rows)
     header = [_text(v) for v in values[h]]
     plans = [c for c, v in enumerate(header) if PLAN.match(v)]
+    # "Planned Date | Planned Time | Actual Date ..." is one stage.
+    plans = [c for c in plans if not (PLAN_TIME.match(header[c]) and c - 1 in plans and not PLAN_TIME.match(header[c - 1]))]
     # One "Doer" column before the stage blocks (a sheet with one row per task) is every stage's doer.
     left_doers = [c for c in range(plans[0]) if DOER.match(header[c])] if plans else []
     shared_doer = left_doers[0] if len(left_doers) == 1 else None
-    stages = []
+    stages, left_out = [], []
     for i, c in enumerate(plans):
         end = plans[i + 1] if i + 1 < len(plans) else len(header)
         actual = next((k for k in range(c + 1, end) if ACTUAL.match(header[k])), None)
-        if actual is None:
-            raise ValueError(f"No stage blocks found: the block at column {c + 1} ('{header[c]}') has no Actual column.")
-        status = next((k for k in range(c + 1, end) if STATUS.match(header[k])), None)
         name, doer = _labels(values, h, c, end, plans[0])
+        if actual is None:
+            left_out.append(name or f"Stage {i + 1}")
+            continue
+        status = next((k for k in range(c + 1, end) if STATUS.match(header[k])), None)
         doer_col = next((k for k in range(c + 1, end) if DOER.match(header[k])), shared_doer)
         stages.append({"name": name or f"Stage {i + 1}", "doer": doer, "doer_col": doer_col, "plan_col": c,
                        "actual_col": actual, "status_col": status})
+    if not stages:
+        raise ValueError(f"No stage blocks found: the block at column {plans[0] + 1} ('{header[plans[0]]}') has no Actual column.")
     left = range(plans[0])
     keys = [c for c in left if header[c].lower() == "key"] or [c for c in left if KEY_HINT.search(header[c])][:2] or [0]
     signature = {f"{h + 1}:{c}": header[c] for s in stages
                  for c in (s["plan_col"], s["actual_col"], s["status_col"]) if c is not None}
-    return {"header_row": h + 1, "data_row": h + 2, "key_cols": keys, "stages": stages, "signature": signature}
+    return {"header_row": h + 1, "data_row": h + 2, "key_cols": keys, "stages": stages, "signature": signature,
+            **({"left_out": left_out} if left_out else {})}
 
 
 def check(values: list[list], layout: dict) -> bool:

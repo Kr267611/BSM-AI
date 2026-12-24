@@ -7,6 +7,7 @@ import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 import { closeNote } from "@/lib/followUp";
+import { foundNote } from "@/lib/fmsSetup";
 import { jobsUrl, type JobQuery } from "@/lib/weakSpots";
 
 // ---- types (as the API sends them) ------------------------------------------------
@@ -37,8 +38,11 @@ type Detail = {
   doers: (Score & { doer: string; grade: Grade; locked: Locked | null })[];
 };
 type Stage = { name: string; doer: string; doer_col: number | null; plan_col: number; actual_col: number; status_col: number | null };
-type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string> };
-type Preview = { layout: Layout; header: string[]; jobs: number; unparsed: number; rows: number };
+type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string>; left_out?: string[] };
+type Preview = {
+  layout: Layout; header: string[]; jobs: number; unparsed: number; rows: number;
+  tab: string; tabs: string[]; also: string[]; source: string;
+};
 export type JobFilter = JobQuery & { title: string; url?: string };
 
 // ---- small helpers ----------------------------------------------------------------------
@@ -432,6 +436,7 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
   const [tab, setTab] = useState(setup?.tab ?? "");
   const [name, setName] = useState(setup?.name ?? "");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [searched, setSearched] = useState(true);
   const [stages, setStages] = useState<(Stage & { keep: boolean })[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -446,15 +451,20 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
     if (!name) setName(s.name);
   }
 
-  async function check() {
+  /** Read the sheet: the named tab, or with no name whichever tab has the stages. */
+  async function check(want: string) {
     setBusy(true);
     setError("");
+    setTab(want);
     try {
-      const p = await post<Preview>("/api/departments/systems/preview", { spreadsheet_id: id, tab, source });
+      const p = await post<Preview>("/api/departments/systems/preview", { spreadsheet_id: id, tab: want, source });
       setPreview(p);
+      setTab(p.tab);
+      setSearched(!want.trim());
       setStages(p.layout.stages.map((s) => ({ ...s, keep: true })));
     } catch (e) {
       setError(errText(e));
+      if (preview) setTab(preview.tab); // the stages shown are still that tab's
     } finally {
       setBusy(false);
     }
@@ -466,12 +476,12 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
     try {
       const body = kind === "link"
         ? { name, kind, link: pasted.trim() || (id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : ""), spreadsheet_id: "" }
-        : { name, kind, source, spreadsheet_id: id, tab,
+        : { name, kind, source: preview!.source, spreadsheet_id: id, tab: preview!.tab,
             layout: { ...preview!.layout, stages: stages.filter((s) => s.keep).map((s) => ({
               name: s.name, doer: s.doer, doer_col: s.doer_col, plan_col: s.plan_col, actual_col: s.actual_col, status_col: s.status_col })) } };
       if (setup) {
         const { layout } = body as { layout: Layout };
-        const r = await put<{ refresh: { ok: boolean; error?: string } }>(`/api/fms/systems/${setup.id}/setup`, { source, spreadsheet_id: id, tab, layout });
+        const r = await put<{ refresh: { ok: boolean; error?: string } }>(`/api/fms/systems/${setup.id}/setup`, { source: preview!.source, spreadsheet_id: id, tab: preview!.tab, layout });
         if (!r.refresh.ok) throw new Error(r.refresh.error || "Could not read the sheet");
       } else {
         await post(`/api/departments/${deptId}/systems`, body);
@@ -515,8 +525,14 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
           </div>
         </div>
         {kind === "fms" && (
-          <label className="text-[13px] text-ink-2">Tab (empty = first tab)
-            <input className={`${inputCls} mt-1`} value={tab} onChange={(e) => { setTab(e.target.value); setPreview(null); }} />
+          <label className="text-[13px] text-ink-2">{preview ? "Tab" : "Tab (leave empty: BSM AI looks in every tab)"}
+            {preview ? (
+              <select className={`${inputCls} mt-1`} value={tab} disabled={busy} onChange={(e) => check(e.target.value)}>
+                {preview.tabs.map((t) => <option key={t}>{t}</option>)}
+              </select>
+            ) : (
+              <input className={`${inputCls} mt-1`} value={tab} onChange={(e) => setTab(e.target.value)} />
+            )}
           </label>
         )}
       </div>
@@ -524,12 +540,15 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}
 
       {kind === "fms" && !preview && (
-        <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={check}>{busy ? "Reading..." : "Read sheet"}</button>
+        <button className={`${btnPrimary} mt-4`} disabled={!id || busy} onClick={() => check(tab)}>{busy ? (tab.trim() ? "Reading..." : "Looking in every tab...") : "Read sheet"}</button>
       )}
 
       {kind === "fms" && preview && (
-        <div className="mt-4">
-          <p className="text-[13.5px] text-ink-2">
+        <div className={`mt-4 ${busy ? "opacity-60" : ""}`}>
+          {foundNote({ ...preview, left_out: preview.layout.left_out ?? [] }, searched).map((line, i) => (
+            <p key={line} className={`text-[13.5px] ${i ? "text-attn" : "text-ink"}`}>{line}</p>
+          ))}
+          <p className="mt-1 text-[13.5px] text-ink-2">
             {stages.length} stages found · header row {preview.layout.header_row} · {preview.jobs} jobs with a Plan date
             {preview.unparsed > 0 && <span className="text-attn"> · {preview.unparsed} dates not understood</span>}.
             Fix any wrong doer; where each row of a stage has its own doer, pick the doer column.

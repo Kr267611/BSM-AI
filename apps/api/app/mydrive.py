@@ -211,6 +211,19 @@ def sheet_info(file_id: str, max_tabs: int = 20) -> dict:
     return {"title": meta.get("properties", {}).get("title", ""), "tabs": tabs}
 
 
+def tab_names(file_id: str) -> list[str]:
+    """Every tab that has cells (a chart on its own tab has none)."""
+    info = _get(f"{SHEETS}/{_file_id(file_id)}", {"fields": "sheets.properties(title,sheetType,gridProperties.rowCount)"})
+    tabs = [s["properties"] for s in info.get("sheets", [])]
+    return [t["title"] for t in tabs if t.get("sheetType", "GRID") == "GRID"]
+
+
+def ranges(file_id: str, wanted: list[str]) -> list[list[list[str]]]:
+    """Several ranges ("'Tab'!A1:ZZ40") in one call, as the sheet shows them; one grid per range."""
+    data = _get(f"{SHEETS}/{_file_id(file_id)}/values:batchGet", {"ranges": wanted, "valueRenderOption": "FORMATTED_VALUE"})
+    return [[[str(c).strip() for c in row] for row in vr.get("values", [])] for vr in data.get("valueRanges", [])]
+
+
 # ---- read ----------------------------------------------------------------------
 
 def _meta(file_id: str) -> dict:

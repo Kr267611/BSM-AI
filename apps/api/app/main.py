@@ -1231,7 +1231,7 @@ async def fms_system_setup(sid: str, body: FmsSetupIn, request: Request):
     _sheet_access(request, body.spreadsheet_id)
     try:
         refresh = await departments.setup_system(sid, source=body.source, spreadsheet_id=body.spreadsheet_id.strip(),
-                                                 tab=body.tab, layout=body.layout)
+                                                 tab=body.tab, layout=body.layout, by=_user(request))
     except KeyError as e:
         raise HTTPException(404, str(e).strip("'\"")) from e
     except (ValueError, ToolInputError) as e:
