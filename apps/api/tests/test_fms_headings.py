@@ -232,3 +232,9 @@ def test_days_added_to_an_empty_cell_are_an_empty_cell():
 def test_a_number_in_the_stage_name_is_not_a_count():
     grid = [["Lot", "GENERATE NEW LOT NUMBER PLANNED", "GENERATE NEW LOT NUMBER ACTUAL"], ["L1", PLAN, DONE]]
     assert cols(grid)[0][1:] == (1, 2)
+
+
+def test_a_broken_actual_without_a_plan_date_hurts_nobody():
+    grid = [["Lot", "Planned", "Actual"], ["L1", "Not Required", "#REF!"], ["L2", "", "#REF!"], ["L3", PLAN, "#REF!"], ["L4", "#REF!", "#REF!"]]
+    lay = fl.detect(grid)
+    assert fl.extract(grid, lay, "X")[1] == 2 and [u["cell"] for u in fl.unread(grid, lay)] == ["C4"]

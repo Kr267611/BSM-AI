@@ -111,7 +111,7 @@ def parse_date(v, months_first: bool = False) -> date | None:
     return None
 
 
-def _days_only(v) -> bool:
+def days_only(v) -> bool:
     """A formula that adds days to an empty cell: 3, or as the sheet shows it, 02/01/1900."""
     if isinstance(v, bool):
         return False
@@ -120,18 +120,18 @@ def _days_only(v) -> bool:
     return bool(m := NUMBERS.match(_text(v))) and m[3] in ("1899", "1900")
 
 
-def _broken(v) -> bool:
+def broken(v) -> bool:
     """A cell that should be a date, is not, and is not a word either: "#REF!", "12/004/2026", 736. Words ("Not Required",
     "Pending") are what people write on purpose, and the company's own score skips them too."""
     text = _text(v)
-    return text.lower() not in NO_VALUE and not _days_only(v) and (text.startswith("#") or any(ch.isdigit() for ch in text))
+    return text.lower() not in NO_VALUE and not days_only(v) and (text.startswith("#") or any(ch.isdigit() for ch in text))
 
 
 def _holds_dates(values: list[list], h: int, c: int) -> int:
     """What the top rows below a heading hold: 1 more dates than anything else, -1 more of something else, 0 nothing."""
     cells = [v for r in range(h + 1, min(TOP_ROWS, len(values))) if _text(v := _cell(values, r, c)).lower() not in NO_VALUE]
     dates = sum(1 for v in cells if parse_date(v) or parse_date(v, True))
-    other = sum(1 for v in cells if _broken(v) and not str(v).startswith("#")) - dates
+    other = sum(1 for v in cells if broken(v) and not str(v).startswith("#")) - dates
     return 1 if dates > max(other, 0) else -1 if other > 0 else 0
 
 
@@ -374,6 +374,11 @@ def column(c: int) -> str:
     return out
 
 
+def dates_order(values: list[list], layout: dict) -> bool:
+    """This tab writes the month before the day (month_first), as far as its Plan and Actual cells tell."""
+    return month_first(v for _, _, v in _date_cells(values, layout))
+
+
 def filled(values: list[list], layout: dict) -> bool:
     """Something stands in a Plan or Actual cell."""
     return any(_text(v).lower() not in NO_VALUE for _, _, v in _date_cells(values, layout))
@@ -384,18 +389,22 @@ def words(values: list[list], layout: dict) -> dict[str, int]:
     out: dict[str, int] = {}
     for _, _, v in _date_cells(values, layout):
         text = _text(v).lower()
-        if text not in NO_VALUE and not _broken(v) and parse_date(v) is None:
+        if text not in NO_VALUE and not broken(v) and parse_date(v) is None:
             out[text] = out.get(text, 0) + 1
     return dict(sorted(out.items(), key=lambda x: -x[1]))
 
 
 def unread(values: list[list], layout: dict, limit: int = 5) -> list[dict]:
-    """Plan / Actual cells that should be a date and can't be read: the first of each kind (digits do not make a new kind)."""
-    order, seen, out = month_first(v for _, _, v in _date_cells(values, layout)), set(), []
+    """The cells that `extract` counts as unread: the first of each kind (digits do not make a new kind)."""
+    order, seen, out, plan = dates_order(values, layout), set(), [], {}
+    plans = {s["plan_col"] for s in layout["stages"]}
+    of = {s["actual_col"]: s["plan_col"] for s in layout["stages"]}
     for r, c, v in _date_cells(values, layout):
-        text = _text(v)
+        text, day = _text(v), parse_date(v, order)
+        if c in plans:
+            plan[c] = day
         kind = re.sub(r"\d", "9", text.lower())
-        if not _broken(v) or kind in seen or parse_date(v, order) is not None:
+        if day or not broken(v) or kind in seen or c in of and not plan[of[c]]:
             continue
         seen.add(kind)
         out.append({"cell": f"{column(c)}{r + 1}", "text": text[:60]})
@@ -405,19 +414,19 @@ def unread(values: list[list], layout: dict, limit: int = 5) -> list[dict]:
 
 
 def extract(values: list[list], layout: dict, system: str, tab: str = "") -> tuple[list[StageJob], int]:
-    """One StageJob per (data row x stage) whose Plan is a date, and how many cells that should be a date
-    could not be read (words like "Not Required" are not counted: `words`)."""
+    """One StageJob per (data row x stage) whose Plan is a date, and how many cells that should be a date could not be
+    read. Words like "Not Required" are not counted (`words`), nor an Actual without a Plan date: there is no job."""
     jobs, unparsed = [], 0
-    order = month_first(v for _, _, v in _date_cells(values, layout))
+    order = dates_order(values, layout)
     for r in range(layout["data_row"] - 1, len(values)):
         key = "|".join(_text(_cell(values, r, c)) for c in layout["key_cols"]) or str(r + 1)
         for s in layout["stages"]:
             raw_plan, raw_actual = _cell(values, r, s["plan_col"]), _cell(values, r, s["actual_col"])
             plan, actual = parse_date(raw_plan, order), parse_date(raw_actual, order)
-            unparsed += sum(1 for raw, got in ((raw_plan, plan), (raw_actual, actual))
-                            if got is None and _broken(raw))
             if plan is None:
+                unparsed += broken(raw_plan)
                 continue
+            unparsed += actual is None and broken(raw_actual)
             doer = _text(_cell(values, r, s["doer_col"])) if s.get("doer_col") is not None else ""
             jobs.append(StageJob(system=system, row_no=r + 1, row_key=key, stage=s["name"], doer=doer or s["doer"],
                                  plan=plan, actual=actual, tab=tab))

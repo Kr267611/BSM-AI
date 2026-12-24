@@ -138,7 +138,7 @@ function SheetCardTable({ card }: { card: SheetCard }) {
   return (
     <div className="mt-3">
       <p className="text-[12.5px] text-ink-2">
-        {card.spreadsheet} › {card.tab}: {card.count} badlaav
+        {card.spreadsheet} › {card.tab}: {card.count} {card.count === 1 ? "change" : "changes"}
       </p>
       {card.warnings.length > 0 && (
         <ul className="mt-1.5 space-y-0.5 text-[12.5px] text-attn">

@@ -43,6 +43,25 @@ def col_letters(index: int) -> str:
     return out
 
 
+# One token of a formula: text in quotes, a tab name in quotes, or a cell reference (LOG10( is a function, A1! a tab).
+_TOKEN = re.compile(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|(?<![\w.$])(\$?[A-Z]{1,3})(\$?)(\d+)(?![\w.(!])", re.I)
+
+
+def shifted(formula: str, by: int) -> str:
+    """A formula as Google Sheets copies it `by` rows down: rows without a $ move along. ValueError when one would leave
+    the sheet."""
+    if not formula.startswith("="):
+        return formula
+
+    def move(m: re.Match) -> str:
+        if not m[3] or m[2]:
+            return m[0]
+        if (row := int(m[3]) + by) < 1:
+            raise ValueError(f"{m[0]} would leave the sheet")
+        return f"{m[1]}{row}"
+    return _TOKEN.sub(move, formula)
+
+
 def _number(v) -> float | None:
     if isinstance(v, bool):
         return None
@@ -121,7 +140,7 @@ def build(tab: str, header: list[str], values: list[list[str]], raw: list[list],
         elif isinstance(rows.get("where"), str):
             parsed = _parse_where(rows["where"])
             if not parsed:
-                return NeedsInput("bad_change", ["where jaise 'Score < 50' ya 'Status = Active' ya 'Name contains Kumar'"])
+                return NeedsInput("bad_change", ["where is like 'Score < 50', 'Status = Active' or 'Name contains Kumar'"])
             name, op, want = parsed
             c = column(name)
             if isinstance(c, NeedsInput):
@@ -143,7 +162,7 @@ def build(tab: str, header: list[str], values: list[list[str]], raw: list[list],
                 if ok:
                     targets.append(i)
         else:
-            return NeedsInput("bad_change", ["rows mein match, where ya new_row do"])
+            return NeedsInput("bad_change", ["rows needs match, where or new_row"])
 
         for name, after in sets.items():
             c = column(name)
@@ -180,5 +199,5 @@ def build(tab: str, header: list[str], values: list[list[str]], raw: list[list],
     if over_formula:
         warnings.append(f"{over_formula} cells will have their formula replaced by a value")
     if formula_change:
-        warnings.append(f"{formula_change} cells ka formula column badlega")
+        warnings.append(f"{formula_change} cells will get another formula")
     return cells, warnings

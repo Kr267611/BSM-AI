@@ -235,6 +235,8 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
         return f"{card['count']} changes to Google Sheet '{card['spreadsheet']}' › {card['tab']}"
     if name == "mydrive_sheet_edit_apply" and card:
         return f"{card['count']} changes to your Google Sheet '{card['spreadsheet']}' › {card['tab']}"
+    if name == "fms_fix_apply" and card:
+        return f"{card['count']} changes to the sheet of {card['spreadsheet']} › {card['tab']}"
     if name == "mydrive_change_apply" and card:
         return f"{card['count']} file changes in your Google Drive"
     if name == "wa_send":

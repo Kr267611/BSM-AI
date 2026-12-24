@@ -50,7 +50,7 @@ export function SheetUndo({ turn }: { turn: Turn }) {
   const applied = turn.steps.filter(
     (s) =>
       s.kind === "tool" &&
-      (s.name === "sheet_edit_apply" || s.name === "mydrive_sheet_edit_apply") &&
+      (s.name === "sheet_edit_apply" || s.name === "mydrive_sheet_edit_apply" || s.name === "fms_fix_apply") &&
       s.result?.status === "applied" &&
       typeof s.result?.plan_id === "string",
   );

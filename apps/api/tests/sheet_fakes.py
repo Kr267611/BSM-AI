@@ -1,5 +1,6 @@
 """An in-memory Google Sheet for sheet-edit tests (sample data only)."""
 import re
+from datetime import date
 
 SAMPLE = [["Name", "Score", "Status", "Total"], ["Asha", "75", "Active", "=B2*2"], ["Bala", "45", "Active", ""],
           ["Chetan", "49", "Review", ""]]
@@ -22,11 +23,21 @@ def _parse(rng: str) -> tuple[str, int, int, int | None, int | None]:
     return tab, r0, c0, (int(m.group(4)) - 1 if m.group(4) else None), _col(m.group(3))
 
 
+def _raw(shown: str, as_text: bool = False):
+    """The value behind what a cell shows: a number, or the day number of a date."""
+    if re.fullmatch(r"-?\d+(\.\d+)?", shown):
+        return float(shown)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", shown) and not as_text:
+        return (date.fromisoformat(shown) - date(1899, 12, 30)).days
+    return shown
+
+
 class FakeSheetIO:
     def __init__(self, grid=None, name="Sample Scoring", sid="s1", tab="Sheet1"):
         self.sheets = {sid: {"name": name, "tabs": {tab: [list(r) for r in (grid or SAMPLE)]}}}
         self.fail = None  # "before" | "after" | "partial": raise from set()
         self.set_calls = 0
+        self.plain_text = False  # the cells are formatted as Plain text: a date stays a text
 
     def grid(self, sid="s1", tab="Sheet1"):
         return self.sheets[sid]["tabs"][tab]
@@ -63,17 +74,17 @@ class FakeSheetIO:
             rows = [[(g[r][c] if r < len(g) and c < len(g[r]) else "") for c in range(c0, c1 + 1)]
                     for r in range(r0, r1 + 1)]
             shown = [[("CALC" if str(v).startswith("=") else str(v)) for v in row] for row in rows]
-            raw = [[(float(v) if re.fullmatch(r"-?\d+(\.\d+)?", str(v)) else v) for v in row] for row in shown]
+            raw = [[_raw(v, self.plain_text) for v in row] for row in shown]
             out.append({"range": rng, "values": shown, "formulas": [[str(v) for v in row] for row in rows], "raw": raw})
         return {"ranges": out}
 
     async def set(self, sid, data):
         self.set_calls += 1
         if self.fail == "before":
-            raise TimeoutError("Google ne 60 second mein jawab nahi diya")
+            raise TimeoutError("Google did not answer within 60 seconds")
         n = len(data) // 2 if self.fail == "partial" else len(data)
         for d in data[:n]:
             self.put(d["range"], d["values"][0][0], sid)
         if self.fail in ("after", "partial"):
-            raise TimeoutError("Google ne 60 second mein jawab nahi diya")
+            raise TimeoutError("Google did not answer within 60 seconds")
         return {"updated_cells": n}

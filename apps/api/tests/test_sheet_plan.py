@@ -81,7 +81,7 @@ def test_value_over_formula_warns():
     assert cells[0].before_formula == "=B2*2"
     assert any("formula replaced by a value" in w for w in warnings)
     _, warnings = run([{"rows": {"match": {"Name": "Asha"}}, "set": {"Total": "=B2*3"}}], formulas=forms)
-    assert any("formula column badlega" in w for w in warnings)
+    assert any("will get another formula" in w for w in warnings)
 
 
 def test_bad_where_needs_input():

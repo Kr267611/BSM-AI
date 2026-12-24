@@ -135,13 +135,22 @@ every department's systems (one Google Sheet each), their stages and doers, the 
   sheet_edit_apply.
 - A past week's score moves when late jobs get done; at_week_close is the score saved when that week ended. Say which
   one you give."""
-# Since 2026-12-24 the bot reads every tab of a system's sheet.
-FMS_INSTRUCTIONS = FMS_INSTRUCTIONS_2026_12_22.replace("""fms_sheet_rows (a sheet's live rows with each cell's value and formula).
+# Since 2026-12-24 the bot reads every tab of a system's sheet; then it also got tools that find and correct what is wrong.
+FMS_INSTRUCTIONS_2026_12_24 = FMS_INSTRUCTIONS_2026_12_22.replace("""fms_sheet_rows (a sheet's live rows with each cell's value and formula).
 """, """fms_sheet_tab (any tab of a system's sheet), fms_sheet_rows (live rows with each
   cell's value and formula, of any tab).
 - Asked about a sheet or one of its tabs: fms_sheet_tab, also when the system's setup is pending. Without a tab name it
   lists all tabs; then open the one that fits. Tab named but not the system: fms_systems with the tab name as query. Say
   which tab the answer is from. Every total or count comes from its sum_columns / group_by, never from adding rows up.
+""")
+FMS_INSTRUCTIONS = FMS_INSTRUCTIONS_2026_12_24.replace("""- Filling an Actual date or remark in a sheet: sheet_edit_preview (sheet name, row, column), then its plan_id to
+  sheet_edit_apply.
+""", """- "What is wrong in this sheet": fms_problems, with the system for its single cells. Say what each fault does to the score.
+- Changing cells of an FMS sheet (an Actual date, a remark, a mistyped date, a broken formula), any tab: fms_fix_preview
+  (sheet row numbers, column letters), then its plan_id to fms_fix_apply; the person approves the card. Doers fill Actual and
+  Status only. Never type over a formula; a broken one is copied from a row where it works (same_as_row). When the right date
+  is not certain from the row, ask; never guess one. Tell them what the card warns about.
+- Changing a sheet that is not an FMS system's: sheet_edit_preview, then its plan_id to sheet_edit_apply.
 """)
 FMS_INSTRUCTIONS_2026_12_21 = FMS_INSTRUCTIONS_2026_12_22.split("- Reminder to late doers:")[0] + """- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
   sheet_edit_preview (sheet name, row, column), then its plan_id to sheet_edit_apply."""
@@ -207,7 +216,7 @@ def init() -> None:
                         (desc, json.dumps(starters), bot_id, list(OLD_BOT_TEXT[bot_id])))
         con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions = ANY(%s)",
                     (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS, FMS_INSTRUCTIONS_2026_12_21,
-                                         FMS_INSTRUCTIONS_2026_12_22]))
+                                         FMS_INSTRUCTIONS_2026_12_22, FMS_INSTRUCTIONS_2026_12_24]))
         _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return
