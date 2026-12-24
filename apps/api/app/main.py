@@ -1165,20 +1165,25 @@ def fms_by_doer(request: Request, weeks: int = 4, week: str = ""):
     return _dept_call(departments.by_doer, weeks, week or None, _only(request))
 
 
-@app.get("/api/fms/dashboard")
-def fms_board(request: Request, weeks: int = 1, department: str = ""):
-    """The dashboard: score, what happens now, where work is stuck, whether the systems run. Own departments only."""
+def _fms_scope(request: Request, department: str, system: str) -> None:
     if department:
         _department_access(request, department)
-    return _dept_call(fms_dashboard.build, weeks, department, _only(request))
+    if system:
+        _system_access(request, system)
+
+
+@app.get("/api/fms/dashboard")
+def fms_board(request: Request, weeks: int = 1, department: str = "", system: str = "", doer: str = ""):
+    """The dashboard: of all own departments, or of one department, one system, or one doer of a department."""
+    _fms_scope(request, department, system)
+    return _dept_call(fms_dashboard.build, weeks, department, system, doer, _only(request))
 
 
 @app.get("/api/fms/jobs")
-def fms_board_jobs(request: Request, what: str, department: str = ""):
-    """The jobs behind one of the dashboard's counts, longest waiting first."""
-    if department:
-        _department_access(request, department)
-    return _dept_call(fms_dashboard.jobs, what, department, _only(request))
+def fms_board_jobs(request: Request, what: str, weeks: int = 1, department: str = "", system: str = "", doer: str = "", stage: str = ""):
+    """The jobs behind one of the dashboard's counts, most days first."""
+    _fms_scope(request, department, system)
+    return _dept_call(fms_dashboard.jobs, what, weeks, department, system, doer, stage, _only(request))
 
 
 # ---- FMS follow-up: doer list, reminders, Monday report, My score ------------------------------

@@ -128,13 +128,13 @@ def by_doer(jobs: Iterable[tuple[str, StageJob]], start: date, end: date, today:
             "few": sorted(few, key=lambda r: (-r["planned"], -r["late_now"], r["doer"])), "no_name": no_name}
 
 
-def waiting(jobs: Iterable[tuple[str, StageJob]], today: date, top: int = 5) -> dict:
+def waiting(jobs: Iterable[tuple[str, StageJob]], today: date, top: int = 5, oldest: int = 5) -> dict:
     """The dashboard's "Late now": open jobs planned before today, any week. `jobs`: (department id, stage-job) pairs.
 
     ages:                   how many wait how long (AGES)
     systems, stages, doers: the `top` with the most of them, "days" = their longest wait, which breaks a tie
     no_doer:                those without a doer name, who are in no doer's line
-    oldest:                 the pairs waiting longest
+    oldest:                 the `oldest` pairs waiting longest
     """
     late = [(d, j) for d, j in jobs if j.actual is None and j.plan < today]
     days = [(today - j.plan).days for _, j in late]
@@ -151,4 +151,10 @@ def waiting(jobs: Iterable[tuple[str, StageJob]], today: date, top: int = 5) -> 
     return {"late_now": len(late), "ages": {k: sum(1 for n in days if n >= a and (b is None or n <= b)) for k, (a, b) in AGES.items()},
             **{k: [{n: v for n, v in r.items() if n != "_job"} for r in rows[:top]] for k, rows in out.items()},
             "no_doer": sum(1 for _, j in late if not ds.normal_doer(j.doer)),
-            "oldest": sorted(late, key=lambda x: (x[1].plan, x[1].system, x[1].row_no))[:top]}
+            "oldest": sorted(late, key=lambda x: (x[1].plan, x[1].system, x[1].row_no))[:oldest]}
+
+
+def most_delayed(jobs: Iterable[tuple[str, StageJob]], start: date, end: date, top: int) -> list[tuple[str, StageJob]]:
+    """The period's jobs that were done, but longest after their Plan date."""
+    late = [(d, j) for d, j in jobs if start <= j.plan <= end and j.actual and j.actual > j.plan]
+    return sorted(late, key=lambda x: (x[1].plan - x[1].actual, x[1].system, x[1].row_no))[:top]

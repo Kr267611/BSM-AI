@@ -40,8 +40,15 @@ def test_the_most_stuck_come_first_and_the_longest_wait_breaks_a_tie():
 
 
 def test_the_lists_stay_short():
-    out = fms_weak.waiting([job(ago(n + 1), system=f"S{n}", doer=f"Doer {n}", row_no=n) for n in range(20)], TODAY, top=5)
-    assert [len(out[k]) for k in ("systems", "stages", "doers", "oldest")] == [5, 5, 5, 5] and out["late_now"] == 20
+    out = fms_weak.waiting([job(ago(n + 1), system=f"S{n}", doer=f"Doer {n}", row_no=n) for n in range(20)], TODAY, top=5, oldest=10)
+    assert [len(out[k]) for k in ("systems", "stages", "doers", "oldest")] == [5, 5, 5, 10] and out["late_now"] == 20
+
+
+def test_the_most_delayed_are_the_period_jobs_done_longest_after_their_plan():
+    jobs = [job(ago(9), ago(7), row_no=1), job(ago(9), ago(2), row_no=2), job(ago(9), ago(9), row_no=3), job(ago(9), None, row_no=4),
+            job(ago(40), ago(1), row_no=5)]
+    assert [(j.row_no, (j.actual - j.plan).days) for _, j in fms_weak.most_delayed(jobs, ago(10), ago(4), 10)] == [(2, 7), (1, 2)]
+    assert len(fms_weak.most_delayed(jobs, ago(10), ago(4), 1)) == 1
 
 
 # ---- the page's numbers --------------------------------------------------------------------------
@@ -136,22 +143,93 @@ def test_where_work_is_stuck_names_people_and_systems(panel):
         ("Order FMS", "Production", 5, 16), ("Spare FMS", "Production", 1, 100), ("Stock FMS", "Store", 1, 9)]
     assert (s["stages"][0]["system"], s["stages"][0]["stage"], s["stages"][0]["late_now"]) == ("Order FMS", "S2 Packing", 4)
     assert [(r["doer"], r["late_now"]) for r in s["doers"]] == [("Ramesh", 6)] and s["no_doer"] == 1
-    first = s["oldest"][0]
-    assert (first["system"], first["department"], first["stage"], first["doer"], first["days"], first["row_no"]) == (
-        "Spare FMS", "Production", "S1 Cutting", "Ramesh", 100, 10)
-    assert first["link"].endswith("/sheet-1/edit") and first["department_id"] == panel.d["Production"]
 
 
 @pytest.mark.db
-def test_departments_side_by_side_and_one_department_shows_its_systems(panel):
-    rows = board(panel)["rows"]
-    assert [(r["name"], r["score_pct"], r["before"], r["late_now"], r["systems"]) for r in rows] == [
-        ("Production", -41.67, -50.0, 6, 2), ("Store", -16.67, None, 1, 1)]
+def test_the_ten_tasks_stuck_longest_and_the_ten_done_latest(panel):
+    t = board(panel)["tasks"]
+    first = t["stuck"][0]
+    assert (first["system"], first["department"], first["stage"], first["doer"], first["days"], first["row_no"], first["actual"]) == (
+        "Spare FMS", "Production", "S1 Cutting", "Ramesh", 100, 10, None)
+    assert first["link"].endswith("/sheet-1/edit") and first["department_id"] == panel.d["Production"]
+    assert len(t["stuck"]) == 7 and [(d["system"], d["days"], d["actual"]) for d in t["delayed"]] == [("Order FMS", 2, "2026-12-03")] * 2
+    panel.add("Stock FMS", date(2026, 12, 2), None, doer="Mohan", n=20)
+    assert len(board(panel)["tasks"]["stuck"]) == 10
+
+
+# ---- from all departments down to one doer --------------------------------------------------------
+
+NUMBERS = ("planned", "done", "done_on_time", "late", "pending", "late_now", "score_pct")
+
+
+def numbers(row):
+    return tuple(row[k] for k in NUMBERS)
+
+
+@pytest.mark.db
+def test_the_departments_with_all_their_numbers(panel):
+    out = board(panel)
+    assert out["level"] == "all" and list(out["tables"]) == ["departments"]
+    assert [(r["name"], *numbers(r), r["before"], r["systems"]) for r in out["tables"]["departments"]] == [
+        ("Production", 12, 8, 6, 2, 4, 6, -41.67, -50.0, 2), ("Store", 6, 5, 5, 0, 1, 1, -16.67, None, 1)]
+
+
+@pytest.mark.db
+def test_a_department_opens_all_its_systems_and_its_doers(panel):
     out = board(panel, department=panel.d["Production"])
-    assert out["department"] == panel.d["Production"] and [d["name"] for d in out["departments"]] == ["Production", "Store"]
-    assert [(r["name"], r["system_id"], r["score_pct"], r["late_now"]) for r in out["rows"]] == [
-        ("Order FMS", panel.s["Order FMS"], -41.67, 5), ("Spare FMS", panel.s["Spare FMS"], None, 1)]
-    assert out["total"]["planned"] == 12 and out["now"]["late_now"] == 6 and "Stock FMS" not in json.dumps(out)
+    assert (out["level"], out["department"], out["names"]["department"]) == ("department", panel.d["Production"], "Production")
+    assert [d["name"] for d in out["departments"]] == ["Production", "Store"] and list(out["tables"]) == ["systems", "doers"]
+    assert [(r["name"], r["system_id"], *numbers(r)) for r in out["tables"]["systems"]] == [
+        ("Order FMS", panel.s["Order FMS"], 12, 8, 6, 2, 4, 5, -41.67), ("Spare FMS", panel.s["Spare FMS"], 0, 0, 0, 0, 0, 1, None)]
+    assert [(r["name"], *numbers(r)) for r in out["tables"]["doers"]] == [("Ramesh", 6, 2, 0, 2, 4, 6, -83.33), ("Asha", 6, 6, 6, 0, 0, 0, 0.0)]
+    assert numbers(out["total"]) == (12, 8, 6, 2, 4, 6, -41.67) and out["now"]["late_now"] == 6
+    assert "Stock FMS" not in json.dumps(out) and {t["department"] for t in out["tasks"]["stuck"]} == {"Production"}
+
+
+@pytest.mark.db
+def test_a_system_opens_its_doers_and_stages(panel):
+    out = board(panel, system=panel.s["Order FMS"])
+    assert (out["level"], out["department"], out["system"]) == ("system", panel.d["Production"], panel.s["Order FMS"])
+    assert out["names"] == {"department": "Production", "system": "Order FMS", "doer": ""} and list(out["tables"]) == ["doers", "stages"]
+    assert [(r["name"], *numbers(r)) for r in out["tables"]["doers"]] == [("Ramesh", 6, 2, 0, 2, 4, 5, -83.33), ("Asha", 6, 6, 6, 0, 0, 0, 0.0)]
+    assert [(r["name"], r["planned"], r["late_now"]) for r in out["tables"]["stages"]] == [("S2 Packing", 4, 4), ("S1 Cutting", 8, 1)]
+    assert numbers(out["total"]) == (12, 8, 6, 2, 4, 5, -41.67) and out["total"]["before"] == -50.0
+    assert len(out["tasks"]["stuck"]) == 5 and "Spare FMS" not in json.dumps(out)
+    assert out["sheet"]["link"].endswith("/sheet-0/edit") and out["sheet"]["last_read_at"] == 1000.0
+    assert [r["doer"] for r in out["people"]["low_doers"]] == ["Ramesh"]
+
+
+@pytest.mark.db
+def test_jobs_without_a_doer_are_a_line_of_their_own_that_opens_nobody(panel):
+    rows = board(panel, system=panel.s["Stock FMS"])["tables"]["doers"]
+    assert [(r["name"], r["doer"], r["planned"], r["score_pct"]) for r in rows] == [("No doer name", "", 1, -100.0), ("Mohan", "Mohan", 5, 0.0)]
+
+
+@pytest.mark.db
+def test_a_doer_opens_everything_about_them(panel):
+    panel.add("Spare FMS", date(2026, 12, 1), date(2026, 12, 1), doer=" ramesh ", n=1)  # the same person, typed otherwise
+    out = board(panel, department=panel.d["Production"], doer="Ramesh")
+    assert (out["level"], out["doer"], out["names"]["doer"]) == ("doer", "Ramesh", "Ramesh")
+    assert numbers(out["total"]) == (7, 3, 1, 2, 4, 6, -71.43) and out["total"]["before"] == -50.0
+    assert [(r["name"], *numbers(r)) for r in out["tables"]["systems"]] == [
+        ("Order FMS", 6, 2, 0, 2, 4, 5, -83.33), ("Spare FMS", 1, 1, 1, 0, 0, 1, 0.0)]
+    assert list(out["tables"]) == ["systems", "stages"] and out["trend"][-1]["planned"] == 7
+    assert out["now"]["due_today"] == {"planned": 3, "open": 2} and {t["doer"].casefold() for t in out["tasks"]["stuck"]} == {"ramesh"}
+    assert "Asha" not in json.dumps(out)
+
+
+@pytest.mark.db
+def test_a_department_or_system_that_is_gone_is_said_so(panel):
+    for url in ("/api/fms/dashboard", "/api/fms/jobs"):
+        for q in ({"department": "gone"}, {"system": "gone"}, {"department": panel.d["Store"], "system": panel.s["Order FMS"]}):
+            assert panel.get(url, params={**q, "what": "late"}, headers=H(ADMIN)).status_code == 404, (url, q)
+
+
+@pytest.mark.db
+def test_a_doer_needs_a_department_and_the_wrong_name_is_no_error(panel):
+    assert panel.get("/api/fms/dashboard", params={"doer": "Ramesh"}, headers=H(ADMIN)).status_code == 400
+    out = board(panel, department=panel.d["Store"], doer="Ramesh")
+    assert out["total"]["planned"] == 0 and out["tables"]["systems"] == []
 
 
 @pytest.mark.db
@@ -193,16 +271,18 @@ def test_only_own_departments(panel):
     assert [d["name"] for d in out["departments"]] == ["Store"] and out["total"]["planned"] == 6
     assert "Order FMS" not in json.dumps(out) and "Production" not in json.dumps(out)
     # One department only: its systems, not a table with one line.
-    assert [r["name"] for r in out["rows"]] == ["Stock FMS"] and out["department"] == panel.d["Store"]
+    assert out["level"] == "department" and [r["name"] for r in out["tables"]["systems"]] == ["Stock FMS"] and out["department"] == panel.d["Store"]
     for url in ("/api/fms/dashboard", "/api/fms/jobs?what=late"):
-        assert panel.get(url, params={"department": panel.d["Production"], "what": "late"}, headers=H(VIEWER)).status_code == 404
+        for q in ({"department": panel.d["Production"]}, {"system": panel.s["Order FMS"]},
+                  {"department": panel.d["Store"], "system": panel.s["Order FMS"]}, {"department": panel.d["Production"], "doer": "Ramesh"}):
+            assert panel.get(url, params={**q, "what": "late"}, headers=H(VIEWER)).status_code == 404, (url, q)
 
 
 @pytest.mark.db
 def test_nothing_connected_yet(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(dp, "_today", lambda: TODAY)
     out = board(env)
-    assert out["departments"] == [] and out["total"]["score_pct"] is None and out["total"]["change"] is None and out["rows"] == []
+    assert out["departments"] == [] and out["total"]["score_pct"] is None and out["total"]["change"] is None and out["tables"]["departments"] == []
     assert out["health"]["total"] == 0 and out["health"]["last_read_at"] is None and out["now"]["late_now"] == 0
 
 
@@ -221,6 +301,13 @@ def test_every_count_opens_exactly_its_jobs(panel):
     assert {k: len(listed(panel, k)) for k in now["ages"]} == now["ages"]
     assert len(listed(panel, "due_today")) == now["due_today"]["open"] and len(listed(panel, "done_today")) == now["done_today"]
     assert len(listed(panel, "late", department=panel.d["Store"])) == 1
+    for scope in ({}, {"department": panel.d["Production"]}, {"system": panel.s["Order FMS"]}, {"department": panel.d["Production"], "doer": "Ramesh"},
+                  {"system": panel.s["Order FMS"], "stage": "S2 Packing"}):
+        t = board(panel, **{k: v for k, v in scope.items() if k != "stage"})
+        t = t["total"] if "stage" not in scope else next(r for r in t["tables"]["stages"] if r["name"] == scope["stage"])
+        got = {k: len(listed(panel, w, weeks=1, **scope)) for k, w in (("planned", "planned"), ("done", "done"), ("done_on_time", "on_time"),
+                                                                       ("late", "delayed"), ("pending", "pending"), ("late_now", "late"))}
+        assert got == {k: t[k] for k in got}, scope
     assert panel.get("/api/fms/jobs", params={"what": "all"}, headers=H(ADMIN)).status_code == 400
 
 

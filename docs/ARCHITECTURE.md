@@ -320,13 +320,15 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 
 **FMS panel** (`/fms`, people with the FMS module, only their departments), eleven tabs:
 
-- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=`, `fms_dashboard.build`, spec
-  `docs/superpowers/specs/2026-12-24-fms-dashboard-design.md`): one page for "what is and is not happening". Score of the period with
-  its change and the last 8 weeks; right now (due today, done today, this week so far, late now by age); where work is stuck
-  (systems, stages, doers, longest waiting jobs); departments, or one department's systems; lowest and best; and whether the
-  systems run: which need a person and why, and connected ones with nothing marked done for 14 days. The numbers are the other
-  tabs' own (`_stage_pairs`, `fms_weak.side`, `by_doer`, `waiting`); only weeks outside the period and today's work are counted in
-  SQL. `GET /api/fms/jobs?what=...` lists the jobs behind a count of "Right now" over all departments the person sees, at most 300.
+- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=&system=&doer=`, `fms_dashboard.build`, spec
+  `docs/superpowers/specs/2026-12-24-fms-dashboard-design.md`): from all departments down to one doer. The departments are on top;
+  a department opens its systems, a system its doers and stages, a doer everything about them in that department
+  (`fms_dashboard.Scope`). Every step has the same numbers (score, planned, actual, on time, delayed, pending, overdue), the ten tasks
+  stuck longest and the ten done latest, the score week by week and today's work, and its own address (`&dept=&system=&doer=`), so
+  Back goes one step up. "Overdue" is what the other tabs call "Late now". The first two steps also show where work is stuck and
+  whether the systems run: which need a person and why, and connected ones with nothing marked done for 14 days. The numbers are the
+  other tabs' own (`_stage_pairs`, `fms_weak.side`, `by_doer`, `waiting`); only weeks outside the period and today's work are counted
+  in SQL. `GET /api/fms/jobs?what=...` with the same filters (and `stage`) lists the jobs behind any count, at most 300.
   Its question box hands the text to `<Chat bot="fms" first=... />` inside the page, never through the address.
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is

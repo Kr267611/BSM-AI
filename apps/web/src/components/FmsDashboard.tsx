@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, RefreshCw, Send } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { ArrowDown, ArrowUp, ChevronRight, RefreshCw, Send } from "lucide-react";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
 import { GradeChip, JobsPanel, day, errText, pct, weekLabel, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
 import { PeriodPicker } from "@/components/PeriodPicker";
@@ -11,33 +12,40 @@ import { Waiting } from "@/components/Waiting";
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { post, timeAgo } from "@/lib/api";
 import { days } from "@/lib/bySystem";
-import { boardUrl, change, countJobsUrl, jobKey, trendShape, type Tone } from "@/lib/fmsDashboard";
+import { boardUrl, change, countJobsUrl, crumbs, jobKey, pageUrl, placeOf, sortLines, trendShape, type Place, type Tone } from "@/lib/fmsDashboard";
 import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { useKept } from "@/lib/useKept";
 
 // ---- types (as GET /api/fms/dashboard sends them) ----------------------------------------
 
-type Line = Score & { grade: Grade; before: number | null; change: number | null; late_now: number; avg_delay: number | null };
+type Line = Score & { grade: Grade; before?: number | null; change?: number | null; late_now: number; avg_delay: number | null };
 type Named = { system: string; system_id: string; department: string; department_id: string };
+type Row = Line & { name: string; department_id: string; system_id?: string; system?: string; systems?: number; stage?: string; doer?: string };
 type Stuck = { late_now: number; days: number };
-type Oldest = Named & { stage: string; doer: string; row_no: number; row_key: string; tab: string; plan: string; days: number; link: string };
+type Task = Named & { stage: string; doer: string; row_no: number; row_key: string; tab: string; plan: string; actual: string | null; days: number; link: string };
 type Week = { week: string; planned: number; done: number; late: number; pending: number; score_pct: number | null };
 type Age = "late_week" | "late_month" | "late_old";
 type Doer = { doer: string; department: string; department_id: string; planned: number; done: number; score_pct: number; grade: Grade };
 type Problem = Named & { state: State | "dates" | "tabs"; why: string };
+type Level = "all" | "department" | "system" | "doer";
 type Data = {
-  week: string; weeks: number; start: string; end: string; today: string; department: string; departments: { id: string; name: string }[];
+  week: string; weeks: number; start: string; end: string; today: string; departments: { id: string; name: string }[];
+  level: Level; department: string; system: string; doer: string; names: { department: string; system: string; doer: string };
   settings: { yellow: number; red: number }; total: Line; trend: Week[];
+  sheet: { link: string; last_read_at: number | null; last_error: string } | null;
+  tables: { departments?: Row[]; systems?: Row[]; doers?: Row[]; stages?: Row[] };
   now: { due_today: { planned: number; open: number }; done_today: number; this_week: { start: string; planned: number; done: number };
     late_now: number; ages: Record<Age, number> };
   stuck: { systems: (Named & Stuck)[]; stages: (Named & Stuck & { stage: string })[];
-    doers: (Stuck & { doer: string; department: string; department_id: string })[]; no_doer: number; oldest: Oldest[] };
-  rows: (Line & { name: string; department_id: string; system_id?: string; systems?: number })[];
+    doers: (Stuck & { doer: string; department: string; department_id: string })[]; no_doer: number };
+  tasks: { stuck: Task[]; delayed: Task[] };
   people: { low_systems: (Line & Named)[]; low_doers: Doer[]; best_doers: Doer[]; min_jobs: number };
   health: { total: number; states: Record<Exclude<State, "band">, number>; problems: Problem[];
     quiet: (Named & { last_done: string | null; late_now: number })[]; quiet_days: number; last_read_at: number | null };
 };
-type OnJobs = (f: JobFilter) => void;
+/** Opens the jobs behind a count; `where` is the place whose count it is. */
+type OnCount = (what: string, title: string, total: number, where: Place & { stage?: string }) => void;
+type Go = (place: Place) => void;
 
 const AGAIN = 5 * 60_000; // ms; sheets are read every 15 minutes
 const card = "rounded-xl border border-line bg-surface";
@@ -45,18 +53,20 @@ const TONE: Record<Tone, string> = { ok: "text-ok", bad: "text-bad", muted: "tex
 const share = (part: number, whole: number) => `${whole ? (part / whole) * 100 : 0}%`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The Dashboard tab of the FMS panel: what is and is not happening in every system, on one page.
+/** The Dashboard tab of the FMS panel. All departments are on top; a department opens its systems, a system its doers, and a
+ *  doer everything about them. Every step shows the same numbers and has its own address, so Back works.
  *  onAsk: sends a question to Ask FMS; missing for people without Chat. */
 export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => void }) {
+  const place = placeOf(useSearchParams());
   const [weeks, setWeeks] = useState<number>(1);
-  const [dept, setDept] = useState("");
-  const { data: now, fresh, error, load } = useKept<Data>(boardUrl(weeks, dept));
-  const [shown, setShown] = useState<Data | null>(null); // stays, dimmed, while the numbers for other filters come
+  const { data: now, fresh, error, load } = useKept<Data>(boardUrl(weeks, place));
+  const [shown, setShown] = useState<Data | null>(null); // stays, dimmed, while the numbers of the next place come
   if (now && now !== shown) setShown(now);
-  const data = now ?? shown;
+  const data = now ?? (error ? null : shown);
   const [jobs, setJobs] = useState<JobFilter | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
+  const top = useRef<HTMLDivElement>(null);
   const me = useMe();
   const edit = can(me, "fms", "edit");
 
@@ -64,6 +74,13 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
     const t = setInterval(() => document.visibilityState === "visible" && load(), AGAIN);
     return () => clearInterval(t);
   }, [load]);
+
+  const go: Go = (to) => {
+    window.history.pushState(null, "", pageUrl(to));
+    top.current?.focus({ preventScroll: true }); // what was pressed is gone
+    top.current?.scrollIntoView();
+  };
+  const count: OnCount = (what, title, total, where) => setJobs({ title, dept: where.dept ?? "", url: countJobsUrl(what, weeks, where), total });
 
   async function readSheets() {
     setBusy(true);
@@ -78,18 +95,29 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
     }
   }
 
-  if (!data) return <Waiting what="the dashboard" error={error} retry={load} />;
-  const connected = data.health.last_read_at !== null || data.rows.some((r) => r.planned > 0 || r.late_now > 0);
+  if (!data) {
+    return (
+      <div ref={top} tabIndex={-1} className="outline-none">
+        {place.dept && <button className={`${btnGhost} mb-4`} onClick={() => go({})}>All departments</button>}
+        <Waiting what="the dashboard" error={error} retry={load} />
+      </div>
+    );
+  }
+  const { level, tables } = data;
+  const here: Place = { dept: data.department || undefined, system: data.system || undefined, doer: data.doer || undefined };
+  const connected = data.health.last_read_at !== null || data.total.planned > 0 || data.total.late_now > 0;
+  const table = { data, count, go };
 
   return (
-    <div>
+    <div ref={top} tabIndex={-1} className="scroll-mt-4 [overflow-anchor:none] outline-none">
+      <Path data={data} go={go} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <PeriodPicker weeks={weeks} onChange={setWeeks} range={`${day(data.start)} – ${day(data.end)}`} updating={!fresh && !error} />
-          <DepartmentSelect departments={data.departments} value={dept} onChange={setDept} className={inputCls.replace("w-full", "w-auto")} />
+          <DepartmentSelect departments={data.departments} value={data.department} onChange={(dept) => go(dept ? { dept } : {})} className={inputCls.replace("w-full", "w-auto")} />
         </div>
         <div className="flex items-center gap-3 text-[13px] text-ink-3">
-          {data.health.last_read_at !== null && <span>Sheets read {timeAgo(data.health.last_read_at)}</span>}
+          {data.health.last_read_at !== null && <span>{level === "system" ? "Sheet" : "Sheets"} read {timeAgo(data.health.last_read_at)}</span>}
           {edit && seesAllDepartments(me) && (
             <button className={btnGhost} onClick={readSheets} disabled={busy}>
               <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy ? "animate-spin motion-reduce:animate-none" : ""} /> {busy ? "Reading sheets…" : "Read sheets now"}</span>
@@ -100,19 +128,30 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
       {failed && <div className="mb-4"><ErrorNote text={failed} /></div>}
       {error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
       <div className={`transition-opacity ${now ? "" : "opacity-50"}`} aria-busy={!now}>
-        {connected ? (
-          <>
-            <ScoreCard data={data} />
-            <RightNow data={data} onJobs={setJobs} />
-            {onAsk && <Ask onAsk={onAsk} />}
-            <StuckPart data={data} onJobs={setJobs} edit={edit} />
-            <Rows data={data} onJobs={setJobs} onPick={setDept} />
-            <People data={data} onJobs={setJobs} />
-          </>
+        {level === "system" && <SystemNotes data={data} />}
+        {!connected ? (
+          level === "system" ? null : <p className="mb-8 text-[14px] text-ink-2">No system is connected here yet, so there are no numbers. On the <SystemsLink /> tab press &quot;Connect all sheets&quot;.</p>
         ) : (
-          <p className="mb-8 text-[14px] text-ink-2">No system is connected here yet, so there are no numbers. On the <SystemsLink /> tab press &quot;Connect all sheets&quot;.</p>
+          <>
+            {level === "all"
+              ? <Numbers {...table} title="Departments" first="Department" rows={tables.departments ?? []} total words note="Lowest score first. Press a department to see its systems." />
+              : <ScoreCard data={data} here={here} count={count} />}
+            {level !== "all" && tables.systems && (
+              <Numbers {...table} title={level === "doer" ? "Systems they work in" : "Systems"} first="System" rows={tables.systems} words
+                note={`Lowest score first. Press a system to see its doers${level === "doer" ? "" : " and stages"}.`} />
+            )}
+            {level === "system" && <DoersTable {...table} />}
+            <Tasks data={data} here={here} count={count} go={go} />
+            {level === "department" && <DoersTable {...table} />}
+            {tables.stages && <Numbers {...table} title="Stages" first="Stage" rows={tables.stages} few />}
+            {level === "all" && <People data={data} go={go} />}
+            {level === "all" && <div className="mt-10"><ScoreCard data={data} here={here} count={count} /></div>}
+            <RightNow data={data} here={here} count={count} />
+            {onAsk && <Ask onAsk={onAsk} />}
+            {(level === "all" || level === "department") && <StuckPart data={data} count={count} edit={edit} />}
+          </>
         )}
-        <Running health={data.health} />
+        {(level === "all" || level === "department") && <Running health={data.health} />}
       </div>
       {jobs && <JobsPanel filter={jobs} onClose={() => setJobs(null)} />}
     </div>
@@ -123,18 +162,205 @@ function SystemsLink() {
   return <Link className="text-accent hover:underline" href="/fms?tab=systems">Systems</Link>;
 }
 
+/** Where the page is, from all departments down; each step above can be pressed. */
+function Path({ data, go }: { data: Data; go: Go }) {
+  const path = crumbs(data);
+  if (path.length === 0) return null;
+  return (
+    <nav aria-label="Path" className="mb-4">
+      <ol className="flex flex-wrap items-center gap-x-1 text-[15px]">
+        {path.map((c, i) => i < path.length - 1 ? (
+          <li key={i} className="flex items-center gap-1">
+            <button className="min-h-9 text-accent hover:underline" onClick={() => go(c.place)}>{c.name}</button><ChevronRight size={15} aria-hidden className="text-ink-3" />
+          </li>
+        ) : <li key={i} aria-current="page" className="font-semibold">{c.name}</li>)}
+      </ol>
+    </nav>
+  );
+}
+
+/** What stands in the way of one system's numbers, and its sheet. */
+function SystemNotes({ data }: { data: Data }) {
+  const { problems, quiet, quiet_days } = data.health;
+  return (
+    <div className="mb-4 space-y-2 text-[13.5px]">
+      {data.sheet?.link && <p><a className="text-accent hover:underline" href={data.sheet.link} target="_blank" rel="noreferrer">Open its sheet</a></p>}
+      {problems.map((p) => <p key={p.state} className="rounded-lg bg-attn-soft px-4 py-2.5 text-attn">{p.why || STATE_TEXT[p.state as State]} Set it right on the <SystemsLink /> tab.</p>)}
+      {quiet.map((q) => (
+        <p key={q.system_id} className="rounded-lg bg-attn-soft px-4 py-2.5 text-attn">
+          Nothing was marked done in this system for {quiet_days} days{q.last_done ? `, last on ${day(q.last_done)}` : ""}. Either nobody works in it, or nobody fills in the Actual date.
+        </p>
+      ))}
+    </div>
+  );
+}
+
+// ---- the numbers, line by line ---------------------------------------------------------------
+
+/** The counts every line has, in the company's words, and what the server calls their jobs. */
+const COUNTS: { key: "planned" | "done" | "done_on_time" | "late" | "pending" | "late_now"; what: string; name: string; mark?: string; warn?: boolean }[] = [
+  { key: "planned", what: "planned", name: "Planned" }, { key: "done", what: "done", name: "Actual" },
+  { key: "done_on_time", what: "on_time", name: "On time", mark: "bg-ok" }, { key: "late", what: "delayed", name: "Delayed", mark: "bg-attn" },
+  { key: "pending", what: "pending", name: "Pending", mark: "bg-bad" }, { key: "late_now", what: "late", name: "Overdue", warn: true },
+];
+const FEW_LINES = 10;
+
+type TableProps = { data: Data; count: OnCount; go: Go };
+
+function DoersTable(props: TableProps) {
+  return <Numbers {...props} title="Doers" first="Doer" rows={props.data.tables.doers ?? []} few words={props.data.level === "system"} note="The weakest first. Press a doer to see everything about them." />;
+}
+
+/** One line per department, system, doer or stage with all its numbers. Each number opens its jobs. On a phone a line is a card.
+ *  few: show the first lines only until asked; total: a last line for all of them; words: say below what the columns mean. */
+function Numbers({ data, count, go, title, note, first, rows, few, total, words }: TableProps & {
+  title: string; note?: string; first: string; rows: Row[]; few?: boolean; total?: boolean; words?: boolean;
+}) {
+  const [sort, setSort] = useState<{ key: keyof Row; down: boolean } | null>(null); // null: as the server sends them
+  const [all, setAll] = useState(false);
+  if (rows.length === 0) return <Section title={title}><p className="text-[14px] text-ink-2">Nobody had work planned here in this period.</p></Section>;
+  const moved = rows[0].change !== undefined;
+  const sorted = sort ? sortLines(rows, sort.key, sort.down) : rows;
+  const visible = few && !all ? sorted.slice(0, FEW_LINES) : sorted;
+  const heads: { key: keyof Row; name: string }[] = [{ key: "name", name: first }, { key: "score_pct", name: "Score" }, ...(moved ? [{ key: "change" as const, name: "Change" }] : []), ...COUNTS];
+  const press = (key: keyof Row) => setSort(sort?.key === key ? { key, down: !sort.down } : { key, down: key !== "name" && key !== "score_pct" && key !== "change" });
+
+  /** The place a line opens, and the place whose jobs its numbers are. */
+  function placesOf(r: Row): { open?: Place; jobs?: Place & { stage?: string } } {
+    const dept = r.department_id;
+    if (r.stage !== undefined) return { jobs: { dept, system: r.system_id, stage: r.stage, doer: data.doer || undefined } };
+    if (r.doer !== undefined) return r.doer ? { open: { dept, doer: r.doer }, jobs: { dept, system: data.system || undefined, doer: r.doer } } : {}; // jobs without a name are nobody's
+    if (r.system_id) return { open: { dept, system: r.system_id }, jobs: { dept, system: r.system_id, doer: data.doer || undefined } };
+    return { open: { dept }, jobs: { dept } };
+  }
+
+  const line = (r: Line & { name: string }, sub: string, { open, jobs }: ReturnType<typeof placesOf>, key: string, last = false) => (
+    <tr key={key} className={`border-b border-line last:border-0 max-md:grid max-md:grid-cols-3 max-md:gap-y-2.5 max-md:px-4 max-md:py-3 ${last ? "bg-paper font-semibold" : ""}`}>
+      <th scope="row" className="text-left font-medium max-md:col-span-2 md:min-w-44 md:px-3 md:py-2">
+        {open ? <button className="min-h-7 text-left text-accent hover:underline max-md:text-[15px]" onClick={() => go(open)}>{r.name}</button> : r.name}
+        {sub && <span className="block text-[12.5px] font-normal text-ink-3">{sub}</span>}
+      </th>
+      <td className="whitespace-nowrap max-md:text-right md:px-3 md:py-2">
+        {r.score_pct === null ? <span className="text-[13px] font-normal text-ink-3">None planned</span>
+          : <span className="inline-flex items-center gap-2 max-md:flex-col max-md:items-end max-md:gap-1"><b className="font-semibold md:min-w-14">{pct(r.score_pct)}</b><GradeChip grade={r.grade} /></span>}
+      </td>
+      {moved && <td className="max-md:col-span-3 max-md:-mt-1.5 max-md:text-[13px] md:px-3 md:py-2"><span className="max-md:hidden"><Moved points={r.change ?? null} /></span><span className={`font-normal md:hidden ${TONE[change(r.change ?? null, data.weeks).tone]}`}>{change(r.change ?? null, data.weeks).text}</span></td>}
+      {COUNTS.map((c) => (
+        <td key={c.key} className="md:px-3 md:py-2">
+          <span aria-hidden className="block text-[12px] font-normal text-ink-3 md:hidden">{c.name}</span>
+          <Num n={r[c.key]} cls={c.warn && r[c.key] > 0 ? "font-semibold text-bad" : ""} label={`${r.name}, ${c.name}: ${r[c.key]}`}
+            onOpen={jobs && (() => count(c.what, `${r.name}: ${c.name.toLowerCase()}`, r[c.key], jobs))} />
+        </td>
+      ))}
+    </tr>
+  );
+
+  return (
+    <Section title={`${title}${total ? "" : ` (${rows.length})`}`} note={note}>
+      <div className={`${card} overflow-x-auto`}>
+        <table className="w-full text-[14px] max-md:block">
+          <thead className="border-b border-line text-left text-[12.5px] text-ink-3 max-md:hidden">
+            <tr>{heads.map((h) => (
+              <th key={h.key} className="px-3 py-1 font-medium" aria-sort={sort?.key === h.key ? (sort.down ? "descending" : "ascending") : undefined}>
+                <button className="inline-flex min-h-7 items-center gap-0.5 whitespace-nowrap hover:text-ink" onClick={() => press(h.key)} title={`Sort by ${h.name.toLowerCase()}`}>
+                  {h.name}{sort?.key === h.key && (sort.down ? <ArrowDown size={12} aria-hidden /> : <ArrowUp size={12} aria-hidden />)}
+                </button>
+              </th>
+            ))}</tr>
+          </thead>
+          <tbody className="max-md:block">
+            {visible.map((r, i) => line(r, r.systems !== undefined ? plural(r.systems, "system") : r.stage !== undefined && data.level === "doer" ? r.system ?? "" : "",
+              placesOf(r), `${r.department_id}|${r.system_id}|${r.stage}|${r.doer}|${i}`))}
+            {total && rows.length > 1 && line({ ...data.total, name: "All departments" }, "", { jobs: {} }, "total", true)}
+          </tbody>
+        </table>
+      </div>
+      {few && rows.length > FEW_LINES && <button className={`${btnGhost} mt-3`} onClick={() => setAll(!all)}>{all ? `Show the first ${FEW_LINES}` : `Show all ${rows.length}`}</button>}
+      {words && <Words />}
+    </Section>
+  );
+}
+
+/** What the columns mean. */
+function Words() {
+  return (
+    <details className="mt-2 text-[13px] text-ink-3">
+      <summary className="inline-block cursor-pointer py-1 hover:text-ink">What the numbers mean</summary>
+      <p className="mt-1 max-w-[80ch]">
+        <b className="font-medium text-ink-2">Planned</b>: jobs with a Plan date in the period. <b className="font-medium text-ink-2">Actual</b>: those that are done, either <b className="font-medium text-ink-2">On time</b> or <b className="font-medium text-ink-2">Delayed</b> (done after the Plan date). <b className="font-medium text-ink-2">Pending</b>: those not done yet. <b className="font-medium text-ink-2">Overdue</b>: every open job whose Plan date has passed, also from older weeks; the other tabs call it Late now. The score is 0 at best: a pending job costs full, a delayed one half.
+      </p>
+    </details>
+  );
+}
+
+function Num({ n, label, cls = "", onOpen }: { n: number; label: string; cls?: string; onOpen?: () => void }) {
+  const box = "inline-flex min-h-7 min-w-7 items-center";
+  if (!onOpen || n === 0) return <span className={`${box} ${n === 0 ? "text-ink-3" : cls}`}>{n}</span>;
+  return <button className={`${box} hover:underline ${cls}`} aria-label={label} onClick={onOpen}>{n}</button>;
+}
+
+// ---- the ten tasks that need a look ----------------------------------------------------------------
+
+function Tasks({ data, here, count, go }: TableProps & { here: Place }) {
+  const { stuck, delayed } = data.tasks;
+  return (
+    <Section title="Tasks to look at first">
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        <TaskList title="Stuck the longest" note="Still open after the Plan date, from any week" none="Nothing is overdue." rows={stuck} all={data.now.late_now} level={data.level} go={go} cls="text-bad"
+          onAll={() => count("late", "Overdue", data.now.late_now, here)} />
+        <TaskList title="Most delayed" note="Done in this period, but days after the Plan date" none="Nothing was done late in this period." rows={delayed} all={data.total.late} level={data.level} go={go} cls="text-attn"
+          onAll={() => count("delayed", "Delayed", data.total.late, here)} />
+      </div>
+    </Section>
+  );
+}
+
+function TaskList({ title, note, none, rows, all, onAll, level, go, cls }: {
+  title: string; note: string; none: string; rows: Task[]; all: number; onAll: () => void; level: Level; go: Go; cls: string;
+}) {
+  const step = "text-left hover:underline";
+  return (
+    <div className={`${card} min-w-0`}>
+      <div className="border-b border-line px-4 py-2.5">
+        <h3 className="text-[14px] font-semibold">{title}</h3>
+        <p className="text-[12.5px] text-ink-3">{note}</p>
+      </div>
+      {rows.length === 0 ? <p className="px-4 py-3 text-[13.5px] text-ok">{none}</p> : (
+        <ol className="divide-y divide-line text-[14px]">
+          {rows.map((j) => (
+            <li key={`${j.system_id}|${j.tab}|${j.row_no}|${j.stage}`} className="grid grid-cols-[72px_minmax(0,1fr)_auto] gap-x-3 px-4 py-2">
+              <span className={`font-semibold ${cls}`}>{days(j.days)}</span>
+              <span className="min-w-0">
+                <span className="block break-words">
+                  {level === "system" ? null : <><button className={`${step} font-medium`} onClick={() => go({ dept: j.department_id, system: j.system_id })}>{j.system}</button>, </>}{j.stage}
+                </span>
+                <span className="block text-[13px] break-words text-ink-2">
+                  {level !== "doer" && <>{j.doer ? <button className={step} onClick={() => go({ dept: j.department_id, doer: j.doer })}>{j.doer}</button> : "No doer name"} · </>}{jobKey(j)}
+                </span>
+              </span>
+              <span className="text-right text-[12.5px] whitespace-nowrap text-ink-3">
+                <span className="block leading-[21px]">Plan {day(j.plan)}</span>
+                {j.link && <a className="text-accent hover:underline" href={j.link} target="_blank" rel="noreferrer">Open sheet</a>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {all > rows.length && <p className="border-t border-line px-4 py-2"><button className="min-h-7 text-[13px] text-accent hover:underline" onClick={onAll}>Show all {all}</button></p>}
+    </div>
+  );
+}
+
 // ---- the period's score ---------------------------------------------------------------------
 
-function ScoreCard({ data }: { data: Data }) {
+function ScoreCard({ data, here, count }: { data: Data; here: Place; count: OnCount }) {
   const t = data.total;
-  const moved = change(t.change, data.weeks);
-  const parts = [
-    { name: "On time", n: t.done_on_time, cls: "bg-ok" }, { name: "Done late", n: t.late, cls: "bg-attn" }, { name: "Pending", n: t.pending, cls: "bg-bad" },
-  ];
+  const moved = change(t.change ?? null, data.weeks);
+  const name = data.names[data.level === "all" ? "department" : data.level] || "All departments";
   return (
     <section aria-label="Score" className={`${card} grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]`}>
       <div className="p-4 md:p-5">
-        <h2 className="text-[13.5px] text-ink-2">{data.departments.find((d) => d.id === data.department)?.name ?? "All departments"}, score</h2>
+        <h2 className="text-[13.5px] text-ink-2">{name}, score</h2>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-[52px] leading-none font-semibold tracking-[-0.02em]">{pct(t.score_pct)}</span>
           <GradeChip grade={t.score_pct === null ? ["none", "No jobs planned"] : t.grade} />
@@ -142,16 +368,17 @@ function ScoreCard({ data }: { data: Data }) {
         <p className={`mt-2 flex items-center gap-1 text-[13.5px] ${TONE[moved.tone]}`}>
           {moved.tone === "ok" && <ArrowUp size={14} aria-hidden />}{moved.tone === "bad" && <ArrowDown size={14} aria-hidden />}{moved.text}
         </p>
-        <p className="mt-5 text-[14px]"><b className="font-semibold">{t.done}</b> of {plural(t.planned, "planned job")} done</p>
-        <SplitBar parts={parts} className="mt-2" />
-        <ul className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[13.5px] text-ink-2">
-          {parts.map((p) => (
-            <li key={p.name} className="flex items-center gap-1.5">
-              <span aria-hidden className={`size-2.5 rounded-[3px] ${p.cls}`} />{p.name} <b className="font-semibold text-ink tabular-nums">{p.n}</b>
-            </li>
+        <SplitBar parts={COUNTS.filter((c) => c.mark).map((c) => ({ name: c.name, n: t[c.key], cls: c.mark! }))} className="mt-5" />
+        <dl className="mt-3 grid grid-cols-3 gap-x-4 gap-y-3">
+          {COUNTS.map((c) => (
+            <div key={c.key}>
+              <dt className="flex items-center gap-1.5 text-[13px] text-ink-2">{c.mark && <span aria-hidden className={`size-2.5 rounded-[3px] ${c.mark}`} />}{c.name}</dt>
+              <dd className="text-[22px] leading-tight font-semibold"><Num n={t[c.key]} cls={c.warn ? "text-bad" : ""} label={`${name}, ${c.name}: ${t[c.key]}`}
+                onOpen={() => count(c.what, `${name}: ${c.name.toLowerCase()}`, t[c.key], here)} /></dd>
+            </div>
           ))}
-        </ul>
-        {t.avg_delay !== null && <p className="mt-2.5 text-[13px] text-ink-3">Jobs behind their plan: {days(t.avg_delay)} late on average.</p>}
+        </dl>
+        {t.avg_delay !== null && <p className="mt-3 text-[13px] text-ink-3">Jobs behind their plan: {days(t.avg_delay)} late on average.</p>}
       </div>
       <Trend data={data} />
     </section>
@@ -175,8 +402,6 @@ function Trend({ data }: { data: Data }) {
   const { ticks, points, lines, good } = trendShape(data.trend, goodFrom);
   const last = points.findLastIndex((p) => p.y !== null);
   const on = at === null ? null : points[at];
-  // The last score is written on the side the line does not come from.
-  const above = last > 0 && (points[last - 1].y ?? 0) >= (points[last].y ?? 0) && (points[last].y ?? 0) > 15;
   const inPeriod = points.filter((p) => p.week >= data.start);
   const half = 50 / (points.length - 1);
   return (
@@ -199,7 +424,7 @@ function Trend({ data }: { data: Data }) {
         </table>
       ) : last < 0 ? <p className="mt-3 text-[13.5px] text-ink-3">No jobs were planned in these weeks.</p> : (
         <div className="mt-4 flex min-h-[170px] flex-1 flex-col">
-          <div className="relative mr-3 ml-10 flex-1" onPointerLeave={() => setAt(null)}>
+          <div className="relative mr-14 ml-10 flex-1" onPointerLeave={() => setAt(null)}>
             {data.weeks < points.length && (
               <div aria-hidden className="absolute inset-y-0 rounded-sm bg-accent-soft/70"
                 style={{ left: `${Math.max(0, inPeriod[0].x - half)}%`, right: 0 }} />
@@ -219,8 +444,7 @@ function Trend({ data }: { data: Data }) {
                 className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent ring-2 ring-surface ${i === at ? "size-3" : "size-2"}`} />
             ))}
             {at === null && (
-              <span aria-hidden className="absolute text-[12.5px] font-semibold tabular-nums"
-                style={{ right: `${100 - points[last].x}%`, top: `${points[last].y}%`, transform: `translateY(${above || points[last].y! > 85 ? "-150%" : "50%"})` }}>{pct(points[last].score_pct)}</span>
+              <span aria-hidden className="absolute -translate-y-1/2 text-[12.5px] font-semibold" style={{ left: `calc(${points[last].x}% + 9px)`, top: `${points[last].y}%` }}>{pct(points[last].score_pct)}</span>
             )}
             {points.map((p, i) => (
               <button key={p.week} type="button" className="absolute inset-y-0 cursor-default" style={{ left: `${p.x - half}%`, width: `${2 * half}%` }}
@@ -236,7 +460,7 @@ function Trend({ data }: { data: Data }) {
               </div>
             )}
           </div>
-          <div aria-hidden className="relative mt-1.5 mr-3 ml-10 h-4 text-[11.5px] text-ink-3">
+          <div aria-hidden className="relative mt-1.5 mr-14 ml-10 h-4 text-[11.5px] text-ink-3">
             {points.map((p, i) => (
               <span key={p.week} className={`absolute -translate-x-1/2 whitespace-nowrap ${i % 2 === points.length % 2 ? "max-sm:hidden" : ""}`} style={{ left: `${p.x}%` }}>{day(p.week)}</span>
             ))}
@@ -258,9 +482,9 @@ const AGES: { id: Age; name: string; cls: string }[] = [
   { id: "late_old", name: "Over 30 days", cls: "bg-late-3" },
 ];
 
-function RightNow({ data, onJobs }: { data: Data; onJobs: OnJobs }) {
+function RightNow({ data, here, count }: { data: Data; here: Place; count: OnCount }) {
   const n = data.now;
-  const open = (what: string, title: string, total: number) => () => onJobs({ title, dept: data.department, url: countJobsUrl(what, data.department), total });
+  const open = (what: string, title: string, total: number) => () => count(what, title, total, here);
   return (
     <Section title="Right now" note={`${day(data.today)}, whatever period is chosen above.`}>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1fr_1fr_1fr_2.1fr]">
@@ -270,15 +494,15 @@ function RightNow({ data, onJobs }: { data: Data; onJobs: OnJobs }) {
         <Tile label="Done this week so far" value={n.this_week.done} note={`of ${n.this_week.planned} planned since ${day(n.this_week.start)}`} className="max-lg:col-span-2" />
         <div className={`${card} p-4 max-lg:col-span-2`}>
           <div className="flex flex-wrap items-baseline gap-x-3">
-            <span className="text-[13px] text-ink-2">Late now</span>
+            <span className="text-[13px] text-ink-2">Overdue</span>
             <span className="text-[12.5px] text-ink-3">open, and the Plan date has passed</span>
           </div>
-          <Count n={n.late_now} cls={n.late_now ? "text-bad" : ""} onOpen={open("late", "Late now", n.late_now)} />
+          <Count n={n.late_now} cls={n.late_now ? "text-bad" : ""} onOpen={open("late", "Overdue", n.late_now)} />
           <SplitBar parts={AGES.map((a) => ({ ...a, n: n.ages[a.id] }))} className="mt-2" />
           <ul className="mt-1.5 flex flex-wrap gap-x-4 text-[13px] text-ink-2">
             {AGES.map((a) => (
               <li key={a.id}>
-                <button className="flex min-h-9 items-center gap-1.5 enabled:hover:underline" disabled={!n.ages[a.id]} onClick={open(a.id, `Late now: ${a.name.toLowerCase()}`, n.ages[a.id])}>
+                <button className="flex min-h-9 items-center gap-1.5 enabled:hover:underline" disabled={!n.ages[a.id]} onClick={open(a.id, `Overdue: ${a.name.toLowerCase()}`, n.ages[a.id])}>
                   <span aria-hidden className={`size-2.5 rounded-[3px] ${a.cls}`} />{a.name} <b className="font-semibold text-ink tabular-nums">{n.ages[a.id]}</b>
                 </button>
               </li>
@@ -321,36 +545,23 @@ function Ask({ onAsk }: { onAsk: (question: string) => void }) {
 
 // ---- where work is stuck -------------------------------------------------------------------------
 
-function StuckPart({ data, onJobs, edit }: { data: Data; onJobs: OnJobs; edit: boolean }) {
+function StuckPart({ data, count, edit }: { data: Data; count: OnCount; edit: boolean }) {
   const s = data.stuck;
-  if (data.now.late_now === 0) return <Section title="Where work is stuck"><p className="text-[14px] text-ok">Nothing is late now.</p></Section>;
-  const late = (title: string, f: Omit<JobFilter, "title">) => () => onJobs({ ...f, title: `${title}: late now`, late: true });
+  if (data.now.late_now === 0) return null;
+  const overdue = (title: string, n: number, where: Place & { stage?: string }) => () => count("late", `${title}: overdue`, n, where);
   return (
-    <Section title="Where work is stuck" note="Late now, from any week. Press a line to see its jobs.">
+    <Section title="Where work is stuck" note="Overdue jobs, from any week. Press a line to see them.">
       <div className="grid gap-3 lg:grid-cols-3">
-        <StuckList title="Systems with the most late jobs" rows={s.systems.map((r) => ({
-          key: r.system_id, name: r.system, sub: r.department, ...r, open: late(r.system, { dept: r.department_id, system: r.system_id }) }))} />
-        <StuckList title="Stages with the most late jobs" rows={s.stages.map((r) => ({
-          key: `${r.system_id}|${r.stage}`, name: r.stage, sub: r.system, ...r, open: late(`${r.system}, ${r.stage}`, { dept: r.department_id, system: r.system_id, stage: r.stage }) }))} />
-        <StuckList title="Doers with the most late jobs" rows={s.doers.map((r) => ({
-          key: `${r.department_id}|${r.doer}`, name: r.doer, sub: r.department, ...r, open: late(r.doer, { dept: r.department_id, doer: r.doer }) }))}
+        <StuckList title="Systems with the most" rows={s.systems.map((r) => ({
+          key: r.system_id, name: r.system, sub: r.department, ...r, open: overdue(r.system, r.late_now, { dept: r.department_id, system: r.system_id }) }))} />
+        <StuckList title="Stages with the most" rows={s.stages.map((r) => ({
+          key: `${r.system_id}|${r.stage}`, name: r.stage, sub: r.system, ...r, open: overdue(`${r.system}, ${r.stage}`, r.late_now, { dept: r.department_id, system: r.system_id, stage: r.stage }) }))} />
+        <StuckList title="Doers with the most" rows={s.doers.map((r) => ({
+          key: `${r.department_id}|${r.doer}`, name: r.doer, sub: r.department, ...r, open: overdue(r.doer, r.late_now, { dept: r.department_id, doer: r.doer }) }))}
           foot={<>
-            {s.no_doer > 0 && <p>{plural(s.no_doer, "late job has", "late jobs have")} no doer name in the sheet.</p>}
+            {s.no_doer > 0 && <p>{plural(s.no_doer, "overdue job has", "overdue jobs have")} no doer name in the sheet.</p>}
             {edit && <p><Link className="text-accent hover:underline" href="/fms?tab=reminders">Send them reminders</Link></p>}
           </>} />
-      </div>
-      <div className={`${card} mt-3`}>
-        <h3 className="border-b border-line px-4 py-2.5 text-[13.5px] font-semibold">Waiting the longest</h3>
-        <ul className="divide-y divide-line text-[14px]">
-          {s.oldest.map((j) => (
-            <li key={`${j.system_id}|${j.tab}|${j.row_no}|${j.stage}`} className="grid gap-x-4 px-4 py-2.5 md:grid-cols-[80px_minmax(0,1.2fr)_minmax(0,1fr)_170px]">
-              <span className="font-semibold text-bad tabular-nums">{days(j.days)}</span>
-              <span className="min-w-0"><span className="font-medium">{j.system}</span>, {j.stage}</span>
-              <span className="min-w-0 break-words text-ink-2">{jobKey(j)} · {j.doer || "no doer name"}</span>
-              <span className="text-[13px] text-ink-3 md:text-right">Plan {day(j.plan)}{j.link && <> · <a className="text-accent hover:underline" href={j.link} target="_blank" rel="noreferrer">Open sheet</a></>}</span>
-            </li>
-          ))}
-        </ul>
       </div>
     </Section>
   );
@@ -382,70 +593,28 @@ function StuckList({ title, rows, foot }: { title: string; rows: StuckRow[]; foo
   );
 }
 
-// ---- side by side ----------------------------------------------------------------------------------
+// ---- who does well ----------------------------------------------------------------------------------
 
 function Moved({ points }: { points: number | null }) {
   if (points === null || Math.abs(points) < 0.05) return <span className="text-ink-3">{points === null ? "—" : "same"}</span>;
   const Icon = points > 0 ? ArrowUp : ArrowDown;
   return (
-    <span className={`inline-flex items-center gap-0.5 tabular-nums ${points > 0 ? "text-ok" : "text-bad"}`}>
+    <span className={`inline-flex items-center gap-0.5 ${points > 0 ? "text-ok" : "text-bad"}`}>
       <Icon size={13} aria-hidden />{Math.abs(points).toFixed(1)}<span className="sr-only">{points > 0 ? " better" : " worse"}</span>
     </span>
   );
 }
 
-/** The departments; for one department its systems. */
-function Rows({ data, onJobs, onPick }: { data: Data; onJobs: OnJobs; onPick: (dept: string) => void }) {
-  const one = Boolean(data.department);
-  if (data.rows.length === 0) return null;
-  const td = "px-3 py-2 tabular-nums";
-  const heads = [one ? "System" : "Department", "Score", "Change", "Planned", "Done", "Late", "Pending", "Late now"];
-  return (
-    <Section title={one ? "Its systems" : "Departments"}
-      note={one ? "Lowest score first." : "Lowest score first. Press a department to see this whole page for it."}>
-      <div className={`${card} overflow-x-auto`}>
-        <table className="w-full min-w-[720px] text-[14px]">
-          <thead className="border-b border-line text-left text-[12.5px] text-ink-3"><tr>{heads.map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
-          <tbody>
-            {data.rows.map((r) => {
-              const who = { dept: r.department_id, system: r.system_id };
-              return (
-                <tr key={r.system_id ?? r.department_id} className="border-b border-line last:border-0">
-                  <td className="px-3 py-2">
-                    {one ? <span className="font-medium">{r.name}</span>
-                      : <button className="text-left font-medium hover:underline" onClick={() => onPick(r.department_id)}>{r.name}</button>}
-                    {!one && <span className="ml-1.5 text-[12.5px] text-ink-3">{plural(r.systems ?? 0, "system")}</span>}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{r.score_pct === null ? <span className="text-ink-3">Nothing planned</span>
-                    : <><span className="mr-2 inline-block min-w-14 font-semibold tabular-nums">{pct(r.score_pct)}</span><GradeChip grade={r.grade} /></>}</td>
-                  <td className="px-3 py-2"><Moved points={r.change} /></td>
-                  <td className={td}>{r.planned > 0
-                    ? <button className="hover:underline" onClick={() => onJobs({ ...who, title: `${r.name}: jobs in the period`, week: data.start, weeks: data.weeks })}>{r.planned}</button> : 0}</td>
-                  <td className={td}>{r.done}</td><td className={td}>{r.late}</td><td className={td}>{r.pending}</td>
-                  <td className={td}>{r.late_now > 0
-                    ? <button className="font-semibold text-bad hover:underline" onClick={() => onJobs({ ...who, title: `${r.name}: late now`, late: true })}>{r.late_now}</button> : 0}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Section>
-  );
-}
-
-function People({ data, onJobs }: { data: Data; onJobs: OnJobs }) {
+function People({ data, go }: { data: Data; go: Go }) {
   const p = data.people;
   if (p.low_systems.length + p.low_doers.length + p.best_doers.length === 0) return null;
-  const range = { week: data.start, weeks: data.weeks };
-  const doer = (r: Doer) => ({ key: `${r.department_id}|${r.doer}`, name: r.doer, sub: r.department, ...r,
-    open: () => onJobs({ ...range, title: `${r.doer}: jobs in the period`, dept: r.department_id, doer: r.doer }) });
+  const doer = (r: Doer) => ({ key: `${r.department_id}|${r.doer}`, name: r.doer, sub: r.department, ...r, open: () => go({ dept: r.department_id, doer: r.doer }) });
   return (
-    <Section title="Who is doing well, and who is not" note={`Score of the period, for those with at least ${p.min_jobs} planned jobs.`}>
-      <div className="grid gap-3 lg:grid-cols-3">
-        <ScoreList title="Lowest systems" tab="bysystem" all="All systems" rows={p.low_systems.map((r) => ({ key: r.system_id, name: r.system, sub: r.department, ...r,
-          open: () => onJobs({ ...range, title: `${r.system}: jobs in the period`, dept: r.department_id, system: r.system_id }) }))} />
-        <ScoreList title="Lowest doers" tab="bydoer" all="All doers" rows={p.low_doers.map(doer)} />
+    <Section title="Weak and strong performers" note={`Score of the period, for those with at least ${p.min_jobs} planned jobs. Press a name to see everything about it.`}>
+      <div className="grid items-start gap-3 lg:grid-cols-3">
+        <ScoreList title="Weakest doers" tab="bydoer" all="All doers" rows={p.low_doers.map(doer)} />
+        <ScoreList title="Weakest systems" tab="bysystem" all="All systems" rows={p.low_systems.map((r) => ({ key: r.system_id, name: r.system, sub: r.department, ...r,
+          open: () => go({ dept: r.department_id, system: r.system_id }) }))} />
         <ScoreList title="Best doers" tab="bydoer" all="All doers" rows={p.best_doers.map(doer)} />
       </div>
     </Section>
@@ -465,7 +634,7 @@ function ScoreList({ title, rows, tab, all }: {
             <button className="group flex w-full items-center justify-between gap-3 py-2 text-left" onClick={r.open}>
               <span className="min-w-0"><span className="block truncate text-[14px] font-medium group-hover:underline">{r.name}</span>
                 <span className="block truncate text-[12.5px] text-ink-3">{r.sub}, {r.done} of {r.planned} done</span></span>
-              <span className="flex flex-none items-center gap-2 text-[14px] font-semibold tabular-nums">{pct(r.score_pct)} <GradeChip grade={r.grade} /></span>
+              <span className="flex flex-none items-center gap-2 text-[14px] font-semibold">{pct(r.score_pct)} <GradeChip grade={r.grade} /></span>
             </button>
           </li>
         ))}
@@ -503,7 +672,7 @@ function Running({ health: h }: { health: Data["health"] }) {
           return { key: p.system_id, name: p.system, sub: p.department, side: <span className={`rounded-full px-2 py-0.5 text-[12px] font-medium whitespace-nowrap ${cls}`}>{text}</span>, note: p.why };
         })} foot={<>Set them right on the <SystemsLink /> tab.</>} />
         <Listed title={`Nothing marked done for ${h.quiet_days} days`} none={`Work was marked done in every connected system in the last ${h.quiet_days} days.`} rows={h.quiet.map((q) => ({
-          key: q.system_id, name: q.system, sub: q.department, note: q.late_now ? `${plural(q.late_now, "late job")} waiting in it.` : "No late jobs in it.",
+          key: q.system_id, name: q.system, sub: q.department, note: q.late_now ? `${plural(q.late_now, "overdue job")} in it.` : "No overdue jobs in it.",
           side: <span className="text-[13px] whitespace-nowrap text-ink-2">{q.last_done ? `Last on ${day(q.last_done)}` : "Never"}</span> }))}
           foot="Either nobody works in these systems, or nobody fills in the Actual date." />
       </div>
