@@ -330,9 +330,15 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   is on its way, `components/Waiting.tsx` a placeholder until the first.
 - **Finding the stages** (`departments.propose` for the system list, `preview` for the form): BSM AI reads the top 40
   rows of every tab in batches of 25 (`HEADS`), ranks the tabs with stage blocks (`stage_tabs`: copies last, tabs with
-  real Plan dates first, then the name "FMS") and reads only the best one in full. A tab with numbers under "Planned" is
+  real Plan dates first, then the name "FMS") and reads those with work in full (at most 8). A tab with numbers under "Planned" is
   a summary, not jobs. When nothing is found the reason names the tab that came close; `opened: false` means the sheet
   itself did not open. A stage without an Actual column is left out and shown in the review (`left_out`).
+- **Several tabs, one system** (`fms_tabs.py`, `docs/superpowers/specs/2026-12-24-fms-many-tabs-design.md`): tabs with other
+  stages and other jobs count together. `judge` leaves out the company's score tab "Data Feeder", copies, and a tab with the
+  same jobs once more; a partly equal tab or last year's list is asked about (`ask`), never guessed. The first tab is in
+  `dept_systems.tab` / `layout`, the others in the layout's `more`: always go through `departments.counted(system)`. Each job
+  keeps its `tab`; a read takes all counted tabs or none. A system connected before this names its other tabs (`uncounted`)
+  until a person decides.
 - **Dates** are read as Google's day numbers, never as the sheet shows them: 12/03 is 3 December in one sheet and
   12 March in another. Only dates typed as text are read from their look: day first, or month first when the Plan and
   Actual cells show that (`fms_layout.month_first`). Cells that hold something else are counted (`unparsed`) and a few

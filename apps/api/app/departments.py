@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
-from . import access, db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
+from . import access, db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer
     PRIMARY KEY (department_id, alias));
 CREATE TABLE IF NOT EXISTS warehouse.dept_stage_jobs (system_id TEXT, department_id TEXT, department TEXT,
     system TEXT, row_no INTEGER, row_key TEXT, stage TEXT, doer TEXT, plan_date DATE, actual_date DATE);
+ALTER TABLE warehouse.dept_stage_jobs ADD COLUMN IF NOT EXISTS tab TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_dept_idx ON warehouse.dept_stage_jobs (department_id);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_system_idx ON warehouse.dept_stage_jobs (system_id);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_plan_idx ON warehouse.dept_stage_jobs (plan_date);
@@ -233,7 +234,7 @@ def department_of(system_id: str) -> str:
 
 def add_system(department_id: str, *, name: str, kind: str, added_by: str, source: str = "shared",
                spreadsheet_id: str = "", tab: str = "", link: str = "", layout: dict | None = None,
-               format: str = "", status: str = ROLL_OUT) -> dict:
+               format: str = "", status: str = ROLL_OUT, more: list[dict] | None = None) -> dict:
     try:
         _department(department_id)
     except KeyError as e:
@@ -247,6 +248,8 @@ def add_system(department_id: str, *, name: str, kind: str, added_by: str, sourc
         raise ValueError("source must be 'shared' or 'mine'")
     if kind == "fms" and not (spreadsheet_id and layout and layout.get("stages")):
         raise ValueError("An FMS needs a sheet and its stages (from the preview)")
+    if kind == "fms":
+        layout = tabs_layout(tab, layout, more)
     if kind == "link" and not (link or spreadsheet_id):
         raise ValueError("Give the link")
     s = {"id": _id(), "department_id": department_id, "name": name, "kind": kind, "source": source,
@@ -258,6 +261,26 @@ def add_system(department_id: str, *, name: str, kind: str, added_by: str, sourc
                "%(spreadsheet_id)s,%(tab)s,%(link)s,%(layout)s,%(added_by)s,%(added_at)s,%(format)s,%(status)s)", s)
     refresh_grants()
     return _system(s["id"])
+
+
+def tabs_layout(tab: str, layout: dict, more: list[dict] | None) -> dict:
+    """The layout to save for a system that counts `tab` and the tabs in `more` ({"tab", "layout"})."""
+    parts = [{"tab": tab, "layout": layout or {}}, *(more or [])]
+    names = [p["tab"].strip().casefold() for p in parts]
+    if len(parts) > 1 and ("" in names or len(set(names)) < len(names)):
+        raise ValueError("Name each tab once")
+    if any(not p["layout"].get("stages") for p in parts):
+        raise ValueError("An FMS needs a sheet and its stages (from the preview)")
+    return fms_tabs.layout_of(parts)
+
+
+def counted(s: dict) -> list[tuple[str, dict]]:
+    """The tabs that count for a system, each with its layout. [] before it is set up."""
+    return fms_tabs.together(s["tab"], json.loads(s["layout"])) if s["layout"] else []
+
+
+def counted_tabs(s: dict) -> list[str]:
+    return fms_tabs.tabs_of(s["tab"], json.loads(s["layout"])) if s["layout"] else []
 
 
 def import_systems(rows: list[dict], added_by: str) -> dict:
@@ -297,18 +320,20 @@ def import_systems(rows: list[dict], added_by: str) -> dict:
     return {"new": new, "updated": updated, "skipped": skipped}
 
 
-async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab: str, layout: dict, by: str = "") -> dict:
+async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab: str, layout: dict, by: str = "",
+                       more: list[dict] | None = None) -> dict:
     """Confirm a sheet's layout for a system (imported or re-checked) and read it now. `by`: who confirmed it; a sheet
-    from their own Drive is read with their Google login from now on, never with someone else's."""
+    from their own Drive is read with their Google login from now on, never with someone else's. `more`: the other tabs
+    that count, [] for none; None when nobody was asked (an old page): then the panel goes on naming them."""
     s = _system(system_id)
     if source not in ("shared", "mine"):
         raise ValueError("source must be 'shared' or 'mine'")
-    if not (spreadsheet_id and layout and layout.get("stages")):
-        raise ValueError("An FMS needs a sheet and its stages (from the preview)")
+    layout = tabs_layout(tab, layout if spreadsheet_id else {}, more)
     link = s["link"] if s["link"] and spreadsheet_id == s["spreadsheet_id"] else SHEET_URL.format(spreadsheet_id)
     who = by if source == "mine" and by else s["added_by"]
     db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, added_by=%s, "
-               "last_error='' WHERE id=%s", (source, spreadsheet_id, tab or "", link, json.dumps(layout), who, system_id))
+               "last_error='', proposal=CASE WHEN %s THEN '' ELSE proposal END WHERE id=%s",
+               (source, spreadsheet_id, tab or "", link, json.dumps(layout), who, more is not None, system_id))
     await asyncio.to_thread(refresh_grants)
     return await first_read(system_id)
 
@@ -337,12 +362,12 @@ async def first_read(system_id: str) -> dict:
     if s["kind"] != "fms" or not s["layout"]:
         return await refresh_system(system_id)
     try:
-        values = await READER(s)
+        read = await _read_tabs(s)
     except Exception:  # noqa: BLE001 - refresh_system reads again and records the error for the panel
         return await refresh_system(system_id)
     rules = await _rules(s)
-    await asyncio.to_thread(save_system_skill, system_id, values, rules)
-    return await refresh_system(system_id, values)
+    await asyncio.to_thread(save_system_skill, system_id, [r["top"] for r in read], rules)
+    return await refresh_system(system_id, read)
 
 
 async def redraft_skill(system_id: str) -> dict:
@@ -350,22 +375,24 @@ async def redraft_skill(system_id: str) -> dict:
     s = _system(system_id)
     if not s["layout"]:
         raise ValueError("Confirm this system's sheet and stages first")
-    values = await READER(s)
+    tops = [(await READER({**s, "tab": tab}))[:HEAD_ROWS] for tab, _ in counted(s)]
     rules = await _rules(s)
     db.execute("UPDATE skills SET edited=0 WHERE id=%s", (skill_id(system_id),))
-    return save_system_skill(system_id, values, rules)
+    return save_system_skill(system_id, tops, rules)
 
 
 def skill_id(system_id: str) -> str:
     return SKILL_PREFIX + system_id
 
 
-def save_system_skill(system_id: str, values: list[list], rules: list[dict] | None = None) -> dict:
-    """Draft the system's skill from its sheet; an admin-edited skill is left as it is."""
+def save_system_skill(system_id: str, tops: list[list[list]], rules: list[dict] | None = None) -> dict:
+    """Draft the system's skill from its sheet; an admin-edited skill is left as it is. `tops`: the first rows of each
+    counted tab."""
     s = _system(system_id)
     dept = _department(s["department_id"])["name"]
     sid = skill_id(system_id)
-    content = fms_skill.draft(s["name"], dept, s["tab"], json.loads(s["layout"]), values, rules=rules)
+    first, *more = [(tab, layout, top) for (tab, layout), top in zip(counted(s), tops)]
+    content = fms_skill.draft(s["name"], dept, *first, rules=rules, more=more)
     desc = f"{s['name']} ({dept}): stages, doers and how the score is worked out"[:300]
     cur = db.rows("SELECT edited FROM skills WHERE id=%s", (sid,))
     if not cur:
@@ -466,28 +493,39 @@ def _job_json(j: ds.StageJob) -> dict:
     return {**d, "plan": j.plan.isoformat(), "actual": j.actual.isoformat() if j.actual else None}
 
 
-async def preview(spreadsheet_id: str, tab: str, source: str, email: str) -> dict:
-    """What BSM AI finds in a sheet, for the admin to confirm before saving; with no tab, in whichever tab has the
-    stages. ValueError when the sheet does not open or has no stages."""
+def _mark_taken(parts: list[dict], spreadsheet_id: str, system_id: str) -> None:
+    """A tab that already counts in another system is not ticked: its jobs would count in both."""
+    systems = db.rows("SELECT * FROM dept_systems")
+    dept = next((s["department_id"] for s in systems if s["id"] == system_id), None)
+    taken = _taken([s for s in systems if s["id"] != system_id])
+    for p in parts:
+        if other := taken.get((spreadsheet_id, p["tab"])):
+            p.update(pick=False, note=f"already counted in {other['name'] if other['department_id'] == dept else 'another system'}")
+
+
+async def preview(spreadsheet_id: str, tab: str, source: str, email: str, system_id: str = "") -> dict:
+    """What BSM AI finds in a sheet, for the admin to confirm before saving; with no tab, in every tab that has stages
+    ("parts"). The rest of the answer is about the best one. ValueError when the sheet does not open or has no stages."""
     probe, tabs = await _open(_places({"spreadsheet_id": spreadsheet_id, "source": source}, email), "Your Google login")
     if tab.strip():
         tab = find_tab(tabs, tab)
         try:
-            found = await _stages_in(probe, tab, "")
+            parts = await asyncio.to_thread(fms_tabs.judge, [await _stages_in(probe, tab, "")])
         except ValueError as e:
             raise ValueError(f"Tab '{tab}': {e}") from e
-        found["also"] = []
     else:
-        found = await _find_stages(probe, tabs, "")
-    layout, values = found["layout"], found["values"]
-    return {"layout": layout, "stages": layout["stages"], "header": [str(c) for c in values[layout["header_row"] - 1]],
-            "sample": [_job_json(j) for j in found["jobs"][:5]], "jobs": len(found["jobs"]), "unparsed": found["unparsed"],
-            "unread": found["unread"], "rows": len(values), "tab": found["tab"], "tabs": tabs, "also": found["also"], "source": probe["source"]}
+        parts = await _find_stages(probe, tabs, "")
+    await asyncio.to_thread(_mark_taken, parts, spreadsheet_id, system_id)
+    best = parts[0]
+    return {**{k: best[k] for k in ("layout", "header", "unparsed", "unread", "rows", "tab")}, "stages": best["layout"]["stages"],
+            "sample": [_job_json(j) for j in best["jobs"][:5]], "jobs": len(best["jobs"]), "tabs": tabs,
+            "also": [p["tab"] for p in parts[1:]], "source": probe["source"],
+            "parts": [{**_part_out(p), "layout": p["layout"], "header": p["header"]} for p in parts]}
 
 
 # Reading a sheet has two parts. Waiting for Google happens on the server's main line, which answers every request
 # meanwhile. Everything else (cells to jobs, saving, scores) runs in a worker thread, or it would keep everybody waiting.
-_JOB_COLS = "system_id, row_no, row_key, stage, doer, plan_date, actual_date"  # in StageJob's order
+_JOB_COLS = "system_id, row_no, row_key, stage, doer, plan_date, actual_date, tab"  # in StageJob's order
 _ALL_COLS = "department_id, department, system, " + _JOB_COLS
 _READ_FROM = ("department_id", "status", "kind", "source", "spreadsheet_id", "tab", "layout")
 
@@ -501,7 +539,7 @@ def _write_jobs(system: dict, jobs: list[ds.StageJob]) -> bool:
         if not now or any(now[k] != system[k] for k in _READ_FROM):
             return False
         new = [(now["department_id"], now["department"], now["name"], now["id"], j.row_no, j.row_key, j.stage, j.doer, j.plan,
-                j.actual) for j in jobs]
+                j.actual, j.tab) for j in jobs]
         with con.cursor(row_factory=tuple_row) as cur:
             old = cur.execute(f"SELECT {_ALL_COLS} FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system["id"],)).fetchall()
             if Counter(old) == Counter(new):
@@ -513,13 +551,26 @@ def _write_jobs(system: dict, jobs: list[ds.StageJob]) -> bool:
     return True
 
 
-def _save_read(s: dict, values: list[list]) -> dict:
-    """The jobs in a system's sheet, saved. LookupError when the sheet no longer has its stages where they were."""
-    layout = json.loads(s["layout"])
-    if not fms_layout.check(values, layout):
-        raise LookupError(LAYOUT_CHANGED)
-    jobs, unparsed = fms_layout.extract(values, layout, s["name"])
-    health = {**fms_layout.health(values, layout), "unparsed": unparsed}
+def _tab_read(values: list[list], tab: str, layout: dict, system: str) -> dict:
+    jobs, unparsed = fms_layout.extract(values, layout, system, tab)
+    return {"tab": tab, "fits": fms_layout.check(values, layout), "jobs": jobs, "top": values[:HEAD_ROWS],
+            "health": {**fms_layout.health(values, layout), "unparsed": unparsed}}
+
+
+async def _read_tabs(s: dict) -> list[dict]:
+    """Every counted tab of a system, read one after the other; the cells themselves are not kept."""
+    return [await asyncio.to_thread(_tab_read, await READER({**s, "tab": tab}), tab, layout, s["name"])
+            for tab, layout in counted(s)]
+
+
+def _save_read(s: dict, read: list[dict]) -> dict:
+    """The jobs in a system's tabs, saved: all of them or none. LookupError when a tab no longer has its stages where
+    they were."""
+    if moved := [r["tab"] for r in read if not r["fits"]]:
+        raise LookupError(LAYOUT_CHANGED + (f" (tab {', '.join(moved)})" if len(read) > 1 else ""))
+    jobs = [j for r in read for j in r["jobs"]]
+    health = {k: sum(r["health"][k] for r in read) for k in read[0]["health"]}
+    unparsed = health["unparsed"]
     if not _write_jobs(s, jobs):
         return {"ok": True, "skipped": True}
     db.execute("UPDATE dept_systems SET last_error='', last_read_at=%s, unparsed=%s, health=%s WHERE id=%s",
@@ -527,15 +578,14 @@ def _save_read(s: dict, values: list[list]) -> dict:
     return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
 
 
-async def refresh_system(system_id: str, values: list[list] | None = None, rescore: bool = True) -> dict:
-    """Read a system's sheet again (or take its `values`) and score its department; `rescore` False: the caller does that."""
+async def refresh_system(system_id: str, read: list[dict] | None = None, rescore: bool = True) -> dict:
+    """Read a system's sheet again (or take what _read_tabs just `read`) and score its department; `rescore` False: the
+    caller does that."""
     s = _system(system_id)
     if s["kind"] != "fms" or not s["layout"] or s["status"] != ROLL_OUT:
         return {"ok": True, "skipped": True}
     try:
-        if values is None:
-            values = await READER(s)
-        out = await asyncio.to_thread(_save_read, s, values)
+        out = await asyncio.to_thread(_save_read, s, read or await _read_tabs(s))
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \
             else f"Could not read the sheet: {e}"
@@ -664,13 +714,17 @@ def last_checks() -> dict[str, dict]:
             for r in rows}
 
 
+# Jobs with their sheet, for the lists that show a row. Those read before jobs had a tab are in the system's only one.
+_JOB_ROWS = ("SELECT j.*, s.spreadsheet_id, COALESCE(NULLIF(j.tab, ''), s.tab) AS tab FROM warehouse.dept_stage_jobs j "
+             "JOIN dept_systems s ON s.id = j.system_id WHERE ")
+
+
 def check_jobs(system_id: str, doer: str, start: date, end: date, today: date | None = None) -> list[dict]:
     """BSM AI's stage-jobs behind one accuracy-check cell, to compare with the sheet by hand."""
     today = today or _today()
     s = _system(system_id)
     want = ds.normal_doer(doer) if doer else None
-    rows = db.rows("SELECT j.*, s.spreadsheet_id, s.tab FROM warehouse.dept_stage_jobs j "
-                   "JOIN dept_systems s ON s.id = j.system_id WHERE j.system_id=%s AND j.plan_date BETWEEN %s AND %s "
+    rows = db.rows(f"{_JOB_ROWS}j.system_id=%s AND j.plan_date BETWEEN %s AND %s "
                    "ORDER BY j.row_no, j.stage", (s["id"], start, end))
     return [_job_out(r, today) for r in rows if not want or ds.normal_doer(r["doer"]) == want]
 
@@ -812,8 +866,6 @@ _SKIP_TABS = re.compile(r"^(rules?|how to use|how-to|instructions?|master|data|d
 AUTODETECT = {"running": False, "step": "find", "done": 0, "total": 0, "found": 0, "failed": 0, "connected": 0}
 
 
-_COPY_TABS = re.compile(r"\b(copy|old|backup|archive|blank|sample|test)\b", re.I)
-
 
 def _places(system: dict, who: str) -> list[dict]:
     """Where a sheet not set up yet may open: its own source first, then the other (shared folder / `who`'s Drive)."""
@@ -870,8 +922,10 @@ def stage_tabs(tabs: list[str], heads: dict[str, list[list]]) -> tuple[list[dict
             continue
         name = tab.strip().lower()
         group = 0 if name == "fms" else 1 if "fms" in name else 3 if _SKIP_TABS.match(name) else 2
-        good.append({"tab": tab, "stages": len(layout["stages"]),
-                     "rank": (bool(_COPY_TABS.search(name)), not jobs, group, -len(layout["stages"]), i)})
+        good.append({"tab": tab, "stages": len(layout["stages"]), "layout": layout,
+                     "header": [str(c) for c in grid[layout["header_row"] - 1]],
+                     "rank": (bool(fms_tabs.SCORE_TAB.match(name)), bool(fms_tabs.COPY.search(name)), not jobs, group,
+                              -len(layout["stages"]), i)})
     return sorted(good, key=lambda g: g["rank"]), close
 
 
@@ -886,60 +940,96 @@ def _nothing_found(tabs: list[str], close: dict[str, str]) -> str:
     return " ".join(parts)
 
 
-def _stages_of(tab: str, values: list[list], name: str) -> dict:
-    layout = fms_layout.detect(values)
-    jobs, unparsed = fms_layout.extract(values, layout, name)
-    return {"tab": tab, "layout": layout, "values": values, "jobs": jobs, "unparsed": unparsed,
-            "unread": fms_layout.unread(values, layout)}
-
-
 async def _stages_in(probe: dict, tab: str, name: str) -> dict:
-    return await asyncio.to_thread(_stages_of, tab, await READER({**probe, "tab": tab}), name)
+    return await asyncio.to_thread(fms_tabs.part, tab, await READER({**probe, "tab": tab}), name)
 
 
-async def _find_stages(probe: dict, tabs: list[str], name: str) -> dict:
-    """Look at the top of every tab, then read the best one with stages in full. ValueError when no tab has them."""
+async def _find_stages(probe: dict, tabs: list[str], name: str) -> list[dict]:
+    """Look at the top of every tab, then read those with work in full and judge which count: one part per tab with
+    stages, the best one first. ValueError when no tab has them."""
     good, close = await asyncio.to_thread(stage_tabs, tabs, await HEADS(probe, tabs, raw=True) if tabs else {})
     if not good:
         raise ValueError(_nothing_found(tabs, close))
-    return {**await _stages_in(probe, good[0]["tab"], name), "also": [g["tab"] for g in good[1:]]}
+    parts, read = [], 0
+    for i, g in enumerate(good):
+        if i and (fms_tabs.by_name(g["tab"]) or read == fms_tabs.MAX_READ):
+            parts.append({**{k: g[k] for k in ("tab", "layout", "header")}, "jobs": None, "unparsed": 0, "unread": []})
+        else:
+            parts.append(await _stages_in(probe, g["tab"], name))
+            read += 1
+    return await asyncio.to_thread(fms_tabs.judge, parts)
+
+
+def _stages_out(layout: dict) -> list[dict]:
+    return [{"name": x["name"], "doer": x["doer"], "doer_col": x["doer_col"]} for x in layout["stages"]]
+
+
+def _part_out(p: dict) -> dict:
+    """One tab with stages, for the page: "jobs" None = not read in full."""
+    return {**{k: p[k] for k in ("tab", "unparsed", "unread", "from", "to", "pick", "note")},
+            "stages": _stages_out(p["layout"]), "jobs": None if p["jobs"] is None else len(p["jobs"]),
+            "left_out": p["layout"].get("left_out", [])}
+
+
+def _together(parts: list[dict]) -> dict:
+    """What the tabs that would count come to: the proposal's own numbers."""
+    some = [p for p in parts if p["pick"]]
+    unread = [{**u, "cell": f"{p['tab']} {u['cell']}" if len(some) > 1 else u["cell"]} for p in some for u in p["unread"]]
+    not_read = [p["tab"] for p in parts if p["jobs"] is None and not fms_tabs.by_name(p["tab"])]
+    ask = [p["ask"] for p in parts if p["ask"]]
+    if not_read:
+        ask.append(f"{len(not_read)} more {'tabs have stages and were' if len(not_read) > 1 else 'tab has stages and was'} not read: "
+                   + ", ".join(not_read[:5]) + (" ..." if len(not_read) > 5 else ""))
+    return {"tab": some[0]["tab"], "layout": fms_tabs.layout_of(some), "also": [p["tab"] for p in parts if not p["pick"]],
+            "left_out": [x for p in some for x in p["layout"].get("left_out", [])], "jobs": sum(len(p["jobs"]) for p in some),
+            "unparsed": sum(p["unparsed"] for p in some), "unread": unread[:5], "ask": ask,
+            "stages": [x for p in some for x in _stages_out(p["layout"])],
+            "parts": [_part_out(p) for p in parts], "layouts": {p["tab"]: p["layout"] for p in parts}}
+
+
+def _has_stages(s: dict) -> bool:
+    """A system whose sheet should have stages: set up as FMS, or FMS / Checklist in the company's list."""
+    return s["kind"] == "fms" or fms_master.is_sheet_format(s.get("format") or "")
 
 
 def _candidates() -> list[dict]:
     """Roll-out FMS / checklist systems with a sheet link whose stages are not pakka yet."""
     return [s for s in db.rows("SELECT * FROM dept_systems WHERE status=%s AND spreadsheet_id<>'' AND layout='' "
                                "ORDER BY added_at", (ROLL_OUT,))
-            if fms_master.is_sheet_format(s["format"]) or s["kind"] == "fms"]
+            if _has_stages(s)]
 
 
 async def propose(system_id: str) -> dict:
-    """Open the system's sheet and find its stage blocks in whichever tab has them; saved for the admin to accept."""
+    """Open the system's sheet and find its stage blocks in whichever tabs have them; saved for the admin to accept."""
     s = _system(system_id)
     who = master().get("added_by") or s["added_by"]
     opened, tabs = False, []
     try:
         probe, tabs = await _open(_places(s, who))
         opened = True
-        f = await _find_stages(probe, tabs, s["name"])
+        parts = await _find_stages(probe, tabs, s["name"])
     except Exception as e:  # noqa: BLE001 - the panel shows why
         # "opened" with an error means: read, and no stages in it. A Google error halfway is not that.
         p = {"error": str(e)[:900], "opened": opened and isinstance(e, ValueError), "tabs": tabs, "at": time.time(),
              **({"login": True} if _login_lost(e) else {})}
         db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(p), system_id))
         return p
-    p = {"source": probe["source"], "tab": f["tab"], "layout": f["layout"], "tabs": tabs, "also": f["also"],
-         "left_out": f["layout"].get("left_out", []), "jobs": len(f["jobs"]), "unparsed": f["unparsed"],
-         "unread": f["unread"],
-         "stages": [{"name": x["name"], "doer": x["doer"], "doer_col": x["doer_col"]} for x in f["layout"]["stages"]],
-         "at": time.time()}
+    p = {"source": probe["source"], "tabs": tabs, "at": time.time(), **_together(parts)}
     db.execute("UPDATE dept_systems SET proposal=%s, added_by=%s WHERE id=%s", (json.dumps(p), who, system_id))
     return p
 
 
+def _other_tabs(p: dict) -> list[str]:
+    """Tabs a saved look found stages in besides its own one, when it was made before a system could count several tabs."""
+    return [] if "parts" in p else [t for t in p.get("also") or [] if not fms_tabs.by_name(t)]
+
+
 def _looked_at(s: dict) -> bool:
-    """BSM AI has looked for this system's stages. Until 2026-12-24 it looked in at most four tabs and kept no "opened":
-    a sheet given up then is looked at once more. So is one that waited for a Google login."""
+    """BSM AI has looked for this system's stages. Until 2026-12-24 it looked in at most four tabs and kept no "opened",
+    and it could count only one tab: such a look is done once more. So is one that waited for a Google login."""
     p = json.loads(s["proposal"]) if s["proposal"] else {}
+    if "layout" in p and "parts" not in p:
+        return not fms_tabs.SCORE_TAB.match(p["tab"]) and all(fms_tabs.COPY.search(t) for t in p.get("also") or [])
     return bool(p) and ("error" not in p or "opened" in p) and not _too_fast(p) and not p.get("login")
 
 
@@ -973,14 +1063,21 @@ async def autodetect_all(only_new: bool = False, limit: int | None = None) -> di
     return {k: AUTODETECT[k] for k in ("total", "found", "failed")}
 
 
-async def accept(system_id: str) -> dict:
-    """The admin agrees with the stages BSM AI found: set the system up from its saved proposal."""
+async def accept(system_id: str, tabs: list[str] | None = None) -> dict:
+    """The admin agrees with the stages BSM AI found: set the system up from its saved proposal. `tabs`: the ones they
+    ticked, when they changed BSM AI's choice."""
     s = _system(system_id)
     p = json.loads(s["proposal"]) if s["proposal"] else {}
     if not p.get("layout"):
         raise ValueError("No stages found for this system yet. Press 'Connect all sheets' first, or set it up manually.")
-    return await setup_system(system_id, source=p["source"], spreadsheet_id=s["spreadsheet_id"], tab=p["tab"],
-                              layout=p["layout"])
+    layouts = p.get("layouts") or {p["tab"]: p["layout"]}
+    if tabs is None:
+        tabs = fms_tabs.tabs_of(p["tab"], p["layout"])
+    if not tabs or any(t not in layouts for t in tabs):
+        raise ValueError("Tick at least one of the tabs with stages")
+    first, *more = [{"tab": t, "layout": layouts[t]} for t in tabs]
+    return await setup_system(system_id, source=p["source"], spreadsheet_id=s["spreadsheet_id"], tab=first["tab"],
+                              layout=first["layout"], more=more if "parts" in p else None)
 
 
 def linked_sheets(s: dict) -> list[str]:
@@ -988,11 +1085,22 @@ def linked_sheets(s: dict) -> list[str]:
     return [i for x in json.loads(s["links"] or "[]") if (i := fms_master.sheet_id(x["url"]))]
 
 
+def _taken(systems: list[dict]) -> dict[tuple[str, str], dict]:
+    """The system that counts a tab, by (sheet, tab), among these systems."""
+    return {(s["spreadsheet_id"], t): s for s in systems if s["kind"] == "fms" and s["status"] == ROLL_OUT for t in counted_tabs(s)}
+
+
+def uncounted_tabs(s: dict, taken: dict[tuple[str, str], dict]) -> list[str]:
+    """Tabs with stages of a connected system that count nowhere, when nobody has decided about them yet."""
+    p = json.loads(s["proposal"]) if s["proposal"] and s["layout"] else {}
+    return [t for t in _other_tabs(p) if (s["spreadsheet_id"], t) not in taken and t not in counted_tabs(s)]
+
+
 def to_check(systems: list[dict]) -> dict[str, list[str]]:
     """What a person should look at before a system is connected, for every system whose stages were found. An empty
     list: nothing, it can be connected as it is. `systems`: all of them, so that no tab is counted for two."""
     systems = [s for s in systems if s["status"] == ROLL_OUT]
-    taken = {(s["spreadsheet_id"], s["tab"]): s for s in systems if s["kind"] == "fms" and s["layout"]}
+    taken = _taken(systems)
     out: dict[str, list[str]] = {}
     for s in systems:
         p = json.loads(s["proposal"]) if s["proposal"] and not s["layout"] else {}
@@ -1004,14 +1112,25 @@ def to_check(systems: list[dict]) -> dict[str, list[str]]:
         if p["unparsed"] * 100 > p["jobs"]:
             why.append(f"{p['unparsed']} Plan / Actual cells are not dates")
         why += [f"{name} has no Actual column" for name in p.get("left_out") or []]
-        if also := [t for t in p.get("also") or [] if not _COPY_TABS.search(t)]:
+        if also := _other_tabs(p):
             why.append(f"stages are also in the tab {', '.join(also[:5])}")
-        other = taken.setdefault((s["spreadsheet_id"], p["tab"]), s)
-        if other is not s:
-            same = other.get("department_id") == s.get("department_id")
-            why.append(f"this tab is already counted in {other['name'] if same else 'a system of another department'}")
+        why += p.get("ask") or []
+        mine = fms_tabs.tabs_of(p["tab"], p["layout"])
+        if len(mine) > 1 and (others := [_named(x, s) for x in systems if x is not s and x["spreadsheet_id"] == s["spreadsheet_id"]
+                                         and _has_stages(x)]):
+            others = list(dict.fromkeys(others))
+            why.append(f"{', '.join(others)} {'use' if len(others) > 1 else 'uses'} the same sheet: which tabs belong to which system?")
+        for tab in mine:
+            other = taken.setdefault((s["spreadsheet_id"], tab), s)
+            if other is not s:
+                why.append(f"{'this tab' if len(mine) == 1 else f'the tab {tab}'} is already counted in {_named(other, s)}")
         out[s["id"]] = why
     return out
+
+
+def _named(other: dict, s: dict) -> str:
+    """Another system's name, for the people who see `s`: they may not see other departments."""
+    return other["name"] if other.get("department_id") == s.get("department_id") else "a system of another department"
 
 
 async def connect_sure() -> dict:
@@ -1049,7 +1168,9 @@ def _state(s: dict) -> str:
     if s["kind"] != "fms" or not s["layout"]:
         return "setup_baaki" if s["spreadsheet_id"] else "sirf_link"
     if s["last_error"]:
-        return {LAYOUT_CHANGED: "layout_badla", LOGIN_LOST: "login_gaya"}.get(s["last_error"], "sheet_nahi_khuli")
+        if s["last_error"].startswith(LAYOUT_CHANGED):  # may name the tab
+            return "layout_badla"
+        return "login_gaya" if s["last_error"] == LOGIN_LOST else "sheet_nahi_khuli"
     return "juda"
 
 
@@ -1080,13 +1201,14 @@ def panel(only: set[str] | None = None, me: str = "") -> dict:
     checks = last_checks()
     skills = {r["id"] for r in db.rows("SELECT id FROM skills WHERE id LIKE 'sys-%%'")}
     systems = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
-    look = to_check(systems)
+    look, taken = to_check(systems), _taken(systems)
     out = []
     for d in (d for d in list_departments() if only is None or d["id"] in only):
         mine = []
         for x in (x for x in systems if x["department_id"] == d["id"]):
             mine.append({"id": x["id"], "name": x["name"], "format": x["format"], "status": x["status"],
                          "state": _state(x), "kind": x["kind"], "link": x["link"], "tab": x["tab"],
+                         "counted": counted_tabs(x), "uncounted": uncounted_tabs(x, taken),
                          "source": x["source"], "spreadsheet_id": x["spreadsheet_id"],
                          "last_read_at": x["last_read_at"], "last_error": x["last_error"],
                          "skill_id": skill_id(x["id"]) if skill_id(x["id"]) in skills else None,
@@ -1115,7 +1237,7 @@ def _proposal_out(raw: str, look: list[str] | None = None) -> dict | None:
         return None
     p = json.loads(raw)
     return {**{k: p[k] for k in ("error", "opened", "login", "tab", "source", "stages", "jobs", "unparsed", "unread", "tabs", "also",
-                                 "left_out", "at") if k in p}, "to_check": look or []}
+                                 "left_out", "parts", "at") if k in p}, "to_check": look or []}
 
 
 def _no_numbers(s: dict, look: list[str] | None) -> str:
@@ -1241,10 +1363,7 @@ def _headline(week: str | date | None, today: date) -> date:
 
 def _late(dept_id: str | None, today: date) -> list[dict]:
     where, args = ("department_id=%s AND ", (dept_id, today)) if dept_id else ("", (today,))
-    rows = db.rows("SELECT j.*, s.spreadsheet_id, s.tab FROM warehouse.dept_stage_jobs j "
-                   "JOIN dept_systems s ON s.id = j.system_id "
-                   f"WHERE {where.replace('department_id', 'j.department_id')}j.actual_date IS NULL AND j.plan_date < %s",
-                   args)
+    rows = db.rows(f"{_JOB_ROWS}{where.replace('department_id', 'j.department_id')}j.actual_date IS NULL AND j.plan_date < %s", args)
     return [_job_out(r, today) for r in rows]
 
 
@@ -1323,10 +1442,10 @@ def department_detail(dept_id: str, week: str | None = None, today: date | None 
     for s in db.rows("SELECT * FROM dept_systems WHERE department_id=%s ORDER BY added_at", (dept_id,)):
         sc = _scores(dept_id, system_id=s["id"]).get(head, _score_row(None))
         systems.append({"id": s["id"], "name": s["name"], "kind": s["kind"], "source": s["source"], "link": s["link"],
-                        "tab": s["tab"], "score": sc, "grade": _graded(sc, settings), "locked": closed.get((dept_id, s["id"], "")),
+                        "tab": ", ".join(counted_tabs(s)), "score": sc, "grade": _graded(sc, settings), "locked": closed.get((dept_id, s["id"], "")),
                         "late_now": sum(1 for j in late if j["system_id"] == s["id"]),
                         "last_read_at": s["last_read_at"], "last_error": s["last_error"], "unparsed": s["unparsed"],
-                        "stages": len(json.loads(s["layout"])["stages"]) if s["layout"] else 0})
+                        "stages": sum(len(x["stages"]) for _, x in counted(s))})
     return {"id": d["id"], "name": d["name"], "week": head.isoformat(), "live": _live(head, today), "score": score,
             "grade": _graded(score, settings), "locked": closed.get((dept_id, "", "")), "doers": doers, "systems": systems, "late_now": len(late)}
 
@@ -1350,8 +1469,7 @@ def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, we
     if late:
         where.append("j.actual_date IS NULL AND j.plan_date < %s")
         args.append(today)
-    rows = db.rows("SELECT j.*, s.spreadsheet_id, s.tab FROM warehouse.dept_stage_jobs j "
-                   f"JOIN dept_systems s ON s.id = j.system_id WHERE {' AND '.join(where)}", tuple(args))
+    rows = db.rows(_JOB_ROWS + " AND ".join(where), tuple(args))
     want = ds.normal_doer(doer) if doer else None
     out = [_job_out(r, today) for r in rows if not want or ds.normal_doer(r["doer"]) == want]
     return sorted(out, key=lambda j: (-j["delay_days"], j["system"], j["row_no"], j["stage"]))

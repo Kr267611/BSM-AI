@@ -35,8 +35,8 @@ def read_rules(values: list[list]) -> list[dict]:
     return []
 
 
-def draft(system_name: str, department: str, tab: str, layout: dict, values: list[list],
-          rules: list[dict] | None = None) -> str:
+def _stage_lines(layout: dict, values: list[list]) -> tuple[list[str], list[str]]:
+    """One tab's own lines (What / How of the whole tab) and its numbered stages."""
     h = layout["header_row"] - 1
     stages = layout["stages"]
     header = [_text(v) for v in (values[h] if h < len(values) else [])]
@@ -44,14 +44,8 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
     label_rows = [(r, _text(_cell(values, r, 0)).lower()) for r in range(h)]
     label_rows = [(r, lab) for r, lab in label_rows if lab in LABELS]
 
-    lines = [f"# {system_name}", "",
-             f"A system of the {department} department. Sheet tab: {tab or 'the first tab'}. "
-             f"Each row is one job; each stage has its own Plan and Actual date.", ""]
-    general = [(lab, v) for r, lab in label_rows if (v := _first(values, r, range(1, first_plan)))]
-    if general:
-        lines += [f"- {lab.capitalize()}: {v}" for lab, v in general] + [""]
-
-    lines += ["## Stages", ""]
+    general = [f"- {lab.capitalize()}: {v}" for r, lab in label_rows if (v := _first(values, r, range(1, first_plan)))]
+    lines = []
     for i, s in enumerate(stages):
         end = stages[i + 1]["plan_col"] if i + 1 < len(stages) else len(header)
         lines.append(f"{i + 1}. {s['name']} — doer: {s['doer'] or 'from the sheet\'s doer column'}")
@@ -62,6 +56,24 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
         named = [f"{k} column: {header[c]}" for k, c in cols if c is not None and c < len(header) and header[c]]
         if named:
             lines.append("   - " + ", ".join(named))
+    return general, lines
+
+
+def draft(system_name: str, department: str, tab: str, layout: dict, values: list[list],
+          rules: list[dict] | None = None, more: list[tuple[str, dict, list[list]]] = ()) -> str:
+    """`more`: (tab, layout, values) of the other tabs that count for this system."""
+    row = "Each row is one job; each stage has its own Plan and Actual date."
+    where = f"Sheet tabs: {', '.join([tab, *(t for t, _, _ in more)])}, counted together" if more else f"Sheet tab: {tab or 'the first tab'}"
+    lines = [f"# {system_name}", "", f"A system of the {department} department. {where}. {row}", ""]
+    if more:
+        lines += ["## Stages", ""]
+        for t, lay, grid in [(tab, layout, values), *more]:
+            general, stages = _stage_lines(lay, grid)
+            lines += [f"### {t}", "", *general, *([""] if general else []), *stages, ""]
+        lines.pop()
+    else:
+        general, stages = _stage_lines(layout, values)
+        lines += [*general, *([""] if general else []), "## Stages", "", *stages]
     if rules:
         lines += ["", "## Flow (Rules tab)", "",
                   "The doer picks a Status for the stage; the Rules tab says which stage comes next. CLOSED = job closed."]

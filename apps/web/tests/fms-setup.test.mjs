@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foundNote, lookNote, notFound, signInNote, unreadNote } from "../src/lib/fmsSetup.ts";
+import { firstTicks, foundNote, lookNote, lostNote, notFound, partNote, signInNote, uncountedNote, unreadNote } from "../src/lib/fmsSetup.ts";
 
 test("a sheet that did not open is not called a sheet without stages", () => {
   assert.equal(notFound({ error: "The sheet did not open. ...", opened: false }).short, "sheet won't open");
@@ -10,15 +10,39 @@ test("a sheet that did not open is not called a sheet without stages", () => {
   assert.equal(notFound(null), null);
 });
 
-test("the form says where the stages were found, which other tabs have some, and which stage was left out", () => {
-  assert.deepEqual(foundNote({ tab: "Orders", tabs: ["How to use", "Orders", "Rules"], also: [], left_out: [] }, true),
-    ["Found in tab \"Orders\" (looked in all 3 tabs)."]);
-  assert.deepEqual(foundNote({ tab: "Orders", tabs: ["Orders", "Old"], also: ["Old"], left_out: ["S2 - Dispatch"] }, true), [
-    "Found in tab \"Orders\" (looked in all 2 tabs).",
-    "Stages are also in: Old.",
-    "Left out, because it has no Actual column: S2 - Dispatch.",
-  ]);
-  assert.deepEqual(foundNote({ tab: "Orders", tabs: ["Orders", "Old"], also: [], left_out: [] }, false), ["Read tab \"Orders\"."]);
+test("the form says where the stages were found", () => {
+  assert.equal(foundNote(["Orders"], 3, true), "Found in tab \"Orders\" (looked in all 3 tabs).");
+  assert.equal(foundNote(["Orders"], 1, true), "Found in tab \"Orders\" (the only tab).");
+  assert.equal(foundNote(["Orders"], 2, false), "Read tab \"Orders\".");
+  assert.equal(foundNote(["Joining", "Shortlisting"], 9, true), "2 tabs have stages (looked in all 9 tabs). The ticked ones count together as one system.");
+  assert.equal(foundNote(["Joining", "Shortlisting"], 9, false), "2 tabs have stages. The ticked ones count together as one system.");
+});
+
+const part = (tab, more = {}) => ({ tab, stages: [{}, {}], jobs: 20, unparsed: 0, unread: [], left_out: [], from: "2026-12-01", to: "2026-12-24", pick: true, note: "", ...more });
+
+test("each tab with stages says what is in it", () => {
+  assert.equal(partNote(part("Joining")), "2 stages, 20 jobs, planned 1 Dec 2026 to 24 Dec 2026");
+  assert.equal(partNote(part("Joining", { stages: [{}], jobs: 1, to: "2026-12-01" })), "1 stage, 1 job, planned 1 Dec 2026");
+  assert.equal(partNote(part("Joining", { jobs: 0, from: null, to: null })), "2 stages, 0 jobs");
+  assert.equal(partNote(part("Data Feeder", { jobs: null, from: null, to: null })), "2 stages"); // not read in full
+});
+
+test("the first ticks: what BSM AI would count, and what counted until now", () => {
+  const parts = [part("Joining"), part("Shortlisting", { pick: false }), part("Data Feeder", { pick: false, jobs: null })];
+  assert.deepEqual(firstTicks(parts), ["Joining"]);
+  assert.deepEqual(firstTicks(parts, ["Shortlisting"]), ["Joining", "Shortlisting"]);
+  assert.deepEqual(firstTicks(parts, ["Data Feeder"]), ["Joining"]); // the score tab is never ticked by itself
+});
+
+test("a tab that counted until now does not drop out without a word", () => {
+  assert.equal(lostNote(["Joining"], ["Joining", "Shortlisting"]), "");
+  assert.equal(lostNote(["Joining", "Data Feeder"], ["Joining"]), "Counted until now, but not ticked: Data Feeder.");
+});
+
+test("a connected system names the tabs it does not count yet", () => {
+  assert.equal(uncountedNote([]), "");
+  assert.equal(uncountedNote(["Shortlisting"]), "1 more tab of this sheet has stages and is not counted: Shortlisting.");
+  assert.equal(uncountedNote(["Shortlisting", "Selection"]), "2 more tabs of this sheet have stages and are not counted: Shortlisting, Selection.");
 });
 
 test("cells that are not dates are named", () => {
@@ -46,6 +70,7 @@ test("it says whose Google login the sheets wait for", () => {
 
 test("the systems list says why a system is not connected yet, not only that it needs a look", () => {
   assert.deepEqual(lookNote(3, []), { found: "3 stages found · ready to connect", why: [] });
+  assert.deepEqual(lookNote(5, [], 2), { found: "5 stages found in 2 tabs · ready to connect", why: [] });
   assert.deepEqual(lookNote(1, ["no job with a date was found in it"]),
     { found: "1 stage found", why: ["No job with a date was found in it"] });
   assert.deepEqual(lookNote(6, ["27 Plan / Actual cells are not dates", "stages are also in the tab Old"]),

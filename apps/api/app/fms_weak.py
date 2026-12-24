@@ -88,7 +88,7 @@ def side(jobs: Iterable[StageJob], start: date, end: date, today: date) -> dict:
     worst = min(late, key=lambda j: (j.plan, j.row_no), default=None)
     return {**ds.score_range(every, start, end), "delayed": len(behind),
             "avg_delay": round(sum(behind) / len(behind), 1) if behind else None, "late_now": len(late),
-            "worst": worst and {"stage": worst.stage, "doer": worst.doer, "row_no": worst.row_no, "row_key": worst.row_key,
+            "worst": worst and {"stage": worst.stage, "doer": worst.doer, "row_no": worst.row_no, "row_key": worst.row_key, "tab": worst.tab,
                                 "plan": worst.plan.isoformat(), "days": (today - worst.plan).days}}
 
 

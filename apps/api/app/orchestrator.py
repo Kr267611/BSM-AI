@@ -41,7 +41,7 @@ DATA_DICTIONARY = """Tables (PostgreSQL, schema warehouse; plain table names wor
 - invoices(invoice_no, customer_id -> parties, invoice_date, due_date, amount, paid)  outstanding = amount - paid
 - fms_tasks(task_id, order_no, process, step, doer, hod, planned_date, actual_date [NULL = not done])
 - dept_weekly_scores(week_start, department, system, doer, planned, done, done_on_time, late, pending, score_pct)  department ka hafte ka MIS score, score_pct = -(pending + late/2)/planned x 100 (sirf admin); system='' aur doer='' = poore department ka total, doer='' = system ka total, system='' + doer = us doer ka department mein total
-- dept_stage_jobs(department, system, row_no, row_key, stage, doer, plan_date, actual_date [NULL = not done])  score ke peeche ke kaam (sirf admin)
+- dept_stage_jobs(department, system, row_no, row_key, stage, doer, plan_date, actual_date [NULL = not done], tab)  score ke peeche ke kaam (sirf admin)
 Dates are DATE: aaj = CURRENT_DATE; din ka farak = CURRENT_DATE - due_date (integer).
 Paise NUMERIC hain: ROUND(x, 2) chalta hai. Lakh = x / 100000."""
 

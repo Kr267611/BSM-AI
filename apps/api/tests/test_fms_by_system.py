@@ -14,6 +14,9 @@ from app.access import Person
 from app.dept_score import StageJob
 from app.errors import ToolInputError
 
+# The same stages with other jobs: last year's list.
+LAST_YEAR = [*LAYOUT_A[:6], *([c.replace("/2026", "/2025").replace("Party ", "Buyer ").replace("L", "K") if isinstance(c, str) else c - 365
+                               for c in r] for r in LAYOUT_A[6:])]
 START, END, TODAY = date(2026, 11, 30), date(2026, 12, 6), date(2026, 12, 10)
 
 
@@ -43,7 +46,7 @@ def test_an_open_job_is_not_delayed_before_its_plan_date_has_passed():
 def test_the_longest_wait_is_found_in_any_week():
     s = fms_weak.side([job(date(2026, 9, 1), row_no=3, stage="S2 Packing", doer="Asha"), job(day(2), day(2))], START, END, TODAY)
     assert s["planned"] == 1 and s["delayed"] == 0 and s["score_pct"] == 0.0
-    assert s["worst"] == {"stage": "S2 Packing", "doer": "Asha", "row_no": 3, "row_key": "3", "plan": "2026-09-01", "days": 100}
+    assert s["worst"] == {"stage": "S2 Packing", "doer": "Asha", "row_no": 3, "row_key": "3", "tab": "", "plan": "2026-09-01", "days": 100}
 
 
 def test_average_delay_is_rounded_to_one_place():
@@ -106,7 +109,7 @@ def many(env, monkeypatch):  # noqa: F811
         row("Score File", "Production", "Roll out", "Other", "sheet-score-01",
             extra=["https://lookerstudio.google.com/reporting/x", SHEET.format("sheet-score-02")]),
         row("Visit Log", "Store", "Roll out", "Other", extra=["https://www.appsheet.com/start/x"])]
-    books = {"sheet-order-01": {"FMS": LAYOUT_A}, "sheet-two-0001": {"FMS": LAYOUT_A, "FMS 2025": LAYOUT_A},
+    books = {"sheet-order-01": {"FMS": LAYOUT_A}, "sheet-two-0001": {"FMS": LAYOUT_A, "FMS 2025": LAST_YEAR},
              "sheet-plain-01": {"Sheet1": [["Lot", "Party"], ["L1", "Party A"]]},
              "sheet-score-01": {"Summary": [["Doer", "Marks"], ["Asha", "12"]]},
              "sheet-score-02": {"Rules": [["Stage", "Marks"], ["S1", "3"]]}}
@@ -148,7 +151,7 @@ def test_connect_all_takes_the_sure_ones_and_leaves_the_rest_with_a_reason(many)
 def test_a_sheet_that_stops_opening_does_not_stop_the_others(many, monkeypatch):
     many.books["sheet-two-0001"].pop("FMS 2025")
     asyncio.run(dp.autodetect_all())
-    db.execute("UPDATE dept_systems SET proposal=replace(proposal, '\"tab\": \"FMS\"', '\"tab\": \"FMS b\"') WHERE name='Two Tab FMS'")
+    db.execute("UPDATE dept_systems SET proposal=replace(proposal, '\"FMS\"', '\"FMS b\"') WHERE name='Two Tab FMS'")
     many.books.pop("sheet-order-01")
     many.books["sheet-two-0001"]["FMS b"] = LAYOUT_A
     assert asyncio.run(dp.connect_sure()) == {"total": 2, "connected": 1, "failed": 1}

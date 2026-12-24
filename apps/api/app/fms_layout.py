@@ -201,7 +201,7 @@ def unread(values: list[list], layout: dict, limit: int = 5) -> list[dict]:
     return out
 
 
-def extract(values: list[list], layout: dict, system: str) -> tuple[list[StageJob], int]:
+def extract(values: list[list], layout: dict, system: str, tab: str = "") -> tuple[list[StageJob], int]:
     """One StageJob per (data row x stage) whose Plan is a date, and how many date cells could not be read."""
     jobs, unparsed = [], 0
     order = month_first(v for _, _, v in _date_cells(values, layout))
@@ -216,7 +216,7 @@ def extract(values: list[list], layout: dict, system: str) -> tuple[list[StageJo
                 continue
             doer = _text(_cell(values, r, s["doer_col"])) if s.get("doer_col") is not None else ""
             jobs.append(StageJob(system=system, row_no=r + 1, row_key=key, stage=s["name"], doer=doer or s["doer"],
-                                 plan=plan, actual=actual))
+                                 plan=plan, actual=actual, tab=tab))
     return jobs, unparsed
 
 

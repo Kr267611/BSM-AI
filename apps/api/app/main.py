@@ -1022,10 +1022,16 @@ class DepartmentPatch(BaseModel):
     position: int | None = None
 
 
+class TabIn(BaseModel):
+    tab: str
+    layout: dict
+
+
 class SystemPreviewIn(BaseModel):
     spreadsheet_id: str = ""
     tab: str = ""
     source: str = "shared"
+    system_id: str = ""  # the system it is for, when it is in the list already
 
 
 class SystemIn(BaseModel):
@@ -1036,6 +1042,7 @@ class SystemIn(BaseModel):
     tab: str = ""
     link: str = ""
     layout: dict | None = None
+    more: list[TabIn] = []
 
 
 class DeptSettingsIn(BaseModel):
@@ -1087,8 +1094,10 @@ async def department_system_preview(body: SystemPreviewIn, request: Request):
     if not body.spreadsheet_id.strip():
         raise HTTPException(400, "Pick a sheet or paste its link")
     await asyncio.to_thread(_sheet_access, request, body.spreadsheet_id)
+    if body.system_id:
+        await asyncio.to_thread(_system_access, request, body.system_id)
     try:
-        return await departments.preview(body.spreadsheet_id.strip(), body.tab, body.source, email)
+        return await departments.preview(body.spreadsheet_id.strip(), body.tab, body.source, email, body.system_id)
     except (ValueError, ToolInputError) as e:
         raise HTTPException(400, str(e)) from e
 
@@ -1126,7 +1135,7 @@ async def department_system_add(dept_id: str, body: SystemIn, request: Request):
     email = _user(request)
     system = _dept_call(departments.add_system, dept_id, name=body.name, kind=body.kind, source=body.source,
                         spreadsheet_id=body.spreadsheet_id.strip(), tab=body.tab, link=body.link.strip(),
-                        layout=body.layout, added_by=email)
+                        layout=body.layout, more=[m.model_dump() for m in body.more], added_by=email)
     return {"system": system, "refresh": await departments.first_read(system["id"])}
 
 
@@ -1252,6 +1261,7 @@ class FmsSetupIn(BaseModel):
     spreadsheet_id: str
     tab: str = ""
     layout: dict
+    more: list[TabIn] | None = None  # the other tabs that count; None: the page did not ask
 
 
 @app.get("/api/fms")
@@ -1265,7 +1275,8 @@ async def fms_system_setup(sid: str, body: FmsSetupIn, request: Request):
     _sheet_access(request, body.spreadsheet_id)
     try:
         refresh = await departments.setup_system(sid, source=body.source, spreadsheet_id=body.spreadsheet_id.strip(),
-                                                 tab=body.tab, layout=body.layout, by=_user(request))
+                                                 tab=body.tab, layout=body.layout, by=_user(request),
+                                                 more=None if body.more is None else [m.model_dump() for m in body.more])
     except KeyError as e:
         raise HTTPException(404, str(e).strip("'\"")) from e
     except (ValueError, ToolInputError) as e:
@@ -1318,11 +1329,15 @@ async def fms_connect_all(request: Request):
     return dict(departments.AUTODETECT)
 
 
+class FmsAcceptIn(BaseModel):
+    tabs: list[str] | None = None  # the ticked tabs; None: as BSM AI proposed
+
+
 @app.post("/api/fms/systems/{sid}/accept")
-async def fms_system_accept(sid: str, request: Request):
+async def fms_system_accept(sid: str, request: Request, body: FmsAcceptIn | None = None):
     _system_access(request, sid)
     try:
-        return {"refresh": await departments.accept(sid)}
+        return {"refresh": await departments.accept(sid, body.tabs if body else None)}
     except KeyError as e:
         raise HTTPException(404, str(e).strip("'\"")) from e
     except (ValueError, ToolInputError) as e:

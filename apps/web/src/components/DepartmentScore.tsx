@@ -8,7 +8,8 @@ import { SheetPicker } from "@/components/SheetPicker";
 import { Waiting } from "@/components/Waiting";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 import { closeNote } from "@/lib/followUp";
-import { foundNote, unreadNote } from "@/lib/fmsSetup";
+import { TabTicks } from "@/components/TabTicks";
+import { firstTicks, foundNote, lostNote, unreadNote, type Part } from "@/lib/fmsSetup";
 import { useKept } from "@/lib/useKept";
 import { jobsUrl, type JobQuery } from "@/lib/weakSpots";
 
@@ -43,8 +44,10 @@ type Stage = { name: string; doer: string; doer_col: number | null; plan_col: nu
 type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string>; left_out?: string[] };
 type Preview = {
   layout: Layout; header: string[]; jobs: number; unparsed: number; unread?: { cell: string; text: string }[]; rows: number;
-  tab: string; tabs: string[]; also: string[]; source: string;
+  tab: string; tabs: string[]; source: string; parts?: (Part & { layout: Layout; header: string[] })[];
 };
+/** One tab in the setup form: its stages as the person edits them. */
+type FormPart = Omit<Part, "stages"> & { layout: Layout; header: string[]; stages: (Stage & { keep: boolean })[] };
 export type JobFilter = JobQuery & { title: string; url?: string };
 
 // ---- small helpers ----------------------------------------------------------------------
@@ -424,7 +427,15 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
   );
 }
 
-export type SetupTarget = { id: string; name: string; spreadsheet_id: string; source: string; tab: string };
+/** `counted`: the tabs that count for it until now. */
+export type SetupTarget = { id: string; name: string; spreadsheet_id: string; source: string; counted: string[] };
+
+/** The tabs with stages in a preview. An older server answers about one tab only. */
+function formParts(p: Preview): FormPart[] {
+  const one = { tab: p.tab, jobs: p.jobs, unparsed: p.unparsed, unread: p.unread ?? [], left_out: p.layout.left_out ?? [],
+    from: null, to: null, pick: true, note: "", layout: p.layout, header: p.header };
+  return (p.parts ?? [one]).map((x) => ({ ...x, stages: x.layout.stages.map((s) => ({ ...s, keep: true })) }));
+}
 
 /** Add a system to a department, or (with `setup`) confirm the sheet and stages of an imported one. */
 export function SystemForm({ deptId, setup, onDone, onCancel }: {
@@ -433,16 +444,20 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
   const [kind, setKind] = useState<"fms" | "link">("fms");
   const [sheet, setSheet] = useState<AttachedSheet | null>(null);
   const [pasted, setPasted] = useState(setup?.spreadsheet_id ? `https://docs.google.com/spreadsheets/d/${setup.spreadsheet_id}/edit` : "");
-  const [tab, setTab] = useState(setup?.tab ?? "");
+  const [tab, setTab] = useState("");
   const [name, setName] = useState(setup?.name ?? "");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [searched, setSearched] = useState(true);
-  const [stages, setStages] = useState<(Stage & { keep: boolean })[]>([]);
+  const [parts, setParts] = useState<FormPart[]>([]);
+  const [ticks, setTicks] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const id = sheet?.id ?? sheetId(pasted);
   const source = sheet?.source ?? (setup?.source || "shared");
+  const chosen = parts.filter((p) => ticks.includes(p.tab));
+  const more = preview?.tabs.filter((t) => !parts.some((p) => p.tab === t)) ?? [];
+  const lost = preview ? lostNote(setup?.counted ?? [], ticks) : "";
 
   function pick(s: AttachedSheet) {
     setSheet(s);
@@ -451,20 +466,24 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
     if (!name) setName(s.name);
   }
 
-  /** Read the sheet: the named tab, or with no name whichever tab has the stages. */
-  async function check(want: string) {
+  /** Read the sheet: every tab that has stages, or only the named one (`add`: beside those found already). */
+  async function check(want: string, add = false) {
     setBusy(true);
     setError("");
-    setTab(want);
     try {
-      const p = await post<Preview>("/api/departments/systems/preview", { spreadsheet_id: id, tab: want, source });
+      const p = await post<Preview>("/api/departments/systems/preview", { spreadsheet_id: id, tab: want, source, system_id: setup?.id ?? "" });
+      const found = formParts(p);
+      if (add) {
+        setParts([...parts, ...found]);
+        setTicks([...ticks, p.tab]);
+        return;
+      }
       setPreview(p);
-      setTab(p.tab);
       setSearched(!want.trim());
-      setStages(p.layout.stages.map((s) => ({ ...s, keep: true })));
+      setParts(found);
+      setTicks(want.trim() ? [p.tab] : firstTicks(found, setup?.counted));
     } catch (e) {
       setError(errText(e));
-      if (preview) setTab(preview.tab); // the stages shown are still that tab's
     } finally {
       setBusy(false);
     }
@@ -474,14 +493,14 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
     setBusy(true);
     setError("");
     try {
+      const layoutOf = (p: FormPart) => ({ ...p.layout, stages: p.stages.filter((s) => s.keep).map((s) => ({
+        name: s.name, doer: s.doer, doer_col: s.doer_col, plan_col: s.plan_col, actual_col: s.actual_col, status_col: s.status_col })) });
+      const [first, ...rest] = chosen.map((p) => ({ tab: p.tab, layout: layoutOf(p) }));
       const body = kind === "link"
         ? { name, kind, link: pasted.trim() || (id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : ""), spreadsheet_id: "" }
-        : { name, kind, source: preview!.source, spreadsheet_id: id, tab: preview!.tab,
-            layout: { ...preview!.layout, stages: stages.filter((s) => s.keep).map((s) => ({
-              name: s.name, doer: s.doer, doer_col: s.doer_col, plan_col: s.plan_col, actual_col: s.actual_col, status_col: s.status_col })) } };
+        : { name, kind, source: preview!.source, spreadsheet_id: id, ...first, more: rest };
       if (setup) {
-        const { layout } = body as { layout: Layout };
-        const r = await put<{ refresh: { ok: boolean; error?: string } }>(`/api/fms/systems/${setup.id}/setup`, { source: preview!.source, spreadsheet_id: id, tab: preview!.tab, layout });
+        const r = await put<{ refresh: { ok: boolean; error?: string } }>(`/api/fms/systems/${setup.id}/setup`, { source: preview!.source, spreadsheet_id: id, ...first, more: rest });
         if (!r.refresh.ok) throw new Error(r.refresh.error || "Could not read the sheet");
       } else {
         await post(`/api/departments/${deptId}/systems`, body);
@@ -494,13 +513,13 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
     }
   }
 
-  const setStage = (i: number, change: Partial<Stage & { keep: boolean }>) =>
-    setStages((all) => all.map((s, k) => (k === i ? { ...s, ...change } : s)));
+  const setStage = (tab: string, i: number, change: Partial<Stage & { keep: boolean }>) =>
+    setParts((all) => all.map((p) => (p.tab === tab ? { ...p, stages: p.stages.map((s, k) => (k === i ? { ...s, ...change } : s)) } : p)));
 
   return (
     <div className="mt-3 rounded-xl border border-line-strong bg-surface p-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-[15px] font-semibold">{setup ? `${setup.name}: confirm the sheet and stages` : "Add system"}</h3>
+        <h3 className="text-[15px] font-semibold">{setup ? `${setup.name}: confirm the tabs and stages` : "Add system"}</h3>
         <button aria-label="Close" onClick={onCancel} className="text-ink-3 hover:text-ink"><X size={16} /></button>
       </div>
       {!setup && (
@@ -525,10 +544,11 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
           </div>
         </div>
         {kind === "fms" && (
-          <label className="text-[13px] text-ink-2">{preview ? "Tab" : "Tab (leave empty: BSM AI looks in every tab)"}
+          <label className="text-[13px] text-ink-2">{preview ? "Another tab with work" : "Tab (leave empty: BSM AI looks in every tab)"}
             {preview ? (
-              <select className={`${inputCls} mt-1`} value={tab} disabled={busy} onChange={(e) => check(e.target.value)}>
-                {preview.tabs.map((t) => <option key={t}>{t}</option>)}
+              <select className={`${inputCls} mt-1`} value="" disabled={busy || !more.length} onChange={(e) => check(e.target.value, true)}>
+                <option value="">{more.length ? "Pick a tab to add" : "No other tab"}</option>
+                {more.map((t) => <option key={t}>{t}</option>)}
               </select>
             ) : (
               <input className={`${inputCls} mt-1`} value={tab} onChange={(e) => setTab(e.target.value)} />
@@ -545,48 +565,56 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
 
       {kind === "fms" && preview && (
         <div className={`mt-4 ${busy ? "opacity-60" : ""}`}>
-          {foundNote({ ...preview, left_out: preview.layout.left_out ?? [] }, searched).map((line, i) => (
-            <p key={line} className={`text-[13.5px] ${i ? "text-attn" : "text-ink"}`}>{line}</p>
-          ))}
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            {stages.length} stages found · header row {preview.layout.header_row} · {preview.jobs} jobs with a Plan date
-            {preview.unparsed > 0 && <span className="text-attn"> · {preview.unparsed} dates not understood</span>}.
-            Fix any wrong doer; where each row of a stage has its own doer, pick the doer column.
+          <p className="text-[13.5px] text-ink">{foundNote(parts.map((p) => p.tab), preview.tabs.length, searched)}</p>
+          {(parts.length > 1 || parts[0].note) && <TabTicks parts={parts} ticks={ticks} onChange={setTicks} disabled={busy} />}
+          {lost && <p className="mt-2 break-words text-[13px] text-attn">{lost}</p>}
+          <p className="mt-2 text-[13.5px] text-ink-2">
+            {chosen.length ? "Fix any wrong doer; where each row of a stage has its own doer, pick the doer column." : "Tick at least one tab."}
           </p>
-          {unreadNote(preview.unread) && <p className="mt-1 break-words text-[13px] text-attn">{unreadNote(preview.unread)}</p>}
-          <div className="mt-2 overflow-x-auto rounded-lg border border-line">
-            <table className="w-full text-[13.5px]">
-              <thead className="text-left text-[12px] text-ink-3">
-                <tr className="border-b border-line">
-                  <th className="px-2 py-1.5 font-medium">Keep</th><th className="px-2 py-1.5 font-medium">Stage</th>
-                  <th className="px-2 py-1.5 font-medium">Doer</th><th className="px-2 py-1.5 font-medium">Or doer column</th>
-                  <th className="px-2 py-1.5 font-medium">Plan / Actual</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stages.map((s, i) => (
-                  <tr key={i} className="border-b border-line last:border-0">
-                    <td className="px-2 py-1.5"><input type="checkbox" checked={s.keep} aria-label={`Keep ${s.name}`} onChange={(e) => setStage(i, { keep: e.target.checked })} /></td>
-                    <td className="px-2 py-1.5"><input className={inputCls} value={s.name} onChange={(e) => setStage(i, { name: e.target.value })} /></td>
-                    <td className="px-2 py-1.5"><input className={inputCls} value={s.doer} onChange={(e) => setStage(i, { doer: e.target.value })} /></td>
-                    <td className="px-2 py-1.5">
-                      <select className={inputCls} value={s.doer_col ?? ""} onChange={(e) => setStage(i, { doer_col: e.target.value === "" ? null : Number(e.target.value) })}>
-                        <option value="">—</option>
-                        {preview.header.map((h, c) => <option key={c} value={c}>{h || `Column ${c + 1}`}</option>)}
-                      </select>
-                    </td>
-                    <td className="px-2 py-1.5 whitespace-nowrap text-ink-3">{preview.header[s.plan_col]} / {preview.header[s.actual_col]}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {chosen.map((p) => (
+            <div key={p.tab} className="mt-3">
+              {parts.length > 1 && <h4 className="break-words text-[14px] font-semibold">{p.tab}</h4>}
+              <p className="text-[13.5px] text-ink-2">
+                {p.stages.length} stages found · header row {p.layout.header_row}{p.jobs !== null && ` · ${p.jobs} jobs with a Plan date`}
+                {p.unparsed > 0 && <span className="text-attn"> · {p.unparsed} dates not understood</span>}
+              </p>
+              {p.left_out.length > 0 && <p className="mt-1 break-words text-[13px] text-attn">Left out, because it has no Actual column: {p.left_out.join(", ")}.</p>}
+              {unreadNote(p.unread) && <p className="mt-1 break-words text-[13px] text-attn">{unreadNote(p.unread)}</p>}
+              <div className="mt-2 overflow-x-auto rounded-lg border border-line">
+                <table className="w-full text-[13.5px]">
+                  <thead className="text-left text-[12px] text-ink-3">
+                    <tr className="border-b border-line">
+                      <th className="px-2 py-1.5 font-medium">Keep</th><th className="px-2 py-1.5 font-medium">Stage</th>
+                      <th className="px-2 py-1.5 font-medium">Doer</th><th className="px-2 py-1.5 font-medium">Or doer column</th>
+                      <th className="px-2 py-1.5 font-medium">Plan / Actual</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.stages.map((s, i) => (
+                      <tr key={i} className="border-b border-line last:border-0">
+                        <td className="px-2 py-1.5"><input type="checkbox" checked={s.keep} aria-label={`Keep ${s.name}`} onChange={(e) => setStage(p.tab, i, { keep: e.target.checked })} /></td>
+                        <td className="px-2 py-1.5"><input className={inputCls} value={s.name} onChange={(e) => setStage(p.tab, i, { name: e.target.value })} /></td>
+                        <td className="px-2 py-1.5"><input className={inputCls} value={s.doer} onChange={(e) => setStage(p.tab, i, { doer: e.target.value })} /></td>
+                        <td className="px-2 py-1.5">
+                          <select className={inputCls} value={s.doer_col ?? ""} onChange={(e) => setStage(p.tab, i, { doer_col: e.target.value === "" ? null : Number(e.target.value) })}>
+                            <option value="">—</option>
+                            {p.header.map((h, c) => <option key={c} value={c}>{h || `Column ${c + 1}`}</option>)}
+                          </select>
+                        </td>
+                        <td className="px-2 py-1.5 whitespace-nowrap text-ink-3">{p.header[s.plan_col]} / {p.header[s.actual_col]}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
       {(kind === "link" || preview) && (
         <div className="mt-4 flex gap-2">
-          <button className={btnPrimary} disabled={busy || !name.trim() || (kind === "fms" ? !stages.some((s) => s.keep) : !(pasted.trim() || id))} onClick={save}>
+          <button className={btnPrimary} disabled={busy || !name.trim() || (kind === "fms" ? !chosen.length || chosen.some((p) => !p.stages.some((s) => s.keep)) : !(pasted.trim() || id))} onClick={save}>
             {busy ? "Saving..." : "Save"}
           </button>
           <button className={btnGhost} onClick={onCancel}>Cancel</button>

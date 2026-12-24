@@ -9,7 +9,7 @@ import json
 import re
 from datetime import date
 
-from . import access, departments, dept_score as ds, drive_edit, fms_layout, fms_lock, fms_weak, mydrive, sheet_edit, store
+from . import access, departments, dept_score as ds, drive_edit, fms_layout, fms_lock, fms_tabs, fms_weak, mydrive, sheet_edit, store
 from .errors import ToolInputError
 
 MAX_JOBS = 100
@@ -81,8 +81,8 @@ def _weeks(args: dict) -> int:
 
 
 def _stages(s: dict) -> list[dict]:
-    layout = json.loads(s["layout"]) if s["layout"] else {}
-    return [{"name": st["name"], "doer": st.get("doer") or "(doer column)"} for st in layout.get("stages", [])]
+    return [{"name": st["name"], "doer": st.get("doer") or "(doer column)"} for _, layout in departments.counted(s)
+            for st in layout["stages"]]
 
 
 def _known_tabs(s: dict) -> list[str]:
@@ -98,7 +98,7 @@ SYSTEMS_DESCRIPTION = (
     "FMS systems (one Google Sheet each) of the departments this person may see: department, state (Connected, Setup "
     "pending, Sheet won't open, Sign in again: the person who connected it must, Layout changed, "
     "Not scored: its sheets can still be read, Link only, Not rolled out), "
-    "sheet link and tab, how many sheets are linked if more than one, HOD / PC / owner, last "
+    "sheet link and the tabs that count together, how many sheets are linked if more than one, HOD / PC / owner, last "
     "read and last error, stages with their doers, and the last accuracy check. 'query' filters by system, "
     "department or tab name, and adds each sheet's tabs.")
 SYSTEMS_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
@@ -119,7 +119,7 @@ def fms_systems(args: dict) -> dict:
         check, state, sheets = checks.get(s["id"]), departments._state(s), len(departments.linked_sheets(s))
         out.append({"name": s["name"], "department": dept,
                     "state": "Not scored" if state == "sirf_link" and sheets else STATES.get(state, "Unknown"),
-                    "kind": s["kind"], "link": s["link"], "tab": s["tab"], "hod": s.get("hod") or "",
+                    "kind": s["kind"], "link": s["link"], "tab": ", ".join(departments.counted_tabs(s)), "hod": s.get("hod") or "",
                     "pc": s.get("pc") or "", "owner": s.get("owner") or "", "last_read_at": s["last_read_at"],
                     "last_error": s["last_error"], "stages": _stages(s),
                     "check": {k: check[k] for k in ("match", "at") if k in check} if check else None,
@@ -139,7 +139,7 @@ DESCRIPTION = (
     "show='doers': every doer of all departments (or one) in one list, best score first, with avg_delay, 'worst' and "
     "weakest_system; default 4 weeks. Those in 'too_few_jobs' have too little work to be called good or weak. "
     "show='jobs': the single stage-jobs behind a number (filter system, doer, stage, late_only, week/weeks; row_no is the "
-    f"sheet row). Score = {FORMULA}; 0 is best. at_week_close (one week only) is the score saved when that week ended.")
+    f"row in the sheet's 'tab'). Score = {FORMULA}; 0 is best. at_week_close (one week only) is the score saved when that week ended.")
 SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "department": {"type": "string", "description": "Department name, e.g. Production"},
     "system": _SYSTEM,
@@ -182,7 +182,7 @@ def _doer_by_doer(mine: list[dict], week: str | None, weeks: int) -> dict:
     out = departments.by_doer(weeks, week, {d["id"] for d in mine})
 
     def short(d: dict) -> dict:
-        worst = d["worst"] and {k: d["worst"][k] for k in ("system", "stage", "days", "row_no")}
+        worst = d["worst"] and {k: d["worst"][k] for k in ("system", "stage", "days", "tab", "row_no")}
         return {**{k: d[k] for k in ("doer", "department", "planned", "done", "late", "pending", "score_pct", "grade", "late_now",
                                      "avg_delay")}, "worst": worst, "weakest_system": d["systems"][0]["system"]}
     rows = out["doers"]
@@ -334,7 +334,6 @@ MAX_CELL = 200
 MAX_HEADINGS = 20
 # What formulas and checkboxes filled down to the last row leave in rows nobody has used yet.
 UNUSED = {"", "false", "0", "0.0", "0.00", "-", "–", "#n/a", "#ref!", "#value!", "#name?", "#div/0!", "#error!"}
-SERIAL = {"sr", "srno", "sn", "sno", "sl", "slno", "serial", "serialno", "serialnumber", "no"}  # so do serial numbers
 
 TAB_DESCRIPTION = (
     "Any tab of a system's Google Sheet, read live; also of a system that is not scored or not set up. Without 'tab': every tab with "
@@ -439,7 +438,7 @@ def _columns(grid: list[list], header: int) -> list[str]:
 async def fms_sheet_tab(args: dict) -> dict:
     s = _sheet_of(_system(args, _mine()), args)
     probe, tabs = await _open(s)
-    fms_tab = (s["tab"] or (tabs[0] if tabs else "")) if s["layout"] else ""
+    fms_tab = (", ".join(departments.counted_tabs(s)) or (tabs[0] if tabs else "")) if s["layout"] else ""
     base = {"system": s["name"], "fms_tab": fms_tab, **({"sheet": s["which"]} if s["which"] else {})}
     try:
         if not str(args.get("tab") or "").strip():
@@ -470,7 +469,7 @@ def _tab_view(tab: str, grid: list[list], args: dict) -> dict:
     header = int(args.get("header_row") or 0) or _header(grid)
     names = _columns(grid, header)
     rows = [(i, [_text(c) for c in r] + [""] * (len(names) - len(r))) for i, r in enumerate(grid[header:], header + 1)]
-    serial = {c for c, n in enumerate(names) if re.sub(r"[^a-z]", "", n.lower()) in SERIAL}
+    serial = {c for c, n in enumerate(names) if re.sub(r"[^a-z]", "", n.lower()) in fms_tabs.SERIAL}  # a serial number alone does not fill a row
     rows = [(i, r) for i, r in rows if any(v.casefold() not in UNUSED for c, v in enumerate(r) if c not in serial)]
     out = {"header_row": header, "rows_filled": len(rows)}
     if fms_layout.month_first(c for _, r in rows for c in r):
@@ -514,7 +513,7 @@ ROWS_DESCRIPTION = (
     "numbers are sheet rows (row_no in fms_scores jobs, 'row' in fms_sheet_tab).")
 ROWS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["system", "rows"], "properties": {
     "system": _SYSTEM,
-    "sheet": _SHEET, "tab": {"type": "string", "description": "Another tab of the sheet; empty = the system's FMS tab"},
+    "sheet": _SHEET, "tab": {"type": "string", "description": "The tab the row is in; empty = the system's FMS tab, when it has only one"},
     "rows": {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": MAX_ROWS,
              "description": "Sheet row numbers, e.g. [7, 8]"}}}
 
@@ -540,6 +539,8 @@ async def fms_sheet_rows(args: dict) -> dict:
         s, tabs = await _open(s)
         s = {**s, "tab": _find_tab(tabs, str(args["tab"]))}
         header = _header((await departments.HEADS(s, [s["tab"]]))[s["tab"]])
+    elif len(several := departments.counted_tabs(s)) > 1:
+        raise ToolInputError(f"{s['name']} counts several tabs: {', '.join(several)}. Say which one the row is in ('tab' in fms_scores jobs).")
     elif s["layout"]:
         header = int(json.loads(s["layout"])["header_row"])
     else:

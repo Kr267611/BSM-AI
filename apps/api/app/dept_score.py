@@ -25,6 +25,7 @@ class StageJob:
     doer: str
     plan: date
     actual: date | None
+    tab: str = ""
 
 
 def week_start(d: date, first_weekday: int = 0) -> date:
