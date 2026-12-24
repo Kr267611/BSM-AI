@@ -423,10 +423,10 @@ def test_shared_sheet_tops_give_real_dates(monkeypatch):
 
 def test_the_form_and_the_review_name_cells_that_are_not_dates(book):
     odd = [list(r) for r in LAYOUT_A]
-    odd[6][4] = "soon"
+    odd[6][4] = "35/12/2026"
     book["book"] = {"FMS": odd}
     p = asyncio.run(dp.preview("SA", "", "shared", ADMIN))
-    assert p["unparsed"] == 1 and p["unread"] == [{"cell": "E7", "text": "soon"}]
+    assert p["unparsed"] == 1 and p["unread"] == [{"cell": "E7", "text": "35/12/2026"}]
     asyncio.run(dp.propose(book["pending"]))
     assert dp._proposal_out(row(book["pending"])["proposal"])["unread"] == p["unread"]
 

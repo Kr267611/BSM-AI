@@ -10,11 +10,13 @@ from collections import Counter
 from datetime import date
 
 from . import fms_layout
+from .fms_feeder import SCORE_TAB
 
-COPY = re.compile(r"\b(copy|old|backup|archive|blank|sample|test)\b", re.I)
-SCORE_TAB = re.compile(r"^\s*data\s*feeder", re.I)  # the company's own scores, with their jobs copied from the work tabs
+COPY = re.compile(r"\b(?:copy|old|archive|blank|sample|test|bkp|backup\d*)\b|\bback[-\s.]*\d", re.I)  # also "Back-14.04.24"
+UNNAMED = re.compile(r"^Stage \d+$")  # what fms_layout calls a stage that has no name in the sheet
 SERIAL = {"sr", "srno", "sn", "sno", "sl", "slno", "serial", "serialno", "serialnumber", "no"}  # headings of a serial number
 MAX_READ = 8     # tabs with stages that are read in full
+NOT_READ = "not read: this sheet has many tabs with stages"
 RARE = 3         # a word in at most this many rows of a tab tells its rows apart
 MARKS = 6        # such words kept per row
 SAME, SOME = 0.9, 0.2  # shares of jobs that are also in a counted tab: "the same tab once more", "some of it"
@@ -45,7 +47,7 @@ def _marks(values: list[list], layout: dict) -> dict[int, tuple[str, ...]]:
 
 def part(tab: str, values: list[list], system: str) -> dict:
     """One tab read in full: its stages, its jobs, and what tells its rows apart. ValueError when it has no stages."""
-    layout = fms_layout.detect(values)
+    layout = fms_layout.detect(values, title=tab)
     jobs, unparsed = fms_layout.extract(values, layout, system)
     return {"tab": tab, "layout": layout, "jobs": jobs, "unparsed": unparsed, "unread": fms_layout.unread(values, layout),
             "rows": len(values), "header": [str(c) for c in values[layout["header_row"] - 1]], "marks": _marks(values, layout)}
@@ -76,8 +78,10 @@ def _verdict(p: dict, picked: list[dict]) -> tuple[bool, str, str]:
     if why := by_name(tab):
         return False, f"{why}: not counted", ""
     if jobs is None:
-        return False, "not read: this sheet has many tabs with stages", ""
+        return False, NOT_READ, ""
     twin = next((q["tab"] for q in picked if sorted(_stage_names(q["layout"])) == sorted(_stage_names(p["layout"]))), "")
+    if not jobs and len(p["layout"]["stages"]) > 1 and all(UNNAMED.match(s["name"]) for s in p["layout"]["stages"]):
+        return False, "no job with a date, and its stages have no names", ""
     if not jobs:
         return (False, f"no job with a date, and the same stages as {twin}", "") if twin else (True, "no job with a date yet", "")
     twice, compared, part_of_it = _also_in(p, picked)
@@ -97,12 +101,32 @@ def _verdict(p: dict, picked: list[dict]) -> tuple[bool, str, str]:
     return True, "", ""
 
 
-def judge(parts: list[dict]) -> list[dict]:
+def _by_company(p: dict, company: dict[str, list[tuple[int, int]]]) -> tuple[bool, str, str]:
+    """_verdict for a sheet whose own score formulas say which tabs count (fms_feeder.company)."""
+    tab = p["tab"]
+    if tab not in company:
+        why = by_name(tab)
+        return False, f"{why}: not counted" if why else "the company's own score does not count it", ""
+    stages = p["layout"]["stages"]
+    # A pair that begins or ends in a stage's own columns is a slip in the formula ("Actual, Status"): the headings are right.
+    ours = {c for s in stages for c in (s["plan_col"], s["actual_col"])}
+    unknown = [f"{fms_layout.column(a)}:{fms_layout.column(b)}" for a, b in company[tab] if not ours & {a, b}]
+    return True, "counted in the company's own score", \
+        (f"the company's own score counts a stage in columns {', '.join(unknown)} of the tab {tab}, which BSM AI does not find"
+         if unknown else "")
+
+
+def judge(parts: list[dict], company: dict[str, list[tuple[int, int]]] | None = None) -> list[dict]:
     """The same parts, best tab first, each with "pick" (count it), "note" (why), "ask" (what a person must decide), and
-    the days its first and last job are planned for."""
+    the days its first and last job are planned for. `company`: the tabs that the company's own score counts, when its
+    formulas say so: then those count and no others."""
     picked: list[dict] = []
+    company = company or {}
+    said = any(p["tab"] in company for p in parts)
     for i, p in enumerate(parts):
-        if i:
+        if said:
+            pick, note, ask = _by_company(p, company)
+        elif i:
             pick, note, ask = _verdict(p, picked)
         else:
             alone = bool(SCORE_TAB.match(p["tab"]))
@@ -113,6 +137,9 @@ def judge(parts: list[dict]) -> list[dict]:
                                                    "to": max(days).isoformat() if days else None})
         if pick:
             picked.append(p)
+    if lost := [t for t in company if all(p["tab"] != t for p in parts)]:
+        why = f"the company's own score counts the tab {', '.join(lost)}, but BSM AI finds no stages in it"
+        picked[0]["ask"] = "; ".join(x for x in (picked[0]["ask"], why) if x)
     for p in parts:
         p.pop("marks", None)  # as big as the tab, and not needed any more
     return parts

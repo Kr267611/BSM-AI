@@ -115,8 +115,8 @@ def test_parse_date_rejects(value):
 
 def test_unparsed_count():
     grid = [list(r) for r in LAYOUT_A]
-    grid[6][4] = "soon"
-    grid[7][5] = "done"
+    grid[6][4] = "35/12/2026"
+    grid[7][5] = "#REF!"
     jobs, unparsed = fl.extract(grid, fl.detect(LAYOUT_A), "Order FMS")
     assert unparsed == 2
     assert all(j.row_no != 7 or j.stage != "S1 - CRR" for j in jobs)
@@ -190,9 +190,9 @@ def test_day_first_stays_the_rule():
 
 
 def test_unread_cells_are_named_one_of_each_kind():
-    grid = [["Party", "Plan", "Actual"], ["A", "02/12/2026", "#N/A"], ["B", "Not needed", "#N/A"], ["C", "24-Dec", "25-Dec"]]
+    grid = [["Party", "Plan", "Actual"], ["A", "02/12/2026", "#N/A"], ["B", "31/02/2026", "#N/A"], ["C", "24-Dec", "25-Dec"]]
     lay = fl.detect(grid)
-    assert fl.unread(grid, lay) == [{"cell": "C2", "text": "#N/A"}, {"cell": "B3", "text": "Not needed"},
+    assert fl.unread(grid, lay) == [{"cell": "C2", "text": "#N/A"}, {"cell": "B3", "text": "31/02/2026"},
                                     {"cell": "B4", "text": "24-Dec"}]
     assert fl.unread(grid, lay, limit=1) == [{"cell": "C2", "text": "#N/A"}]
 

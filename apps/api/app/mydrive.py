@@ -234,6 +234,12 @@ def ranges(file_id: str, wanted: list[str], raw: bool = False) -> list[list[list
     return [_grid(vr.get("values", []), raw) for vr in data.get("valueRanges", [])]
 
 
+def formulas(file_id: str, wanted: list[str]) -> list[list[list]]:
+    """The same ranges with the formulas that stand in the cells."""
+    data = _get(f"{SHEETS}/{_file_id(file_id)}/values:batchGet", {"ranges": wanted, "valueRenderOption": "FORMULA"})
+    return [vr.get("values", []) for vr in data.get("valueRanges", [])]
+
+
 # ---- read ----------------------------------------------------------------------
 
 def _meta(file_id: str) -> dict:

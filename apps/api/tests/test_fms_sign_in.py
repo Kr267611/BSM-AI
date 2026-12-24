@@ -263,7 +263,7 @@ def test_a_look_given_up_before_this_was_known_is_repeated(google):
         db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(
             {"error": f"The sheet did not open. Login of the admin who connected it: {why}", "opened": False, "tabs": []}), s["id"]))
     dp.init()
-    assert [s["name"] for s in dp._candidates() if not dp._looked_at(s)] == ["New FMS"]
+    assert [s["name"] for s in dp._candidates() if not dp._looked_at(s)] == ["New FMS", "Cutting FMS"]  # an older reader's looks
     p = run(dp.propose(old["id"]))
     dp.init()
     assert json.loads(dp._system(old["id"])["proposal"]) == p  # the answer of today stays

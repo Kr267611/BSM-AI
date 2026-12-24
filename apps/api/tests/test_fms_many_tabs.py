@@ -166,7 +166,10 @@ def hiring(env, monkeypatch):  # noqa: F811
     async def heads(s, names, raw=False):
         return {t: [[str(v) for v in r] for r in book(s)[t][:dp.HEAD_ROWS]] for t in names}
 
-    for name, fn in (("TABS", tabs), ("READER", reader), ("HEADS", heads)):
+    async def formulas(s, names):
+        return {t: [] for t in names}  # the score tab's formulas name no tab; test_fms_company_score.py has some that do
+
+    for name, fn in (("TABS", tabs), ("READER", reader), ("HEADS", heads), ("FORMULAS", formulas)):
         monkeypatch.setattr(dp, name, fn)
     monkeypatch.setattr(dp, "_today", lambda: date(2026, 12, 10))
     connect(env)
@@ -305,17 +308,17 @@ def look_before(name, **changes):
     """The answer as it was saved before BSM AI could count several tabs."""
     p = json.loads(saved(name)["proposal"])
     p["layout"].pop("more", None)
-    old = {k: v for k, v in p.items() if k not in ("parts", "layouts", "ask")}
+    old = {k: v for k, v in p.items() if k not in ("parts", "layouts", "ask", "reader")}
     db.execute("UPDATE dept_systems SET proposal=%s WHERE name=%s", (json.dumps({**old, **changes}), name))
 
 
 @pytest.mark.db
-def test_a_sheet_looked_at_before_is_looked_at_again_only_when_other_tabs_have_stages(hiring):
+def test_a_sheet_looked_at_before_is_looked_at_again_once(hiring):
     asyncio.run(dp.autodetect_all())
     look_before("Hiring FMS", also=["Shortlisting", "Data Feeder"])
     look_before("Order FMS", also=["Copy of FMS"])
     assert seen(hiring)["proposal"]["to_check"] == ["stages are also in the tab Shortlisting"]
-    assert asyncio.run(dp.autodetect_all(only_new=True))["total"] == 1
+    assert asyncio.run(dp.autodetect_all(only_new=True))["total"] == 2
     assert seen(hiring)["proposal"]["to_check"] == [] and len(seen(hiring)["proposal"]["parts"]) == 3
     assert asyncio.run(dp.autodetect_all(only_new=True))["total"] == 0
     look_before("Order FMS", also=[], tab="Data Feeder")  # the score tab was taken for the work
