@@ -217,6 +217,7 @@ lines only); nobody else can.
 | | `dept_score.py` | MIS score maths, pure (section 8) |
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
+| | `fms_method.py` | How a system works, from its own sheet (What / Who / How / When, statuses and where they lead, where Plan dates come from) and what it lacks against the FMS playbook; pure |
 | | `fms_weak.py` | Weak spots, System-wise and Doer-wise maths, pure: weakest systems, stages and doers over a period; delay in days |
 | | `fms_dashboard.py` | The FMS dashboard: one answer with score, work of today, stuck work, and the state of every system |
 | | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
@@ -254,7 +255,7 @@ lines only); nobody else can.
 | Search | `doc_files`, `doc_chunks` (text + pgvector embedding) |
 | Devices | `pc_devices`, `chrome_devices` (only SHA-256 hashes of keys) |
 | Quality | `runs`, `eval_runs` |
-| Departments | `departments`, `dept_systems`, `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers`, `dept_heads`, `dept_reminders`, `dept_reports` |
+| Departments | `departments`, `dept_systems`, `dept_methods` (how each system works), `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers`, `dept_heads`, `dept_reminders`, `dept_reports` |
 
 **`warehouse` = business data the agent may query** with SQL:
 
@@ -328,8 +329,16 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   Back goes one step up. "Overdue" is what the other tabs call "Late now". The first two steps also show where work is stuck and
   whether the systems run: which need a person and why, and connected ones with nothing marked done for 14 days. The numbers are the
   other tabs' own (`_stage_pairs`, `fms_weak.side`, `by_doer`, `waiting`); only weeks outside the period and today's work are counted
-  in SQL. `GET /api/fms/jobs?what=...` with the same filters (and `stage`) lists the jobs behind any count, at most 300.
+  in SQL. `GET /api/fms/jobs?what=...` with the same filters (and `stage`, `tab`) lists the jobs behind any count, at most 300.
   Its question box hands the text to `<Chat bot="fms" first=... />` inside the page, never through the address.
+- **How a system works** (a part of the dashboard's system page, `components/HowItWorks.tsx`, spec
+  `docs/superpowers/specs/2026-12-24-fms-how-it-works-design.md`): the sheet's What / Who / How / When, PC, HOD and owner, every stage with
+  its doers, how, time, statuses and where each leads, what waits there now, a checklist's tasks, and which points of the FMS
+  playbook the sheet misses. `fms_method.read` works on the grid that is read for the score anyway, so it costs no Google call. The Rules tab,
+  the tabs in plain words and the formulas of the Plan dates do: `departments.learn_method` reads them at setup, and
+  `learn_methods` after each background sync for ten systems, each at most once a day. Both are kept in `dept_methods` and put together
+  by `fms_method.page`. The system's skill is drafted from the same `read`, so the chat says the same, and is drafted again when the
+  rules changed (an edited one stays).
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.

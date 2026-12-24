@@ -4,17 +4,20 @@ one department, one of its systems, or one doer. Every level has the same number
 Every number is the other tabs' number: the same jobs (departments._stage_pairs) and the same maths (fms_weak, dept_score).
 """
 
+import json
 from collections import Counter
 from collections.abc import Callable
 from datetime import date, timedelta
 
-from . import db, departments as dp, dept_score as ds, fms_weak
+from . import db, departments as dp, dept_score as ds, fms_method, fms_weak
 from .dept_score import StageJob
 
 TREND_WEEKS = 8
 QUIET_DAYS = 14   # a connected system in which nothing was marked done for this long
 TOP = 5           # rows in each short list
 TASKS = 10        # tasks stuck longest, tasks done latest, weak doers
+STAGE_DOERS = 6   # people named at one stage
+DOER_DAYS = 90    # who worked at a stage: people with a job planned in these last days, or an open one
 MAX_JOBS = 300    # jobs behind a count
 NO_PERSON = ("juda", "sirf_link", "band")  # states that wait for nobody
 JOBS = "warehouse.dept_stage_jobs j"
@@ -27,7 +30,7 @@ class Scope:
     """What the page is about: all departments a person sees (`only`; None = all), one of them, one system, or one doer (a name
     inside one department). `where` / `args`: its jobs in SQL."""
 
-    def __init__(self, department: str = "", system: str = "", doer: str = "", only: set[str] | None = None, stage: str = ""):
+    def __init__(self, department: str = "", system: str = "", doer: str = "", only: set[str] | None = None, stage: str = "", tab: str = ""):
         self.names = {d["id"]: d["name"] for d in dp.list_departments() if only is None or d["id"] in only}
         if department and department not in self.names:
             raise KeyError("Department not found")
@@ -56,6 +59,9 @@ class Scope:
         if stage:
             parts.append("j.stage = %s")
             self.args.append(stage)
+        if tab:  # jobs read before they had a tab are in the system's only one
+            parts.append("COALESCE(NULLIF(j.tab, ''), (SELECT x.tab FROM dept_systems x WHERE x.id = j.system_id)) = %s")
+            self.args.append(tab)
         self.where = " AND ".join(parts)
 
     def pairs(self, start: date, end: date, today: date) -> list[tuple[str, StageJob]]:
@@ -118,7 +124,8 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
 
     scored = [s for s in scope.systems if s["status"] == dp.ROLL_OUT and s["kind"] == "fms" and s["layout"]]
     by_system = split(lambda _, j: j.system)
-    systems = [{**scope.named(s["id"]), "name": s["name"], **line(by_system.get(s["id"], []), [r for r in history if r["system_id"] == s["id"]])}
+    about = {r["system_id"]: r["about"] for r in db.rows("SELECT system_id, about FROM dept_methods WHERE system_id = ANY(%s)", ([s["id"] for s in scored],))}
+    systems = [{**scope.named(s["id"]), "name": s["name"], "about": about.get(s["id"], ""), **line(by_system.get(s["id"], []), [r for r in history if r["system_id"] == s["id"]])}
                for s in scored if scope.level != "doer" or s["id"] in by_system]
 
     def departments() -> list[dict]:
@@ -134,7 +141,11 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
         return rows
 
     def stages() -> list[dict]:
-        return [{"stage": jobs[0].stage, "name": jobs[0].stage, **scope.named(jobs[0].system), **line(jobs)}
+        said = {(m["system_id"], s["name"]): {"how": s["how"], "when": s["when"]}
+                for m in db.rows("SELECT system_id, sheet FROM dept_methods WHERE system_id = ANY(%s) AND sheet<>''", (list(by_system),))
+                for p in json.loads(m["sheet"]) for s in p["stages"]}
+        return [{"stage": jobs[0].stage, "name": jobs[0].stage, **scope.named(jobs[0].system),
+                 **said.get((jobs[0].system, jobs[0].stage), {"how": "", "when": ""}), **line(jobs)}
                 for jobs in split(lambda _, j: f"{j.system}|{j.stage}").values()]
 
     tables = {"all": {"departments": departments}, "department": {"systems": lambda: systems, "doers": doers},
@@ -147,6 +158,7 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
         "names": {"department": scope.names.get(scope.department, ""), "system": one["name"] if one else "", "doer": scope.doer},
         "departments": [{"id": d, "name": n} for d, n in scope.names.items()], "settings": settings,
         "sheet": {"link": _sheet(one), "last_read_at": one["last_read_at"], "last_error": one["last_error"]} if one else None,
+        "how": _how(scope, today) if scope.level == "system" else None,
         "tables": {k: sorted((r for r in rows() if k in ("departments", "systems") or r["planned"] or r["late_now"]), key=_lowest)
                    for k, rows in tables.items()},
         "total": line([j for _, j in pairs], history),
@@ -155,6 +167,34 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
         "people": _people(scope, pairs, systems, start, end, today, settings),
         "health": _health(scope, scored, today),
     }
+
+
+def _how(scope: Scope, today: date) -> dict:
+    """How the open system works (fms_method.page), with what waits at each stage now. "looked": its sheet was read for it."""
+    s = scope.system
+    people = {"people": {k: s[k] for k in ("pc", "hod", "owner")}}
+    m = next(iter(db.rows("SELECT sheet, extra FROM dept_methods WHERE system_id=%s AND sheet<>''", (s["id"],))), None)
+    if not m or not s["layout"]:
+        return {**people, "parts": [], "notes": [], "checks": [], "looked": False}
+    rows = db.rows(f"SELECT COALESCE(NULLIF(j.tab, ''), %s) AS tab, j.stage, j.doer, count(*) AS n, count(*) FILTER (WHERE j.actual_date IS NULL) AS open, "
+                   "count(*) FILTER (WHERE j.actual_date IS NULL AND j.plan_date < %s) AS late, min(j.plan_date) FILTER (WHERE j.actual_date IS NULL) AS first "
+                   f"FROM {JOBS} WHERE {scope.where} AND (j.actual_date IS NULL OR j.plan_date >= %s) GROUP BY 1, 2, 3 ORDER BY n DESC",
+                   (s["tab"], today, *scope.args, today - timedelta(days=DOER_DAYS)))
+    now: dict[tuple, dict] = {}
+    for r in rows:
+        at = now.setdefault((r["tab"], r["stage"]), {"open": 0, "late": 0, "longest": 0, "doers": {}})
+        at["open"] += r["open"]
+        at["late"] += r["late"]
+        at["longest"] = max(at["longest"], (today - r["first"]).days if r["first"] else 0)
+        if who := " ".join(r["doer"].split()):
+            at["doers"].setdefault(ds.normal_doer(who), who)
+    for at in now.values():
+        at["more_doers"], at["doers"] = max(0, len(at["doers"]) - STAGE_DOERS), list(at["doers"].values())[:STAGE_DOERS]
+    items = db.rows(f"SELECT tab, count(*) AS all, count(*) FILTER (WHERE open) AS running FROM (SELECT COALESCE(NULLIF(j.tab, ''), %s) AS tab, j.row_no, "
+                    f"bool_or(j.actual_date IS NULL) AS open FROM {JOBS} WHERE {scope.where} GROUP BY 1, 2) x GROUP BY 1", (s["tab"], *scope.args))
+    page = fms_method.page(json.loads(m["sheet"]), json.loads(m["extra"]) if m["extra"] else None,
+                           {"stages": now, "items": {r.pop("tab"): r for r in items}}, json.loads(s["health"] or "{}"))
+    return {**people, **page, "looked": True}
 
 
 def _sheet(s: dict) -> str:
@@ -234,11 +274,11 @@ def _health(scope: Scope, scored: list[dict], today: date) -> dict:
             "last_read_at": max((s["last_read_at"] for s in scored if s["last_read_at"]), default=None)}
 
 
-def jobs(what: str, weeks: int = 1, department: str = "", system: str = "", doer: str = "", stage: str = "", only: set[str] | None = None,
-         today: date | None = None) -> list[dict]:
+def jobs(what: str, weeks: int = 1, department: str = "", system: str = "", doer: str = "", stage: str = "", tab: str = "",
+         only: set[str] | None = None, today: date | None = None) -> list[dict]:
     """The jobs behind one of the page's counts, at most MAX_JOBS: the longest waiting first; in the period the most days behind."""
     today = today or dp._today()
-    scope = Scope(department, system, doer, only, stage)
+    scope = Scope(department, system, doer, only, stage, tab)
     order = "j.plan_date"
     if what in COUNTS:
         _, start, end = dp.period(weeks, None, today)
@@ -248,6 +288,8 @@ def jobs(what: str, weeks: int = 1, department: str = "", system: str = "", doer
         first, last = fms_weak.AGES.get(what, (1, None))
         where = "j.actual_date IS NULL AND j.plan_date <= %s" + (" AND j.plan_date >= %s" if last else "")
         args = [today - timedelta(days=n) for n in (first, last) if n]
+    elif what == "open":
+        where, args = "j.actual_date IS NULL", []
     elif what == "due_today":
         where, args = "j.actual_date IS NULL AND j.plan_date = %s", [today]
     elif what == "done_today":

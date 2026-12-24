@@ -6,13 +6,15 @@ import { useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, ChevronRight, RefreshCw, Send } from "lucide-react";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
 import { GradeChip, JobsPanel, day, errText, pct, weekLabel, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
+import HowItWorks from "@/components/HowItWorks";
+import { Num, card } from "@/components/Num";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { DepartmentSelect } from "@/components/SideTable";
 import { Waiting } from "@/components/Waiting";
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { post, timeAgo } from "@/lib/api";
 import { days } from "@/lib/bySystem";
-import { boardUrl, change, countJobsUrl, crumbs, jobKey, pageUrl, placeOf, sortLines, trendShape, type Place, type Tone } from "@/lib/fmsDashboard";
+import { boardUrl, change, countJobsUrl, crumbs, jobKey, pageUrl, placeOf, plural, sortLines, trendShape, type Go, type How, type JobsOf, type OnCount, type Place, type Tone } from "@/lib/fmsDashboard";
 import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { useKept } from "@/lib/useKept";
 
@@ -20,7 +22,8 @@ import { useKept } from "@/lib/useKept";
 
 type Line = Score & { grade: Grade; before?: number | null; change?: number | null; late_now: number; avg_delay: number | null };
 type Named = { system: string; system_id: string; department: string; department_id: string };
-type Row = Line & { name: string; department_id: string; system_id?: string; system?: string; systems?: number; stage?: string; doer?: string };
+type Row = Line & { name: string; department_id: string; system_id?: string; system?: string; systems?: number; stage?: string; doer?: string;
+  about?: string; how?: string; when?: string };
 type Stuck = { late_now: number; days: number };
 type Task = Named & { stage: string; doer: string; row_no: number; row_key: string; tab: string; plan: string; actual: string | null; days: number; link: string };
 type Week = { week: string; planned: number; done: number; late: number; pending: number; score_pct: number | null };
@@ -32,7 +35,7 @@ type Data = {
   week: string; weeks: number; start: string; end: string; today: string; departments: { id: string; name: string }[];
   level: Level; department: string; system: string; doer: string; names: { department: string; system: string; doer: string };
   settings: { yellow: number; red: number }; total: Line; trend: Week[];
-  sheet: { link: string; last_read_at: number | null; last_error: string } | null;
+  sheet: { link: string; last_read_at: number | null; last_error: string } | null; how: How | null;
   tables: { departments?: Row[]; systems?: Row[]; doers?: Row[]; stages?: Row[] };
   now: { due_today: { planned: number; open: number }; done_today: number; this_week: { start: string; planned: number; done: number };
     late_now: number; ages: Record<Age, number> };
@@ -43,15 +46,10 @@ type Data = {
   health: { total: number; states: Record<Exclude<State, "band">, number>; problems: Problem[];
     quiet: (Named & { last_done: string | null; late_now: number })[]; quiet_days: number; last_read_at: number | null };
 };
-/** Opens the jobs behind a count; `where` is the place whose count it is. */
-type OnCount = (what: string, title: string, total: number, where: Place & { stage?: string }) => void;
-type Go = (place: Place) => void;
 
 const AGAIN = 5 * 60_000; // ms; sheets are read every 15 minutes
-const card = "rounded-xl border border-line bg-surface";
 const TONE: Record<Tone, string> = { ok: "text-ok", bad: "text-bad", muted: "text-ink-3" };
 const share = (part: number, whole: number) => `${whole ? (part / whole) * 100 : 0}%`;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The Dashboard tab of the FMS panel. All departments are on top; a department opens its systems, a system its doers, and a
  *  doer everything about them. Every step shows the same numbers and has its own address, so Back works.
@@ -130,12 +128,13 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
       <div className={`transition-opacity ${now ? "" : "opacity-50"}`} aria-busy={!now}>
         {level === "system" && <SystemNotes data={data} />}
         {!connected ? (
-          level === "system" ? null : <p className="mb-8 text-[14px] text-ink-2">No system is connected here yet, so there are no numbers. On the <SystemsLink /> tab press &quot;Connect all sheets&quot;.</p>
+          data.how ? <HowItWorks how={data.how} here={here} count={count} go={go} /> : <p className="mb-8 text-[14px] text-ink-2">No system is connected here yet, so there are no numbers. On the <SystemsLink /> tab press &quot;Connect all sheets&quot;.</p>
         ) : (
           <>
             {level === "all"
               ? <Numbers {...table} title="Departments" first="Department" rows={tables.departments ?? []} total words note="Lowest score first. Press a department to see its systems." />
               : <ScoreCard data={data} here={here} count={count} />}
+            {data.how && <HowItWorks how={data.how} here={here} count={count} go={go} />}
             {level !== "all" && tables.systems && (
               <Numbers {...table} title={level === "doer" ? "Systems they work in" : "Systems"} first="System" rows={tables.systems} words
                 note={`Lowest score first. Press a system to see its doers${level === "doer" ? "" : " and stages"}.`} />
@@ -226,7 +225,7 @@ function Numbers({ data, count, go, title, note, first, rows, few, total, words 
   const press = (key: keyof Row) => setSort(sort?.key === key ? { key, down: !sort.down } : { key, down: key !== "name" && key !== "score_pct" && key !== "change" });
 
   /** The place a line opens, and the place whose jobs its numbers are. */
-  function placesOf(r: Row): { open?: Place; jobs?: Place & { stage?: string } } {
+  function placesOf(r: Row): { open?: Place; jobs?: JobsOf } {
     const dept = r.department_id;
     if (r.stage !== undefined) return { jobs: { dept, system: r.system_id, stage: r.stage, doer: data.doer || undefined } };
     if (r.doer !== undefined) return r.doer ? { open: { dept, doer: r.doer }, jobs: { dept, system: data.system || undefined, doer: r.doer } } : {}; // jobs without a name are nobody's
@@ -269,7 +268,7 @@ function Numbers({ data, count, go, title, note, first, rows, few, total, words 
             ))}</tr>
           </thead>
           <tbody className="max-md:block">
-            {visible.map((r, i) => line(r, r.systems !== undefined ? plural(r.systems, "system") : r.stage !== undefined && data.level === "doer" ? r.system ?? "" : "",
+            {visible.map((r, i) => line(r, underName(r, data.level),
               placesOf(r), `${r.department_id}|${r.system_id}|${r.stage}|${r.doer}|${i}`))}
             {total && rows.length > 1 && line({ ...data.total, name: "All departments" }, "", { jobs: {} }, "total", true)}
           </tbody>
@@ -279,6 +278,13 @@ function Numbers({ data, count, go, title, note, first, rows, few, total, words 
       {words && <Words />}
     </Section>
   );
+}
+
+/** The small text under a line's name: what a system is for, how and by when a doer's stage is done. */
+function underName(r: Row, level: Level) {
+  if (r.systems !== undefined) return plural(r.systems, "system");
+  if (r.stage === undefined) return r.about ?? "";
+  return level === "doer" ? [r.system, r.how, r.when].filter(Boolean).join(" · ") : "";
 }
 
 /** What the columns mean. */
@@ -291,12 +297,6 @@ function Words() {
       </p>
     </details>
   );
-}
-
-function Num({ n, label, cls = "", onOpen }: { n: number; label: string; cls?: string; onOpen?: () => void }) {
-  const box = "inline-flex min-h-7 min-w-7 items-center";
-  if (!onOpen || n === 0) return <span className={`${box} ${n === 0 ? "text-ink-3" : cls}`}>{n}</span>;
-  return <button className={`${box} hover:underline ${cls}`} aria-label={label} onClick={onOpen}>{n}</button>;
 }
 
 // ---- the ten tasks that need a look ----------------------------------------------------------------
@@ -548,7 +548,7 @@ function Ask({ onAsk }: { onAsk: (question: string) => void }) {
 function StuckPart({ data, count, edit }: { data: Data; count: OnCount; edit: boolean }) {
   const s = data.stuck;
   if (data.now.late_now === 0) return null;
-  const overdue = (title: string, n: number, where: Place & { stage?: string }) => () => count("late", `${title}: overdue`, n, where);
+  const overdue = (title: string, n: number, where: JobsOf) => () => count("late", `${title}: overdue`, n, where);
   return (
     <Section title="Where work is stuck" note="Overdue jobs, from any week. Press a line to see them.">
       <div className="grid gap-3 lg:grid-cols-3">

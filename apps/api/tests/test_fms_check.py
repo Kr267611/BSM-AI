@@ -72,7 +72,7 @@ def _close_pool():
 def setup(monkeypatch):
     store.init()
     dp.init()
-    for t in ("dept_systems", "departments", "dept_checks", "dept_doer_alias"):
+    for t in ("dept_systems", "departments", "dept_checks", "dept_methods", "dept_doer_alias"):
         db.execute(f"DELETE FROM {t}")
     for t in ("dept_stage_jobs", "dept_weekly_scores"):
         db.execute(f"DELETE FROM warehouse.{t}")

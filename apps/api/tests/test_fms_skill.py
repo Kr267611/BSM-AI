@@ -124,3 +124,19 @@ def test_system_skills_listed_short_in_prompt(sheets):
 async def _no_tabs(system):
     """No tab list in tests that do not need it: the skill is drafted without a Rules flow."""
     raise LookupError("no tabs in this test")
+
+
+def test_draft_says_what_the_dashboard_says():
+    """The row names stand inside the first block here, and the When row has none: the chat still knows how and by when."""
+    values = [["", "", "What", "Check the lot", "", "", "Send it", "", ""], ["", "", "Who", "Asha", "", "", "Ramesh", "", ""],
+              ["", "", "How", "By phone", "", "", "By courier", "", ""], ["", "", "", 0.46875, "", "", 3, "", ""],
+              ["Date", "Lot No", "", "Plan", "Actual", "Status", "Plan", "Actual", "Status"], ["2026-12-01", "L1", "", "2026-12-02", "", "", "", "", ""]]
+    text = fms_skill.draft("Lots", "Store", "FMS", fms_layout.detect(values), values)
+    assert "1. Check the lot — doer: Asha\n   - How: By phone\n   - When: by 11:15\n" in text
+    assert "   - How: By courier\n   - When: 3 days\n" in text and "What: Check the lot" not in text
+
+
+def test_draft_of_a_tab_that_lost_its_headings_still_works():
+    text = fms_skill.draft("Lots", "Store", "FMS", {"header_row": 9, "data_row": 10, "key_cols": [], "stages": [
+        {"name": "Send", "plan_col": 3, "actual_col": 4, "status_col": None, "doer": "Asha", "doer_col": None}]}, [["x"]])
+    assert "1. Send — doer: Asha" in text

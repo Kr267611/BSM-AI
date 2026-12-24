@@ -338,6 +338,7 @@ async def loop() -> None:
             if not departments.AUTODETECT["running"]:  # new systems: look for their stages, a few per cycle
                 await departments.autodetect_all(only_new=True, limit=departments.AUTODETECT_PER_SYNC)
             await departments.refresh_all()
+            await departments.learn_methods()  # rules and formulas, a few systems per cycle
         except Exception as e:
             log.warning("Department refresh fail: %s", e)
         await asyncio.sleep(max(1.0, SYNC_MINUTES) * 60)

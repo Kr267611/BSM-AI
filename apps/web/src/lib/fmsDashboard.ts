@@ -45,6 +45,13 @@ export function trendShape<T extends { score_pct: number | null }>(weeks: T[], g
 
 /** What the page is about: nothing = all departments, or one department, one of its systems, or one of its doers. */
 export type Place = { dept?: string; system?: string; doer?: string };
+export type Go = (place: Place) => void;
+/** Whose jobs a count is about: a place, or one stage in it (of one tab of its sheet). */
+export type JobsOf = Place & { stage?: string; tab?: string };
+/** Opens the jobs behind a count. */
+export type OnCount = (what: string, title: string, total: number, where: JobsOf) => void;
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function placeQuery(q: URLSearchParams, place: Place) {
   if (place.dept) q.set("department", place.dept);
@@ -58,9 +65,10 @@ export function boardUrl(weeks: number, place: Place) {
 }
 
 /** The jobs behind one count. */
-export function countJobsUrl(what: string, weeks: number, place: Place & { stage?: string }) {
+export function countJobsUrl(what: string, weeks: number, place: JobsOf) {
   const q = placeQuery(new URLSearchParams({ what, weeks: String(weeks) }), place);
   if (place.stage) q.set("stage", place.stage);
+  if (place.tab) q.set("tab", place.tab);
   return `/api/fms/jobs?${q}`;
 }
 
@@ -104,4 +112,53 @@ export function sortLines<T>(rows: T[], key: keyof T, down: boolean): T[] {
 /** Several key columns are stored joined with "|". */
 export function jobKey(job: { row_key: string; row_no: number }) {
   return job.row_key.split("|").filter(Boolean).join(", ") || `row ${job.row_no}`;
+}
+
+// ---- how a system works (the "how" of GET /api/fms/dashboard) ------------------------------
+
+export type Word = { text: string; n: number; next?: string | null; closed?: boolean };
+export type Stage = {
+  no: number; name: string; what: string; who: string; who_column: string; how: string; when: string;
+  fill: { plan: string; actual: string; status: string }; words: Word[]; texts: number;
+  plan: { typed: boolean; from: string[]; days: number | null; off: string } | null;
+  open: number; late: number; longest: number; doers: string[]; more_doers: number;
+};
+export type Part = {
+  tab: string; lines: { what: string; who: string; how: string; when: string }; row: string[]; stages: Stage[];
+  final: { name: string; words: Word[]; texts: number } | null; items: { all: number; running: number } | null;
+  tasks: { total: number; rows: { task: string; who: string; often: string }[] } | null;
+};
+export type How = {
+  people: { pc: string; hod: string; owner: string }; parts: Part[]; notes: { tab: string; lines: string[] }[];
+  checks: { key: string; text: string; ok: boolean | null; why: string }[]; looked: boolean;
+};
+
+export function listed(items: string[]) {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+/** Where a status leads, as the sheet's Rules tab says; null when the sheet has no such tab. missing: the tab does not say. */
+export function leads(w: Word): { text: string; missing: boolean } | null {
+  if (w.next === undefined) return null;
+  if (w.closed) return { text: "closed", missing: false };
+  if (!w.next) return { text: w.next === null ? "no rule" : "no next stage", missing: true };
+  return { text: /^\d+$/.test(w.next) ? `stage ${w.next}` : w.next, missing: false };
+}
+
+export function planText(p: Stage["plan"]) {
+  if (!p) return "";
+  if (p.typed) return "The Plan date is typed by hand.";
+  if (p.from.length === 0) return "A formula makes the Plan date.";
+  return `The Plan date is made from ${listed(p.from)}${p.days ? ` + ${plural(p.days, "day")}` : ""}${p.off ? `, ${p.off} skipped` : ""}.`;
+}
+
+export function fillText(fill: Stage["fill"]) {
+  return `Fill in Actual in column ${fill.actual}${fill.status ? ` and Status in column ${fill.status}` : ""}.`;
+}
+
+/** Who does a stage: the people in its jobs, and the sheet's own word for them when that is not one of those names. */
+export function doersOf(s: Pick<Stage, "who" | "who_column" | "doers" | "more_doers">) {
+  const same = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  const role = s.doers.some((d) => same(d) === same(s.who)) ? "" : s.who || (s.doers.length || !s.who_column ? "" : `Named in the column ${s.who_column}`);
+  return { role, names: s.doers, more: s.more_doers };
 }

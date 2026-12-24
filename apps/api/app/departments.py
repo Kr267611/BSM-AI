@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
-from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
+from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_method, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -44,6 +44,8 @@ MASTER_KEY = "fms_master"            # the company's system list sheet (settings
 MASTER_TAB = "System Details"
 GOOGLE_WAIT = 20      # seconds to wait when Google says BSM AI reads too fast (it allows about 60 reads a minute)
 GOOGLE_TRIES = 4      # how often to wait for one system
+METHODS_PER_SYNC = 10                # systems whose rules and formulas are looked at after each background sync
+METHOD_AGE = 24 * 3600               # seconds until they are looked at again
 AUTODETECT_PER_SYNC = 10             # new systems whose stages are looked for after each background sync
 
 SCHEMA = """
@@ -63,6 +65,8 @@ ALTER TABLE dept_systems ADD COLUMN IF NOT EXISTS pc TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS proposal TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS health TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS tabs TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS dept_methods (system_id TEXT PRIMARY KEY, about TEXT NOT NULL DEFAULT '', sheet TEXT NOT NULL DEFAULT '',
+    extra TEXT NOT NULL DEFAULT '', extra_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS dept_checks (id TEXT PRIMARY KEY, system_id TEXT, doer TEXT, sheet_id TEXT, tab TEXT,
     date_from DATE, date_to DATE, sheet TEXT, ours TEXT, match INTEGER, checked_by TEXT, checked_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer TEXT,
@@ -213,6 +217,7 @@ def delete_department(dept_id: str) -> None:
     db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE department_id=%s", (dept_id,))
     db.execute("DELETE FROM warehouse.dept_weekly_scores WHERE department_id=%s", (dept_id,))
     for sys_ in systems:
+        db.execute("DELETE FROM dept_methods WHERE system_id=%s", (sys_["id"],))
         db.execute("DELETE FROM skills WHERE id=%s", (skill_id(sys_["id"]),))
         db.execute("DELETE FROM dept_checks WHERE system_id=%s", (sys_["id"],))
     db.execute("DELETE FROM dept_doer_alias WHERE department_id=%s", (dept_id,))
@@ -341,22 +346,88 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
     return await first_read(system_id)
 
 
-async def _rules(s: dict) -> list[dict] | None:
-    """The sheet's tabs (saved for the panel) and its Rules tab, when it has one. Never fails the caller."""
-    try:
-        tabs = await TABS(s)
-    except Exception as e:  # noqa: BLE001 - the skill is still drafted without the flow
-        log.info("Tabs of system %s not read: %s", s["id"], e)
-        return None
+async def learn_method(s: dict) -> tuple[dict, list[list[list]]]:
+    """What the sheet says beside its jobs, kept for the dashboard: its Rules tab, its tabs in plain words, and where its Plan
+    dates come from; also its list of tabs, for the panel. With it, the top rows of each counted tab ([]: not read)."""
+    tabs = await TABS(s)
     db.execute("UPDATE dept_systems SET tabs=%s WHERE id=%s", (json.dumps(tabs), s["id"]))
-    rules_tab = next((t for t in tabs if t.strip().lower() == "rules"), None)
-    if not rules_tab:
-        return None
+    rules, texts = [], []
+    for tab in (t for t in tabs if fms_method.NOTES.match(t)):
+        values = await READER({**s, "tab": tab})
+        found = fms_skill.read_rules(values) if fms_method.RULES_TAB.match(tab) else []
+        rules = rules or found
+        if not found and (lines := fms_method.notes(values)):
+            texts.append({"tab": tab, "lines": lines})
+    plans, tops = {}, []
     try:
-        return fms_skill.read_rules(await READER({**s, "tab": rules_tab})) or None
-    except Exception as e:  # noqa: BLE001
-        log.info("Rules tab of system %s not read: %s", s["id"], e)
+        plans, tops = await _plans(s)
+    except Exception as e:  # noqa: BLE001 - the rules are worth keeping without the formulas
+        if _too_fast({"error": str(e)}):
+            raise
+        log.info("Formulas of system %s not read: %s", s["id"], e)
+    extra = {"rules": rules, "notes": texts, "plans": plans}
+    _keep_method(s, extra=json.dumps(extra), extra_at=time.time())
+    return extra, tops
+
+
+async def _plans(s: dict) -> tuple[dict[str, list], list[list[list]]]:
+    """Per counted tab, where the Plan date of each stage comes from, and the tab's top rows. The last rows are looked at too:
+    old rows are often pasted as plain dates."""
+    saved = db.rows("SELECT sheet FROM dept_methods WHERE system_id=%s AND sheet<>''", (s["id"],))
+    last = {p["tab"]: p["last_row"] for p in json.loads(saved[0]["sheet"])} if saved else {}
+    wanted, places = [], []
+    for tab, layout in counted(s):
+        end = layout["data_row"] + 2
+        places.append((tab, layout, len(wanted)))
+        wanted.append(_area(tab, f"A1:ZZ{end}"))
+        if last.get(tab, 0) > end:
+            wanted.append(_area(tab, f"A{max(end + 1, last[tab] - 1)}:ZZ{last[tab]}"))
+    got = await CELLS(s, wanted)
+    out, tops = {}, []
+    for (tab, layout, at), nxt in zip(places, [*(p[2] for p in places[1:]), len(got)]):
+        values, formulas = got[at]
+        tops.append(values)
+        if fms_layout.check(values, layout):  # else the read itself says that the layout changed
+            out[tab] = fms_method.plans([*formulas[layout["header_row"] - 1:], *(row for _, rows in got[at + 1:nxt] for row in rows)], values, layout)
+    return out, tops
+
+
+def _keep_method(s: dict, **cols) -> None:
+    """Keep a part of a system's method, unless the system was removed or set up again since `s` was loaded."""
+    names = list(cols)
+    db.execute(f"INSERT INTO dept_methods (system_id, {', '.join(names)}) SELECT s.id, {', '.join(['%s'] * len(names))} FROM dept_systems s "
+               f"WHERE s.id=%s AND s.layout=%s ON CONFLICT (system_id) DO UPDATE SET {', '.join(f'{n}=EXCLUDED.{n}' for n in names)}",
+               (*cols.values(), s["id"], s["layout"]))
+
+
+async def _rules(s: dict) -> list[dict] | None:
+    """The sheet's Rules tab for the system's skill; its method is kept on the way. Never fails the caller."""
+    try:
+        return (await learn_method(s))[0]["rules"] or None
+    except Exception as e:  # noqa: BLE001 - the skill is still drafted without the flow
+        log.info("Method of system %s not read: %s", s["id"], e)
         return None
+
+
+async def learn_methods(limit: int = METHODS_PER_SYNC) -> int:
+    """Look at the rules and formulas of the systems where that is longest ago, each at most once a day, and write their skills
+    again where the rules are new. The answer: how many told. When Google says it is too much, the rest waits for the next sync."""
+    due = db.rows("SELECT s.*, COALESCE(m.extra, '') AS known FROM dept_systems s LEFT JOIN dept_methods m ON m.system_id = s.id "
+                  "WHERE s.kind='fms' AND s.layout<>'' AND s.status=%s AND s.last_error='' AND COALESCE(m.extra_at, 0) < %s "
+                  "ORDER BY m.extra_at NULLS FIRST, s.added_at LIMIT %s", (ROLL_OUT, time.time() - METHOD_AGE, limit))
+    told = 0
+    for s in due:
+        try:
+            extra, tops = await learn_method(s)
+            if tops and extra["rules"] != json.loads(s["known"] or "{}").get("rules"):
+                await asyncio.to_thread(save_system_skill, s["id"], tops, extra["rules"] or None)
+            told += 1
+        except Exception as e:  # noqa: BLE001 - what is known stays; the others are still looked at
+            log.info("Method of system %s not read: %s", s["id"], e)
+            if _too_fast({"error": str(e)}):
+                break
+            _keep_method(s, extra_at=time.time())
+    return told
 
 
 async def first_read(system_id: str) -> dict:
@@ -412,6 +483,7 @@ def remove_system(system_id: str) -> None:
     db.execute("DELETE FROM dept_systems WHERE id=%s", (system_id,))  # first: _write_jobs saves only for a system that is there
     db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM dept_checks WHERE system_id=%s", (system_id,))
+    db.execute("DELETE FROM dept_methods WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM skills WHERE id=%s", (skill_id(system_id),))
     refresh_grants()
     recompute(s["department_id"])
@@ -509,6 +581,18 @@ async def _formulas(system: dict, tabs: list[str]) -> dict[str, list[list]]:
 FORMULAS = _formulas  # tests replace this
 
 
+async def _cells(system: dict, wanted: list[str]) -> list[tuple[list[list], list[list]]]:
+    """These areas ("'FMS'!A1:C9"), each as (values with dates as numbers, formulas)."""
+    if system.get("source") == "mine":
+        sid = system["spreadsheet_id"]
+        return list(zip(await _as_owner(system, mydrive.ranges, sid, wanted, True), await _as_owner(system, mydrive.formulas, sid, wanted)))
+    got = await mcp_hub.call("gdrive", "sheet_cells_get", {"spreadsheet_id": system["spreadsheet_id"], "ranges": wanted}, timeout=60)
+    return [(r.get("raw") or [], r.get("formulas") or []) for r in got["ranges"]]
+
+
+CELLS = _cells  # tests replace this
+
+
 async def _company_counts(system: dict, tabs: list[str], heads: dict[str, list[list]]) -> dict[str, list[tuple[int, int]]]:
     """The tabs and columns that the company's own score in this sheet counts (fms_feeder); {} when it does not say. It is
     a help, so a sheet without it, or with a score tab that does not open, is judged by its cells."""
@@ -588,7 +672,12 @@ def _write_jobs(system: dict, jobs: list[ds.StageJob]) -> bool:
 
 def _tab_read(values: list[list], tab: str, layout: dict, system: str) -> dict:
     jobs, unparsed = fms_layout.extract(values, layout, system, tab)
-    return {"tab": tab, "fits": fms_layout.check(values, layout), "jobs": jobs, "top": values[:HEAD_ROWS],
+    fits, method = fms_layout.check(values, layout), None
+    try:
+        method = {"tab": tab, **fms_method.read(values, layout)} if fits else None
+    except Exception:  # noqa: BLE001 - only the dashboard's "How this system works" needs it; the score must not wait for it
+        log.exception("Method of tab %s (%s) not understood", tab, system)
+    return {"tab": tab, "fits": fits, "jobs": jobs, "top": values[:HEAD_ROWS], "method": method,
             "health": {**fms_layout.health(values, layout), "unparsed": unparsed}}
 
 
@@ -635,6 +724,9 @@ def _save_read(s: dict, read: list[dict]) -> dict:
         return {"ok": True, "skipped": True}
     db.execute("UPDATE dept_systems SET last_error='', last_read_at=%s, unparsed=%s, health=%s WHERE id=%s",
                (time.time(), unparsed, json.dumps(health), s["id"]))
+    if parts := [r["method"] for r in read if r["method"]]:
+        about = next((what for p in parts if (what := p["lines"]["what"])), "")
+        _keep_method(s, about=about, sheet=json.dumps(parts))
     return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
 
 

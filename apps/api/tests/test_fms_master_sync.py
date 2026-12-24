@@ -52,7 +52,7 @@ def env(client, monkeypatch):
     monkeypatch.setenv("ADMIN_EMAILS", ADMIN)
     store.init()
     dp.init()
-    for t in ("dept_systems", "departments", "dept_checks"):
+    for t in ("dept_systems", "departments", "dept_checks", "dept_methods"):
         db.execute(f"DELETE FROM {t}")
     for t in ("dept_stage_jobs", "dept_weekly_scores"):
         db.execute(f"DELETE FROM warehouse.{t}")

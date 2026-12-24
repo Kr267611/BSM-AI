@@ -44,6 +44,16 @@ def full_access():
     access.CURRENT.reset(token)
 
 
+@pytest.fixture(autouse=True)
+def no_formulas(monkeypatch):
+    """Setting a system up looks at the formulas of its Plan dates; a test that means them says so, the others don't ask Google."""
+    from app import departments
+
+    async def cells(system, wanted):
+        raise LookupError("no formulas in this test")
+    monkeypatch.setattr(departments, "CELLS", cells)
+
+
 # Sample people of the tests: what everyone who was not an admin could do before the Access page. A test about access
 # itself makes its own people.
 SAMPLE_PEOPLE = [f"{n}@bhaskarsilkmills.in" for n in ("boss", "someone", "ramesh", "deepak", "suresh", "owner", "ravi", "tester")]

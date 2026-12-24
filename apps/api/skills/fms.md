@@ -40,7 +40,7 @@ phir blocks pehchaano.
 - Row 6: column headers. Row 7 se neeche data.
 - Left mein master data (ERP se paste: Date, Party, Lot, Quality, Taka, Meter...), phir Final Status, Key, Duplicate.
 - Har stage block: **Plan | Actual | Status | Next Stage | Delay**.
-- Alag **Rules** tab: Key (Stage|Status) | Stage | Status | Next Stage.
+- Alag **Rules** tab: Key (Stage|Status) | Stage | Status | Next Stage (kisi sheet mein "Stage Move To").
 
 **Layout B (jaise store ki Repeat Spare part FMS):**
 - Har stage block ke upar 4-5 merged rows: "STEP n", **What** (stage ka kaam), **Who** (doer ka naam/role),

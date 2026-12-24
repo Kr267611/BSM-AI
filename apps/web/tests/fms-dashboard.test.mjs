@@ -1,7 +1,7 @@
 // The FMS dashboard's words and its line of weekly scores. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardUrl, change, countJobsUrl, crumbs, jobKey, pageUrl, placeOf, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
+import { boardUrl, change, countJobsUrl, crumbs, doersOf, fillText, jobKey, leads, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
 import { STATE_TEXT } from "../src/lib/fmsStates.ts";
 
 const week = (score_pct, i) => ({ week: `2026-11-0${i + 1}`, score_pct });
@@ -81,4 +81,41 @@ test("a job is named by its key columns, or by its row", () => {
 
 test("every state of a system has a name", () => {
   for (const s of ["juda", "setup_baaki", "login_gaya", "sheet_nahi_khuli", "layout_badla", "sirf_link"]) assert.ok(STATE_TEXT[s]);
+});
+
+test("a count of one stage also names its tab, because two tabs can have a stage of the same name", () => {
+  assert.equal(countJobsUrl("open", 1, { system: "s1", stage: "Check", tab: "FMS 2" }), "/api/fms/jobs?what=open&weeks=1&system=s1&stage=Check&tab=FMS+2");
+});
+
+test("a status says where it leads, and stands out when no rule says it", () => {
+  const to = (o) => leads({ text: "Done", n: 1, ...o });
+  assert.equal(to({}), null); // the sheet has no Rules tab
+  assert.deepEqual(to({ next: "2", closed: false }), { text: "stage 2", missing: false });
+  assert.deepEqual(to({ next: "", closed: true }), { text: "closed", missing: false });
+  assert.deepEqual(to({ next: "Dispatch", closed: false }), { text: "Dispatch", missing: false });
+  assert.deepEqual(to({ next: null, closed: false }), { text: "no rule", missing: true });
+  assert.deepEqual(to({ next: "", closed: false }), { text: "no next stage", missing: true });
+});
+
+test("the source of a Plan date in one line", () => {
+  const plan = (o) => planText({ typed: false, from: [], days: null, off: "", ...o });
+  assert.equal(planText(null), "");
+  assert.equal(plan({ typed: true }), "The Plan date is typed by hand.");
+  assert.equal(plan({}), "A formula makes the Plan date.");
+  assert.equal(plan({ from: ["S1 Actual"], days: 1 }), "The Plan date is made from S1 Actual + 1 day.");
+  assert.equal(plan({ from: ["Date", "S1 Status", "S1 Actual"], days: 15, off: "Sundays" }), "The Plan date is made from Date, S1 Status and S1 Actual + 15 days, Sundays skipped.");
+});
+
+test("what the doer fills in", () => {
+  assert.equal(fillText({ plan: "D", actual: "E", status: "F" }), "Fill in Actual in column E and Status in column F.");
+  assert.equal(fillText({ plan: "D", actual: "E", status: "" }), "Fill in Actual in column E.");
+});
+
+test("who does a stage: the people, and the sheet's own word for them when it is another", () => {
+  const who = (o) => doersOf({ who: "", who_column: "", doers: [], more_doers: 0, ...o });
+  assert.deepEqual(who({ who: "Asha", doers: ["asha "] }), { role: "", names: ["asha "], more: 0 });
+  assert.deepEqual(who({ who: "Master", who_column: "Master Name", doers: ["Asha", "Ramesh"], more_doers: 3 }), { role: "Master", names: ["Asha", "Ramesh"], more: 3 });
+  assert.deepEqual(who({ who: "PC" }), { role: "PC", names: [], more: 0 });
+  assert.deepEqual(who({ who_column: "Doer Name" }), { role: "Named in the column Doer Name", names: [], more: 0 });
+  assert.deepEqual(who({}), { role: "", names: [], more: 0 });
 });

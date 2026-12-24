@@ -1180,10 +1180,11 @@ def fms_board(request: Request, weeks: int = 1, department: str = "", system: st
 
 
 @app.get("/api/fms/jobs")
-def fms_board_jobs(request: Request, what: str, weeks: int = 1, department: str = "", system: str = "", doer: str = "", stage: str = ""):
+def fms_board_jobs(request: Request, what: str, weeks: int = 1, department: str = "", system: str = "", doer: str = "", stage: str = "",
+                   tab: str = ""):
     """The jobs behind one of the dashboard's counts, most days first."""
     _fms_scope(request, department, system)
-    return _dept_call(fms_dashboard.jobs, what, weeks, department, system, doer, stage, _only(request))
+    return _dept_call(fms_dashboard.jobs, what, weeks, department, system, doer, stage, tab, _only(request))
 
 
 # ---- FMS follow-up: doer list, reminders, Monday report, My score ------------------------------
