@@ -173,7 +173,8 @@ def my_score(email: str) -> dict:
     today, settings = departments._today(), departments.get_settings()
     dept_names = {d["id"]: d["name"] for d in departments.list_departments()}
     systems = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
-    jobs = [j for d, j in departments._stage_pairs(sorted({d for d, _ in mine})) if (d, ds.normal_doer(j.doer)) in mine]
+    _, first, final = departments.period(4, None, today)
+    jobs = [j for d, j in departments._stage_pairs(sorted({d for d, _ in mine}), first, final) if (d, ds.normal_doer(j.doer)) in mine]
 
     def over(weeks: int) -> dict:
         _, start, end = departments.period(weeks, None, today)

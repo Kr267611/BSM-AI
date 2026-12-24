@@ -12,9 +12,14 @@ import logging
 import re
 import time
 import uuid
+from collections import Counter
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
+from itertools import groupby
 from zoneinfo import ZoneInfo
+
+from psycopg.rows import tuple_row
 
 from . import db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
@@ -61,6 +66,9 @@ CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer
 CREATE TABLE IF NOT EXISTS warehouse.dept_stage_jobs (system_id TEXT, department_id TEXT, department TEXT,
     system TEXT, row_no INTEGER, row_key TEXT, stage TEXT, doer TEXT, plan_date DATE, actual_date DATE);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_dept_idx ON warehouse.dept_stage_jobs (department_id);
+CREATE INDEX IF NOT EXISTS dept_stage_jobs_system_idx ON warehouse.dept_stage_jobs (system_id);
+CREATE INDEX IF NOT EXISTS dept_stage_jobs_plan_idx ON warehouse.dept_stage_jobs (plan_date);
+CREATE INDEX IF NOT EXISTS dept_stage_jobs_open_idx ON warehouse.dept_stage_jobs (plan_date) WHERE actual_date IS NULL;
 CREATE TABLE IF NOT EXISTS warehouse.dept_weekly_scores (week_start DATE, department_id TEXT, department TEXT,
     system_id TEXT, system TEXT, doer TEXT, planned INTEGER, done INTEGER, done_on_time INTEGER,
     late INTEGER, pending INTEGER, score_pct DOUBLE PRECISION);
@@ -190,17 +198,18 @@ def refresh_grants() -> None:
 
 def delete_department(dept_id: str) -> None:
     _department(dept_id)
+    systems = db.rows("SELECT id FROM dept_systems WHERE department_id=%s", (dept_id,))
+    db.execute("DELETE FROM dept_systems WHERE department_id=%s", (dept_id,))  # these two first: a sheet being read, or a
+    db.execute("DELETE FROM departments WHERE id=%s", (dept_id,))              # score worked out now, saves nothing for them
     db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE department_id=%s", (dept_id,))
     db.execute("DELETE FROM warehouse.dept_weekly_scores WHERE department_id=%s", (dept_id,))
-    for sys_ in db.rows("SELECT id FROM dept_systems WHERE department_id=%s", (dept_id,)):
+    for sys_ in systems:
         db.execute("DELETE FROM skills WHERE id=%s", (skill_id(sys_["id"]),))
         db.execute("DELETE FROM dept_checks WHERE system_id=%s", (sys_["id"],))
     db.execute("DELETE FROM dept_doer_alias WHERE department_id=%s", (dept_id,))
     from . import fms_doers, fms_remind  # they use this module
     for part in (fms_lock, fms_doers, fms_remind):
         part.forget(dept_id)
-    db.execute("DELETE FROM dept_systems WHERE department_id=%s", (dept_id,))
-    db.execute("DELETE FROM departments WHERE id=%s", (dept_id,))
     refresh_grants()
 
 
@@ -295,7 +304,7 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
     who = by if source == "mine" and by else s["added_by"]
     db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, added_by=%s, "
                "last_error='' WHERE id=%s", (source, spreadsheet_id, tab or "", link, json.dumps(layout), who, system_id))
-    refresh_grants()
+    await asyncio.to_thread(refresh_grants)
     return await first_read(system_id)
 
 
@@ -326,7 +335,8 @@ async def first_read(system_id: str) -> dict:
         values = await READER(s)
     except Exception:  # noqa: BLE001 - refresh_system reads again and records the error for the panel
         return await refresh_system(system_id)
-    save_system_skill(system_id, values, await _rules(s))
+    rules = await _rules(s)
+    await asyncio.to_thread(save_system_skill, system_id, values, rules)
     return await refresh_system(system_id, values)
 
 
@@ -364,10 +374,10 @@ def save_system_skill(system_id: str, values: list[list], rules: list[dict] | No
 
 def remove_system(system_id: str) -> None:
     s = _system(system_id)
+    db.execute("DELETE FROM dept_systems WHERE id=%s", (system_id,))  # first: _write_jobs saves only for a system that is there
     db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM dept_checks WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM skills WHERE id=%s", (skill_id(system_id),))
-    db.execute("DELETE FROM dept_systems WHERE id=%s", (system_id,))
     refresh_grants()
     recompute(s["department_id"])
 
@@ -465,29 +475,57 @@ async def preview(spreadsheet_id: str, tab: str, source: str, email: str) -> dic
             "unread": found["unread"], "rows": len(values), "tab": found["tab"], "tabs": tabs, "also": found["also"], "source": probe["source"]}
 
 
-def _write_jobs(system: dict, department: str, jobs: list[ds.StageJob]) -> None:
+# Reading a sheet has two parts. Waiting for Google happens on the server's main line, which answers every request
+# meanwhile. Everything else (cells to jobs, saving, scores) runs in a worker thread, or it would keep everybody waiting.
+_JOB_COLS = "system_id, row_no, row_key, stage, doer, plan_date, actual_date"  # in StageJob's order
+_ALL_COLS = "department_id, department, system, " + _JOB_COLS
+_READ_FROM = ("department_id", "status", "kind", "source", "spreadsheet_id", "tab", "layout")
+
+
+def _write_jobs(system: dict, jobs: list[ds.StageJob]) -> bool:
+    """Save the jobs read from a system's sheet; nothing is written when they are the saved ones. One writer per system
+    at a time. False: the system was removed, closed, moved or set up again since `system` was loaded, so nothing is saved."""
     with db.connection() as con, con.transaction():
-        con.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system["id"],))
-        with con.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO warehouse.dept_stage_jobs VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                [(system["id"], system["department_id"], department, system["name"], j.row_no, j.row_key, j.stage,
-                  j.doer, j.plan, j.actual) for j in jobs])
+        now = con.execute("SELECT s.*, d.name AS department FROM dept_systems s JOIN departments d ON d.id = s.department_id "
+                          "WHERE s.id=%s FOR UPDATE OF s", (system["id"],)).fetchone()
+        if not now or any(now[k] != system[k] for k in _READ_FROM):
+            return False
+        new = [(now["department_id"], now["department"], now["name"], now["id"], j.row_no, j.row_key, j.stage, j.doer, j.plan,
+                j.actual) for j in jobs]
+        with con.cursor(row_factory=tuple_row) as cur:
+            old = cur.execute(f"SELECT {_ALL_COLS} FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system["id"],)).fetchall()
+            if Counter(old) == Counter(new):
+                return True
+            cur.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system["id"],))
+            with cur.copy(f"COPY warehouse.dept_stage_jobs ({_ALL_COLS}) FROM STDIN") as copy:
+                for r in new:
+                    copy.write_row(r)
+    return True
 
 
-async def refresh_system(system_id: str, values: list[list] | None = None) -> dict:
+def _save_read(s: dict, values: list[list]) -> dict:
+    """The jobs in a system's sheet, saved. LookupError when the sheet no longer has its stages where they were."""
+    layout = json.loads(s["layout"])
+    if not fms_layout.check(values, layout):
+        raise LookupError(LAYOUT_CHANGED)
+    jobs, unparsed = fms_layout.extract(values, layout, s["name"])
+    health = {**fms_layout.health(values, layout), "unparsed": unparsed}
+    if not _write_jobs(s, jobs):
+        return {"ok": True, "skipped": True}
+    db.execute("UPDATE dept_systems SET last_error='', last_read_at=%s, unparsed=%s, health=%s WHERE id=%s",
+               (time.time(), unparsed, json.dumps(health), s["id"]))
+    return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
+
+
+async def refresh_system(system_id: str, values: list[list] | None = None, rescore: bool = True) -> dict:
+    """Read a system's sheet again (or take its `values`) and score its department; `rescore` False: the caller does that."""
     s = _system(system_id)
     if s["kind"] != "fms" or not s["layout"] or s["status"] != ROLL_OUT:
         return {"ok": True, "skipped": True}
     try:
         if values is None:
             values = await READER(s)
-        layout = json.loads(s["layout"])
-        if not fms_layout.check(values, layout):
-            raise LookupError(LAYOUT_CHANGED)
-        jobs, unparsed = fms_layout.extract(values, layout, s["name"])
-        health = {**fms_layout.health(values, layout), "unparsed": unparsed}
-        _write_jobs(s, _department(s["department_id"])["name"], jobs)
+        out = await asyncio.to_thread(_save_read, s, values)
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \
             else f"Could not read the sheet: {e}"
@@ -495,29 +533,34 @@ async def refresh_system(system_id: str, values: list[list] | None = None) -> di
             log.warning("Department system %s read failed: %s", system_id, e)
         db.execute("UPDATE dept_systems SET last_error=%s WHERE id=%s", (msg[:300], system_id))
         return {"ok": False, "error": msg[:300]}
-    db.execute("UPDATE dept_systems SET last_error='', last_read_at=%s, unparsed=%s, health=%s WHERE id=%s",
-               (time.time(), unparsed, json.dumps(health), system_id))
-    recompute(s["department_id"])
-    return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
+    if rescore and not out.get("skipped"):
+        await asyncio.to_thread(recompute, s["department_id"])
+    return out
 
 
 async def refresh_all() -> dict:
-    """Read every connected sheet again; soon after a week ends, also lock its scores and save its Monday report."""
+    """Read every connected sheet again, and score each department after its last sheet; soon after a week ends, also lock
+    its scores and save its Monday report."""
     from . import fms_report  # it uses this module
     async with _lock:
         out = {}
-        for s in db.rows("SELECT id FROM dept_systems WHERE kind='fms' AND layout<>'' AND status=%s "
-                          "ORDER BY added_at", (ROLL_OUT,)):
-            out[s["id"]] = await refresh_system(s["id"])
+        todo = db.rows("SELECT id, department_id FROM dept_systems WHERE kind='fms' AND layout<>'' AND status=%s "
+                       "ORDER BY department_id, added_at", (ROLL_OUT,))
+        for dept_id, systems in groupby(todo, key=lambda s: s["department_id"]):
+            for s in systems:
+                with suppress(KeyError):  # removed meanwhile
+                    out[s["id"]] = await refresh_system(s["id"], rescore=False)
+            with suppress(KeyError):
+                await asyncio.to_thread(recompute, dept_id)
         week = fms_lock.due_week(_now(), get_settings()["week_start"])
         if week:
             done = {r["department_id"] for r in fms_lock.rows(week)}
             for d in list_departments():
                 if d["id"] not in done:  # also those whose sheets were not read now: their rows may be an older version's
-                    recompute(d["id"])
+                    await asyncio.to_thread(recompute, d["id"])
             new = fms_lock.lock(week, ROLL_OUT)
             if new or (done and not fms_report.exists(week)):
-                fms_report.build(week, new)
+                await asyncio.to_thread(fms_report.build, week, new)
         return out
 
 
@@ -672,13 +715,16 @@ def _apply_master(items: list[dict], added_by: str) -> dict:
             cur = cur if len(cur) == 1 else []
         if cur:
             c = cur[0]
-            set_up = c["kind"] == "fms" and c["layout"]
-            sid = c["spreadsheet_id"] if set_up else it["spreadsheet_id"]
-            proposal = c["proposal"] if sid == c["spreadsheet_id"] else ""
-            db.execute("UPDATE dept_systems SET department_id=%s, name=%s, format=%s, status=%s, pc=%s, hod=%s, owner=%s, "
-                       "links=%s, link=%s, spreadsheet_id=%s, proposal=%s, from_master=1, in_master=1 WHERE id=%s",
-                       (d["id"], it["name"], it["format"][:40], status[:40], it["pc"][:80], it["hod"][:80],
-                        it["owner"][:80], links, c["link"] if set_up else first, sid, proposal, c["id"]))
+            # A system that is set up keeps its sheet, also when an admin sets it up at this very moment (hence the CASEs).
+            db.execute("UPDATE dept_systems SET department_id=%(dept)s, name=%(name)s, format=%(format)s, status=%(status)s, "
+                       "pc=%(pc)s, hod=%(hod)s, owner=%(owner)s, links=%(links)s, from_master=1, in_master=1, "
+                       "link=CASE WHEN kind='fms' AND layout<>'' THEN link ELSE %(link)s END, "
+                       "spreadsheet_id=CASE WHEN kind='fms' AND layout<>'' THEN spreadsheet_id ELSE %(sheet)s END, "
+                       "proposal=CASE WHEN (kind='fms' AND layout<>'') OR spreadsheet_id=%(sheet)s THEN proposal ELSE '' END "
+                       "WHERE id=%(id)s",
+                       {"dept": d["id"], "name": it["name"], "format": it["format"][:40], "status": status[:40],
+                        "pc": it["pc"][:80], "hod": it["hod"][:80], "owner": it["owner"][:80], "links": links, "link": first,
+                        "sheet": it["spreadsheet_id"], "id": c["id"]})
             if c["department_id"] != d["id"]:
                 db.execute("UPDATE warehouse.dept_stage_jobs SET department_id=%s, department=%s WHERE system_id=%s",
                            (d["id"], d["name"], c["id"]))
@@ -718,7 +764,7 @@ async def sync_master() -> dict:
         _save_master({"last_error": msg[:300]})
         return {"ok": False, "error": msg[:300]}
     async with _lock:
-        out = _apply_master(parsed["systems"], m.get("added_by") or "")
+        out = await asyncio.to_thread(_apply_master, parsed["systems"], m.get("added_by") or "")
     _save_master({"last_error": "", "last_sync_at": time.time(), "total": len(parsed["systems"]),
                   "header_row": parsed["header_row"], "skipped": parsed["skipped"][:50]})
     return {"ok": True, **out, "total": len(parsed["systems"]), "skipped": parsed["skipped"]}
@@ -804,17 +850,20 @@ def _nothing_found(tabs: list[str], close: dict[str, str]) -> str:
     return " ".join(parts)
 
 
-async def _stages_in(probe: dict, tab: str, name: str) -> dict:
-    values = await READER({**probe, "tab": tab})
+def _stages_of(tab: str, values: list[list], name: str) -> dict:
     layout = fms_layout.detect(values)
     jobs, unparsed = fms_layout.extract(values, layout, name)
     return {"tab": tab, "layout": layout, "values": values, "jobs": jobs, "unparsed": unparsed,
             "unread": fms_layout.unread(values, layout)}
 
 
+async def _stages_in(probe: dict, tab: str, name: str) -> dict:
+    return await asyncio.to_thread(_stages_of, tab, await READER({**probe, "tab": tab}), name)
+
+
 async def _find_stages(probe: dict, tabs: list[str], name: str) -> dict:
     """Look at the top of every tab, then read the best one with stages in full. ValueError when no tab has them."""
-    good, close = stage_tabs(tabs, await HEADS(probe, tabs, raw=True) if tabs else {})
+    good, close = await asyncio.to_thread(stage_tabs, tabs, await HEADS(probe, tabs, raw=True) if tabs else {})
     if not good:
         raise ValueError(_nothing_found(tabs, close))
     return {**await _stages_in(probe, good[0]["tab"], name), "also": [g["tab"] for g in good[1:]]}
@@ -1027,20 +1076,33 @@ def _no_numbers(s: dict, look: list[str] | None) -> str:
 
 # ---- scores ------------------------------------------------------------------------------
 
-def _load_jobs(dept_id: str) -> list[ds.StageJob]:
-    """Stage-jobs of a department; StageJob.system holds the system id."""
-    rows = db.rows("SELECT * FROM warehouse.dept_stage_jobs WHERE department_id=%s ORDER BY system_id, row_no",
-                   (dept_id,))
-    return [ds.StageJob(system=r["system_id"], row_no=r["row_no"], row_key=r["row_key"], stage=r["stage"],
-                        doer=r["doer"], plan=r["plan_date"], actual=r["actual_date"]) for r in rows]
+def _pairs(con, dept_ids: list[str], start: date, end: date, today: date | None = None,
+           system_id: str | None = None) -> list[tuple[str, ds.StageJob]]:
+    """(department id, stage-job) of the jobs planned from start to end (both included), and with `today` also of every
+    open one planned before it: all that a period's score, delay and "late now" are made of. The saved history is many
+    times larger, so it is never loaded whole. StageJob.system holds the system id."""
+    when, args = "plan_date BETWEEN %s AND %s", [dept_ids, start, end]
+    if today:
+        when += " OR (actual_date IS NULL AND plan_date < %s)"
+        args.append(today)
+    one = " AND system_id=%s" if system_id else ""
+    with con.cursor(row_factory=tuple_row) as cur:
+        rows = cur.execute(f"SELECT department_id, {_JOB_COLS} FROM warehouse.dept_stage_jobs "
+                           f"WHERE department_id = ANY(%s) AND ({when}){one}", [*args, system_id] if one else args).fetchall()
+    return [(r[0], ds.StageJob(*r[1:])) for r in rows]
+
+
+def _stage_pairs(dept_ids: list[str], start: date, end: date, today: date | None = None,
+                 system_id: str | None = None) -> list[tuple[str, ds.StageJob]]:
+    with db.connection() as con:
+        return _pairs(con, dept_ids, start, end, today, system_id)
 
 
 def jobs_in_range(dept_id: str, start: date, end: date, doer: str | None = None,
                   system: str | None = None) -> list[ds.StageJob]:
     """A department's stage-jobs planned from start to end (both included), optionally one doer / one system id."""
     want = ds.normal_doer(doer) if doer else None
-    return [j for j in _load_jobs(dept_id) if start <= j.plan <= end
-            and (not want or ds.normal_doer(j.doer) == want) and (not system or j.system == system)]
+    return [j for _, j in _stage_pairs([dept_id], start, end, system_id=system) if not want or ds.normal_doer(j.doer) == want]
 
 
 def _weeks(today: date | None = None) -> list[date]:
@@ -1060,25 +1122,30 @@ def unread(dept_id: str) -> list[str]:
 
 
 def recompute(dept_id: str) -> None:
-    d = _department(dept_id)
-    jobs = _load_jobs(dept_id)
-    names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems WHERE department_id=%s", (dept_id,))}
-    shown: dict[str, str] = {}
-    for j in jobs:
-        shown.setdefault(ds.normal_doer(j.doer), j.doer)
-    rows = []
-    for week in _weeks():
-        def add(system_id, doer, s):
-            rows.append((week, dept_id, d["name"], system_id, names.get(system_id, ""), doer, s["planned"], s["done"],
-                         s["done_on_time"], s["late"], s["pending"], s["score_pct"]))
-        add("", "", ds.score(jobs, week))
-        for sid, s in ds.scores_by(jobs, week, key=lambda j: j.system).items():
-            if s["planned"]:
-                add(sid, "", s)
-        for key, s in ds.scores_by(jobs, week, key=lambda j: ds.normal_doer(j.doer)).items():
-            if s["planned"] and key:  # a row without a doer would pass for the department total
-                add("", shown[key], s)
+    """Work out a department's weekly scores from its saved jobs. One at a time per department."""
+    weeks = _weeks()
     with db.connection() as con, con.transaction():
+        d = con.execute("SELECT name FROM departments WHERE id=%s FOR UPDATE", (dept_id,)).fetchone()
+        if not d:
+            raise KeyError("Department not found")
+        names = {r["id"]: r["name"] for r in con.execute("SELECT id, name FROM dept_systems WHERE department_id=%s", (dept_id,))}
+        by_week: dict[date, list[ds.StageJob]] = {w: [] for w in weeks}
+        shown: dict[str, str] = {}
+        jobs = [j for _, j in _pairs(con, [dept_id], weeks[-1], weeks[0] + timedelta(days=6))]
+        for j in sorted(jobs, key=lambda j: (j.system, j.row_no)):
+            by_week[weeks[(weeks[0] + timedelta(days=6) - j.plan).days // 7]].append(j)
+            shown.setdefault(ds.normal_doer(j.doer), j.doer)
+        rows = []
+        for week, mine in by_week.items():
+            def add(system_id, doer, s):
+                rows.append((week, dept_id, d["name"], system_id, names.get(system_id, ""), doer, s["planned"], s["done"],
+                             s["done_on_time"], s["late"], s["pending"], s["score_pct"]))
+            add("", "", ds.score(mine, week))
+            for sid, s in ds.scores_by(mine, week, key=lambda j: j.system).items():
+                add(sid, "", s)
+            for key, s in ds.scores_by(mine, week, key=lambda j: ds.normal_doer(j.doer)).items():
+                if key:  # a row without a doer would pass for the department total
+                    add("", shown[key], s)
         con.execute("DELETE FROM warehouse.dept_weekly_scores WHERE department_id=%s", (dept_id,))
         with con.cursor() as cur:
             cur.executemany("INSERT INTO warehouse.dept_weekly_scores (week_start, department_id, department, "
@@ -1207,23 +1274,24 @@ def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, we
     """A department's stage-jobs, optionally one system, doer, stage, `weeks` weeks from `week`, or late now."""
     today = today or _today()
     _department(dept_id)
+    where, args = ["j.department_id=%s"], [dept_id]
+    if system_id:
+        where.append("j.system_id=%s")
+        args.append(system_id)
+    if stage:
+        where.append("j.stage=%s")
+        args.append(stage)
+    if week:
+        start = date.fromisoformat(week) if isinstance(week, str) else week
+        where.append("j.plan_date >= %s AND j.plan_date < %s")
+        args += [start, start + timedelta(days=7 * max(1, weeks))]
+    if late:
+        where.append("j.actual_date IS NULL AND j.plan_date < %s")
+        args.append(today)
     rows = db.rows("SELECT j.*, s.spreadsheet_id, s.tab FROM warehouse.dept_stage_jobs j "
-                   "JOIN dept_systems s ON s.id = j.system_id WHERE j.department_id=%s", (dept_id,))
-    start = (date.fromisoformat(week) if isinstance(week, str) else week) if week else None
+                   f"JOIN dept_systems s ON s.id = j.system_id WHERE {' AND '.join(where)}", tuple(args))
     want = ds.normal_doer(doer) if doer else None
-    out = []
-    for r in rows:
-        if system_id and r["system_id"] != system_id:
-            continue
-        if want and ds.normal_doer(r["doer"]) != want:
-            continue
-        if stage and r["stage"] != stage:
-            continue
-        if start and not start <= r["plan_date"] < start + timedelta(days=7 * max(1, weeks)):
-            continue
-        if late and not (r["actual_date"] is None and r["plan_date"] < today):
-            continue
-        out.append(_job_out(r, today))
+    out = [_job_out(r, today) for r in rows if not want or ds.normal_doer(r["doer"]) == want]
     return sorted(out, key=lambda j: (-j["delay_days"], j["system"], j["row_no"], j["stage"]))
 
 
@@ -1240,15 +1308,6 @@ def period(weeks: int, week: str | date | None, today: date) -> tuple[date, date
     return head, head - timedelta(days=7 * (weeks - 1)), head + timedelta(days=6)
 
 
-def _stage_pairs(dept_ids: list[str], system_id: str | None = None) -> list[tuple[str, ds.StageJob]]:
-    """(department id, stage-job) of these departments; StageJob.system holds the system id."""
-    rows = db.rows("SELECT * FROM warehouse.dept_stage_jobs WHERE department_id = ANY(%s)", (dept_ids,))
-    return [(r["department_id"], ds.StageJob(system=r["system_id"], row_no=r["row_no"], row_key=r["row_key"],
-                                             stage=r["stage"], doer=r["doer"], plan=r["plan_date"],
-                                             actual=r["actual_date"]))
-            for r in rows if not system_id or r["system_id"] == system_id]
-
-
 def period_scores(dept_ids: list[str], weeks: int = 1, week: str | date | None = None, today: date | None = None, *,
                   system_id: str | None = None, doer: str | None = None) -> dict:
     """Score of these departments (or one system, or one doer) over `weeks` weeks, pooled, with the score of each
@@ -1257,7 +1316,7 @@ def period_scores(dept_ids: list[str], weeks: int = 1, week: str | date | None =
     settings = get_settings()
     _, start, end = period(weeks, week, today)
     want = ds.normal_doer(doer) if doer else ""
-    every = [j for _, j in _stage_pairs(dept_ids, system_id) if not want or ds.normal_doer(j.doer) == want]
+    every = [j for _, j in _stage_pairs(dept_ids, start, end, today, system_id) if not want or ds.normal_doer(j.doer) == want]
     inside = [j for j in every if start <= j.plan <= end]
     names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
 
@@ -1290,7 +1349,7 @@ def by_system(weeks: int = 1, week: str | date | None = None, only: set[str] | N
     depts = {d["id"]: d["name"] for d in list_departments() if only is None or d["id"] in only}
     every = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
     look = to_check(every)
-    pairs = _stage_pairs(list(depts))
+    pairs = _stage_pairs(list(depts), start, end, today)
     by_id: dict[str, list[ds.StageJob]] = {}
     for _, j in pairs:
         by_id.setdefault(j.system, []).append(j)
@@ -1330,7 +1389,7 @@ def by_doer(weeks: int = 4, week: str | date | None = None, only: set[str] | Non
     head, start, end = period(weeks, week, today)
     depts = {d["id"]: d["name"] for d in list_departments() if only is None or d["id"] in only}
     names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
-    out = fms_weak.by_doer(_stage_pairs(list(depts)), start, end, today)
+    out = fms_weak.by_doer(_stage_pairs(list(depts), start, end, today), start, end, today)
 
     def system(row: dict | None) -> dict | None:
         return row and {**row, "system_id": row["system"], "system": names.get(row["system"], "")}
@@ -1354,7 +1413,7 @@ def weak_spots(weeks: int = 4, week: str | None = None, only: set[str] | None = 
     depts = [d for d in list_departments() if only is None or d["id"] in only]
     dept_names = {d["id"]: d["name"] for d in depts}
     systems = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
-    out = fms_weak.breakdown(_stage_pairs(list(dept_names)), start, end, today, min_jobs)
+    out = fms_weak.breakdown(_stage_pairs(list(dept_names), start, end, today), start, end, today, min_jobs)
 
     def named(row: dict) -> dict:
         row = {**row, "department_id": row["department"], "department": dept_names.get(row["department"], "")}

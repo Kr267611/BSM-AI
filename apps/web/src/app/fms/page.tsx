@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ExternalLink, RefreshCw, Upload, X } from "lucide-react";
@@ -15,9 +15,11 @@ import FmsReminders from "@/components/FmsReminders";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
+import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
 import { notFound, unreadNote } from "@/lib/fmsSetup";
 import { fmsTabs } from "@/lib/fmsTabs";
+import { useKept } from "@/lib/useKept";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
 type State = "juda" | "setup_baaki" | "sheet_nahi_khuli" | "layout_badla" | "sirf_link" | "band";
@@ -141,8 +143,8 @@ const filterCls = inputCls.replace("w-full", "w-auto");
 
 function SystemsTab() {
   const companyWide = mayRunCompanyWide(useMe());
-  const [data, setData] = useState<Panel | null>(null);
-  const [error, setError] = useState("");
+  const { data, error: notLoaded, load } = useKept<Panel>("/api/fms");
+  const [error, setError] = useState(""); // of something done here
   const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState("");
   const [open, setOpen] = useState<{ dept: Dept; system: System } | null>(null);
@@ -152,11 +154,6 @@ function SystemsTab() {
   const [pc, setPc] = useState("");
   const [state, setState] = useState<State | "">("");
   const [onlyDept, setOnlyDept] = useState("");
-
-  const load = useCallback(() => {
-    api<Panel>("/api/fms").then((d) => { setData(d); setError(""); }).catch((e) => setError(errText(e)));
-  }, []);
-  useEffect(load, [load]);
 
   const running = data?.autodetect.running ?? false;
   useEffect(() => {
@@ -198,6 +195,8 @@ function SystemsTab() {
     <div>
       {data && <MasterCard master={data.master} busy={busy} onSaved={load} act={act} />}
       {error && <div className="mb-4"><ErrorNote text={error} /></div>}
+      {!data ? <Waiting what="systems" error={notLoaded} retry={load} />
+        : notLoaded && <div className="mb-4"><ErrorNote text={`This is the last list. A new one did not come: ${notLoaded}`} /></div>}
 
       {data && data.summary.length > 0 && (
         <SummaryTable rows={data.summary} active={onlyDept} onPick={(d) => setOnlyDept(onlyDept === d ? "" : d)} />

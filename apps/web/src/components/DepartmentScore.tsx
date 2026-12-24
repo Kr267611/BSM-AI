@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ExternalLink, Link2, RefreshCw, Trash2, X } from "lucide-react";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
+import { Waiting } from "@/components/Waiting";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 import { closeNote } from "@/lib/followUp";
 import { foundNote, unreadNote } from "@/lib/fmsSetup";
+import { useKept } from "@/lib/useKept";
 import { jobsUrl, type JobQuery } from "@/lib/weakSpots";
 
 // ---- types (as the API sends them) ------------------------------------------------
@@ -136,8 +138,8 @@ function ScoreBlock({ s }: { s: Score }) {
 /** The Score tab of the FMS panel: weekly MIS score per department, doer and system (was the Departments page). */
 export default function DepartmentScore() {
   const [week, setWeek] = useState("");
-  const [data, setData] = useState<Overview | null>(null);
-  const [error, setError] = useState("");
+  const { data, error: notLoaded, load } = useKept<Overview>(`/api/departments${week ? `?week=${week}` : ""}`);
+  const [error, setError] = useState(""); // of something done here
   const [open, setOpen] = useState<string | null>(null);
   const [jobs, setJobs] = useState<JobFilter | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,16 +147,9 @@ export default function DepartmentScore() {
   const me = useMe();
   const companyWide = can(me, "fms", "edit") && seesAllDepartments(me);
 
-  const load = useCallback(() => {
-    api<Overview>(`/api/departments${week ? `?week=${week}` : ""}`)
-      .then((d) => { setData(d); setError(""); })
-      .catch((e) => setError(errText(e)));
-  }, [week]);
-
-  useEffect(load, [load]);
-
   async function refresh() {
     setBusy(true);
+    setError("");
     try {
       await post("/api/departments/refresh");
       load();
@@ -167,6 +162,7 @@ export default function DepartmentScore() {
 
   async function addDept() {
     if (!newName.trim()) return;
+    setError("");
     try {
       await post("/api/departments", { name: newName.trim() });
       setNewName("");
@@ -204,12 +200,14 @@ export default function DepartmentScore() {
         <p className="max-w-2xl text-[14px] text-ink-2">Each department&apos;s weekly MIS score from its FMS sheets, using the company formula: −(Pending + Late ÷ 2) ÷ Planned × 100. 0 means every job was on time; the more negative, the worse.</p>
         {actions}
       </div>
-      {error && <ErrorNote text={error} />}
+      {error && <div className="mb-4"><ErrorNote text={error} /></div>}
+      {!data ? !open && <Waiting what="departments" error={notLoaded} retry={load} />
+        : notLoaded && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${notLoaded}`} /></div>}
       {data && shownWeek === data.current_week && (
         <p className="mb-4 text-[13.5px] text-attn">This week is still in progress. The numbers will keep changing.</p>
       )}
       {open ? (
-        <DepartmentView id={open} week={shownWeek} onBack={() => { setOpen(null); load(); }} onJobs={setJobs} onError={setError} />
+        <DepartmentView id={open} week={shownWeek} onBack={() => { setOpen(null); setError(""); load(); }} onJobs={setJobs} onError={setError} />
       ) : (
         data && (
           <>
@@ -299,18 +297,19 @@ function Summary({ data, lastFull, onOpen }: { data: Overview; lastFull: string;
 function DepartmentView({ id, week, onBack, onJobs, onError }: {
   id: string; week: string; onBack: () => void; onJobs: (f: JobFilter) => void; onError: (t: string) => void;
 }) {
-  const [d, setD] = useState<Detail | null>(null);
+  const { data: d, error, load } = useKept<Detail>(`/api/departments/${id}${week ? `?week=${week}` : ""}`);
   const [adding, setAdding] = useState(false);
   const me = useMe();
   const edit = can(me, "fms", "edit");
 
-  const load = useCallback(() => {
-    api<Detail>(`/api/departments/${id}${week ? `?week=${week}` : ""}`).then(setD).catch((e) => onError(errText(e)));
-  }, [id, week, onError]);
-
-  useEffect(load, [load]);
-
-  if (!d) return null;
+  if (!d) {
+    return (
+      <div className="space-y-4">
+        <button className={btnGhost} onClick={onBack}>All departments</button>
+        <Waiting what="this department" error={error} retry={load} />
+      </div>
+    );
+  }
 
   async function rename() {
     const name = window.prompt("New name for the department", d!.name);
@@ -330,6 +329,7 @@ function DepartmentView({ id, week, onBack, onJobs, onError }: {
 
   return (
     <div>
+      {error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
       <button className="mb-4 inline-flex items-center gap-1 text-[14px] text-ink-2 hover:text-ink" onClick={onBack}>
         <ArrowLeft size={15} /> All departments
       </button>
@@ -619,6 +619,7 @@ export function JobsPanel({ filter, onClose }: { filter: JobFilter; onClose: () 
           <button aria-label="Close" onClick={onClose} className="text-ink-3 hover:text-ink"><X size={18} /></button>
         </div>
         {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+        {!rows && !error && <div className="mt-3"><Waiting what="jobs" /></div>}
         {rows && <p className="mt-1 text-[13.5px] text-ink-3">{rows.length} jobs. Most overdue first.</p>}
         <ul className="mt-3 space-y-2">
           {rows?.map((j, i) => (

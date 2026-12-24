@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ErrorNote, Section, inputCls } from "@/components/Page";
-import { GradeChip, JobsPanel, day, errText, pct, type JobFilter } from "@/components/DepartmentScore";
+import { GradeChip, JobsPanel, day, pct, type JobFilter } from "@/components/DepartmentScore";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { DepartmentSelect, Glance, SideTable, type SideLine, type Sort } from "@/components/SideTable";
-import { api, timeAgo } from "@/lib/api";
+import { Waiting } from "@/components/Waiting";
+import { timeAgo } from "@/lib/api";
 import { days, sortRows } from "@/lib/bySystem";
+import { useKept } from "@/lib/useKept";
 
 // ---- types (as GET /api/fms/by-system sends them) ---------------------------------------
 
@@ -25,17 +27,10 @@ const SHOWN = 10;
 /** The System-wise tab of the FMS panel: every connected system side by side, and those without numbers. */
 export default function BySystem() {
   const [weeks, setWeeks] = useState<number>(1);
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState("");
+  const { data, fresh, error, load } = useKept<Data>(`/api/fms/by-system?weeks=${weeks}`);
   const [dept, setDept] = useState("");
   const [sort, setSort] = useState<Sort>({ key: "score_pct", down: false });
   const [jobs, setJobs] = useState<JobFilter | null>(null);
-
-  useEffect(() => {
-    api<Data>(`/api/fms/by-system?weeks=${weeks}`)
-      .then((d) => { setData(d); setError(""); })
-      .catch((e) => setError(errText(e)));
-  }, [weeks]);
 
   const mine = <T extends Named>(rows: T[]) => rows.filter((r) => !dept || r.department_id === dept);
   const rows = data ? sortRows(mine(data.systems), sort.key, sort.down) : [];
@@ -44,10 +39,10 @@ export default function BySystem() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <PeriodPicker weeks={weeks} onChange={setWeeks} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} />
+        <PeriodPicker weeks={weeks} onChange={setWeeks} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} updating={!fresh && !error} />
         {data && <DepartmentSelect departments={data.departments} value={dept} onChange={setDept} className={inputCls.replace("w-full", "w-auto")} />}
       </div>
-      {error && <ErrorNote text={error} />}
+      {!data ? <Waiting what="systems" error={error} retry={load} /> : error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
       {data && total && (
         <>
           {rows.length > 0 ? (

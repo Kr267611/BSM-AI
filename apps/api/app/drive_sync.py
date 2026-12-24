@@ -240,7 +240,7 @@ async def sync_sheet(cfg: dict) -> dict:
     try:
         fmt = await mcp_hub.call(SERVER, "sheet_read", args)
         raw = await mcp_hub.call(SERVER, "sheet_read", {**args, "raw": True})
-        columns, rows = build_table(fmt, raw)
+        columns, rows = await asyncio.to_thread(build_table, fmt, raw)
         comment = f"Google Sheet '{fmt['spreadsheet']}' / tab '{fmt['tab']}' (synced from Drive)"
         await asyncio.to_thread(_write_table, table, columns, rows, comment)
         status = {"spreadsheet": fmt["spreadsheet"], "spreadsheet_id": cfg["spreadsheet_id"], "tab": fmt["tab"],

@@ -320,6 +320,11 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
+- **Speed** (`docs/superpowers/specs/2026-12-24-fms-faster-design.md`): only waiting for Google happens on the server's main
+  line; cells to jobs, saving and scoring run in worker threads (`_save_read`, `recompute`), so requests are answered
+  meanwhile. New slow work belongs there too. An unchanged sheet is not written again, and a page loads only its period's
+  jobs and the open old ones (`_stage_pairs`). In the website `lib/useKept.ts` shows a tab's last answer while a new one
+  is on its way, `components/Waiting.tsx` a placeholder until the first.
 - **Finding the stages** (`departments.propose` for the system list, `preview` for the form): BSM AI reads the top 40
   rows of every tab in batches of 25 (`HEADS`), ranks the tabs with stage blocks (`stage_tabs`: copies last, tabs with
   real Plan dates first, then the name "FMS") and reads only the best one in full. A tab with numbers under "Planned" is

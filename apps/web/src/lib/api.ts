@@ -1,5 +1,6 @@
 import type { PanelTab } from "./panel";
 import { desktopApi } from "./desktop";
+import { forget } from "./kept";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -13,7 +14,10 @@ export function getToken(): string {
 
 export function setToken(token: string) {
   if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+  else {
+    localStorage.removeItem(TOKEN_KEY);
+    forget();
+  }
   desktopApi()?.save_token(token); // the desktop app keeps the login (encrypted) for its next start
 }
 
@@ -86,7 +90,10 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
     try {
       const body = await res.json();
       detail = body.detail ?? detail;
-      if (body.code === "no_access") window.dispatchEvent(new Event(NO_ACCESS_EVENT));
+      if (body.code === "no_access") {
+        forget(); // nor what pages showed before
+        window.dispatchEvent(new Event(NO_ACCESS_EVENT));
+      }
     } catch {}
     throw new Error(String(detail));
   }

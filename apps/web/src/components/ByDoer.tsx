@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ErrorNote, Section, inputCls } from "@/components/Page";
-import { GradeChip, JobsPanel, day, errText, pct, type JobFilter } from "@/components/DepartmentScore";
+import { GradeChip, JobsPanel, day, pct, type JobFilter } from "@/components/DepartmentScore";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { DepartmentSelect, Glance, SideTable, type SideLine, type SideRow, type Sort } from "@/components/SideTable";
-import { api } from "@/lib/api";
+import { Waiting } from "@/components/Waiting";
 import { sortRows } from "@/lib/bySystem";
+import { useKept } from "@/lib/useKept";
 
 // ---- types (as GET /api/fms/by-doer sends them) -----------------------------------------
 
@@ -26,19 +27,12 @@ const idOf = (r: Doer) => `${r.department_id}|${r.doer}`;
 /** The Doer-wise tab of the FMS panel: every doer in one list, best score first. */
 export default function ByDoer() {
   const [weeks, setWeeks] = useState<number>(4);
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState("");
+  const { data, fresh, error, load } = useKept<Data>(`/api/fms/by-doer?weeks=${weeks}`);
   const [dept, setDept] = useState("");
   const [find, setFind] = useState("");
   const [sort, setSort] = useState<Sort>({ key: "score_pct", down: true });
   const [open, setOpen] = useState<string[]>([]); // doers whose systems are shown
   const [jobs, setJobs] = useState<JobFilter | null>(null);
-
-  useEffect(() => {
-    api<Data>(`/api/fms/by-doer?weeks=${weeks}`)
-      .then((d) => { setData(d); setError(""); })
-      .catch((e) => setError(errText(e)));
-  }, [weeks]);
 
   const want = find.trim().toLowerCase();
   const inDept = (rows: Doer[]) => rows.filter((r) => !dept || r.department_id === dept);
@@ -52,7 +46,7 @@ export default function ByDoer() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <PeriodPicker weeks={weeks} onChange={setWeeks} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} />
+        <PeriodPicker weeks={weeks} onChange={setWeeks} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} updating={!fresh && !error} />
         {data && (
           <div className="flex flex-wrap gap-2">
             <input className={small} type="search" placeholder="Search doer" aria-label="Search doer" value={find} onChange={(e) => setFind(e.target.value)} />
@@ -60,7 +54,7 @@ export default function ByDoer() {
           </div>
         )}
       </div>
-      {error && <ErrorNote text={error} />}
+      {!data ? <Waiting what="doers" error={error} retry={load} /> : error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
       {data && range && (
         <>
           {all.length > 0 && <Glance items={ends(all, data.min_jobs, setJobs, range)} />}

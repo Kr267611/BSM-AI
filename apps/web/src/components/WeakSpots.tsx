@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ErrorNote, Section, inputCls } from "@/components/Page";
-import { GradeChip, JobsPanel, day, errText, pct, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
+import { GradeChip, JobsPanel, day, pct, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
 import { PeriodPicker } from "@/components/PeriodPicker";
-import { api } from "@/lib/api";
+import { Waiting } from "@/components/Waiting";
+import { useKept } from "@/lib/useKept";
 
 // ---- types (as GET /api/fms/weak-spots sends them) --------------------------------------
 
@@ -27,16 +28,9 @@ const link = "tabular-nums hover:underline";
 /** The Weak spots tab of the FMS panel: the weakest systems, stages and doers over 1, 4 or 8 weeks. */
 export default function WeakSpots() {
   const [weeks, setWeeks] = useState<number>(4);
-  const [data, setData] = useState<WeakData | null>(null);
-  const [error, setError] = useState("");
+  const { data, fresh, error, load } = useKept<WeakData>(`/api/fms/weak-spots?weeks=${weeks}`);
   const [jobs, setJobs] = useState<JobFilter | null>(null);
   const [dept, setDept] = useState("");
-
-  useEffect(() => {
-    api<WeakData>(`/api/fms/weak-spots?weeks=${weeks}`)
-      .then((d) => { setData(d); setError(""); })
-      .catch((e) => setError(errText(e)));
-  }, [weeks]);
 
   const period = data ? `${day(data.start)} – ${day(data.end)}` : "";
   const range = data ? { week: data.start, weeks: data.weeks } : {};
@@ -48,9 +42,9 @@ export default function WeakSpots() {
           Where FMS work falls behind: the systems, stages and doers with the lowest score, lowest first. Same formula as
           the Score tab, with every job in the period counted together.
         </p>
-        <PeriodPicker weeks={weeks} onChange={setWeeks} range={period} />
+        <PeriodPicker weeks={weeks} onChange={setWeeks} range={period} updating={!fresh && !error} />
       </div>
-      {error && <ErrorNote text={error} />}
+      {!data ? <Waiting what="weak spots" error={error} retry={load} /> : error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
       {data && (
         data.systems.length === 0 ? (
           <p className="text-[14px] text-ink-2">No FMS jobs were planned in this period{data.departments.length === 0 ? " in your departments" : ""}.

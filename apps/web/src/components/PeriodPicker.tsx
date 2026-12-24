@@ -1,7 +1,9 @@
 import { PERIODS, periodName } from "@/lib/weakSpots";
 
-/** Last week, 4 weeks or 8 weeks, with the days it covers. */
-export function PeriodPicker({ weeks, onChange, range }: { weeks: number; onChange: (weeks: number) => void; range: string }) {
+/** Last week, 4 weeks or 8 weeks, with the days it covers. `updating`: the numbers shown are the last ones, new ones are coming. */
+export function PeriodPicker({ weeks, onChange, range, updating }: {
+  weeks: number; onChange: (weeks: number) => void; range: string; updating?: boolean;
+}) {
   return (
     <div className="flex items-center gap-2">
       <div role="radiogroup" aria-label="Period" className="flex rounded-lg border border-line-strong bg-surface p-0.5">
@@ -12,7 +14,7 @@ export function PeriodPicker({ weeks, onChange, range }: { weeks: number; onChan
           </button>
         ))}
       </div>
-      {range && <span className="text-[13px] tabular-nums text-ink-3">{range}</span>}
+      {range && <span className="text-[13px] tabular-nums text-ink-3">{range}{updating && ", updating…"}</span>}
     </div>
   );
 }
