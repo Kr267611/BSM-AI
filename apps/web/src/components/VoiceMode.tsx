@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Keyboard, X } from "lucide-react";
+import { MicOff, X } from "lucide-react";
 import { speakAudio, transcribeAudio, voiceConfig, type VoiceService } from "@/lib/api";
 import { pendingApproval, type Turn } from "@/lib/turns";
 import { approvalLine, Interrupt, isEcho, languageOf, problemLine, spokenPart, waitingLine } from "@/lib/voiceTalk";
@@ -64,9 +64,9 @@ export function VoiceMode({
 }: {
   ask: (text: string, onTurn: (turn: Turn) => void) => Promise<Turn | null>;
   onClose: () => void;
-  /** One line at the bottom of the small voice panel, in place of the whole screen: the chat above shows the answer. */
+  /** One line in the small voice panel, in place of the whole screen: the chat above shows the answer. */
   strip?: boolean;
-  onType?: () => void;
+  onType?: () => void; // stop listening, the panel stays open for typing
 }) {
   const [phase, setPhase] = useState<Phase>("starting");
   const [level, setLevel] = useState(0);
@@ -443,7 +443,7 @@ export function VoiceMode({
 
   if (strip)
     return (
-      <div role="group" aria-label="Voice mode" className="border-t border-line bg-surface px-4 py-3">
+      <div role="group" aria-label="Voice mode" className="border-t border-line bg-surface px-4 py-2.5">
         {error && <p className="mb-2 text-[13px] text-bad">{error}</p>}
         <div className="flex items-center gap-3">
           <button
@@ -457,11 +457,11 @@ export function VoiceMode({
           </p>
           <button
             onClick={onType}
-            aria-label="Type instead"
-            title="Type instead"
+            aria-label="Stop listening"
+            title="Stop listening; you can still type"
             className="grid size-10 flex-none place-items-center rounded-lg text-ink-2 hover:bg-line hover:text-ink"
           >
-            <Keyboard size={18} />
+            <MicOff size={18} />
           </button>
         </div>
       </div>

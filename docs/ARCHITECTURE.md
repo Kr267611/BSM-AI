@@ -370,7 +370,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | Page | What it is |
 |---|---|
 | `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode. Voice mode (`VoiceMode.tsx`) sends `voice: true`, reads only the part of the answer above the `---` line and can be interrupted by talking; its rules are in `lib/voiceTalk.ts` |
-| every page, `/talk` | The small voice panel (`components/Talk.tsx`, rules in `lib/talk.ts`): Ctrl+M or the round button opens the same `Chat` in the corner (`corner`), with voice mode as one line (`strip`). Only one voice mode listens at a time. `/talk` is that panel alone, for the Windows app's small window, which calls `window.bsmTalk.open()` / `.close()` |
+| every page, `/talk` | The small voice panel (`components/Talk.tsx`, rules in `lib/talk.ts`): Ctrl+M or the round button opens the same `Chat` in the corner (`corner`), with voice mode as one line (`strip`) above the question box; typing ends the listening. Only one voice mode listens at a time. `/talk` is that panel alone, for the Windows app's small window, which calls `window.bsmTalk.open()` / `.close()` |
 | `/login` | Sign in with Google (and the setup password while no admin is set) |
 | `/access` | Admin: the people who may use BSM AI and what each one may open |
 | `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome, PC and phone devices |

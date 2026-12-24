@@ -40,6 +40,12 @@ function useEscape(active: boolean, box: React.RefObject<HTMLElement | null>, vo
   }, [active, box, voice, close]);
 }
 
+/** On a PC the text box, so that typing works at once; on a phone the panel, or the keyboard would cover half of it. */
+function focusIn(box: HTMLElement | null) {
+  const text = matchMedia("(pointer: fine)").matches ? box?.querySelector("textarea") : null;
+  (text ?? box)?.focus();
+}
+
 /** On every page: Ctrl+M or the round button opens a small chat in the corner that listens at once. */
 export function TalkPanel() {
   const pathname = usePathname();
@@ -74,7 +80,7 @@ export function TalkPanel() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [allowed, isOpen, show, hide]);
   useEffect(() => {
-    if (isOpen) box.current?.focus();
+    if (isOpen) focusIn(box.current);
   }, [isOpen]);
   useEscape(allowed && isOpen, box, talk.voice, hide);
 
@@ -146,10 +152,14 @@ export function TalkWindow() {
     };
   }, [open, close]);
   useEscape(isOpen, box, true, hide);
+  const ready = Boolean(me) || failed;
+  useEffect(() => {
+    if (isOpen && ready) focusIn(box.current);
+  }, [isOpen, ready]);
 
   if (me && !can(me, "chat"))
     return <p className="p-6 text-[15px] text-ink-2">Your account has no access to the chat. Ask your admin to turn it on.</p>;
-  if (!me && !failed) return null;
+  if (!ready) return null;
   return (
     <div ref={box} className="h-full">
       <Chat key={talk.chat} bot={DEFAULT_BOT} corner={{ voice: isOpen && talk.voice, onVoice: talk.setVoice, onClose: hide }} />

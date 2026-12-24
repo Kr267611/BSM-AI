@@ -68,7 +68,7 @@ type StoredMessage = { id: string; role: "user" | "assistant"; content: string; 
 type Corner = { voice: boolean; onVoice: (on: boolean) => void; onClose: () => void };
 
 /** The chat page; with `bot`, a chat with that one bot inside another page (Ask FMS): the URL stays as it is.
- * With `corner` too it is the small voice panel: no page around it, and the voice line in place of the question box. */
+ * With `corner` too it is the small voice panel: no page around it, and the voice line above the question box. */
 export function Chat({ bot: fixedBot, corner }: { bot?: string; corner?: Corner } = {}) {
   const params = useSearchParams();
   const router = useRouter();
@@ -436,15 +436,24 @@ export function Chat({ bot: fixedBot, corner }: { bot?: string; corner?: Corner 
           )}
         </>
       )}
-      {corner &&
-        (corner.voice ? (
-          <VoiceMode strip ask={send} onClose={corner.onClose} onType={() => corner.onVoice(false)} />
-        ) : (
+      {/* Speak and the answer is spoken; type and it is written: the first letter ends the listening. */}
+      {corner && (
+        <>
+          {corner.voice && <VoiceMode strip ask={send} onClose={corner.onClose} onType={() => corner.onVoice(false)} />}
           <Composer
             value={input}
-            onChange={setInput}
-            onSend={() => send(input)}
-            onStop={() => abort.current?.abort()}
+            onChange={(v) => {
+              setInput(v);
+              if (v.trim()) corner.onVoice(false);
+            }}
+            onSend={() => {
+              corner.onVoice(false);
+              void send(input);
+            }}
+            onStop={() => {
+              corner.onVoice(false);
+              abort.current?.abort();
+            }}
             running={running}
             files={toAdd}
             attach={attach}
@@ -452,8 +461,10 @@ export function Chat({ bot: fixedBot, corner }: { bot?: string; corner?: Corner 
             mode={mode}
             onVoice={() => corner.onVoice(true)}
             small
+            listening={corner.voice}
           />
-        ))}
+        </>
+      )}
     </div>
   );
 }
@@ -541,7 +552,7 @@ function CornerGreeting() {
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-6 text-center">
       <p className="font-serif text-[22px] leading-tight font-medium text-ink">What do you want to know?</p>
       <p className="text-[14px] leading-relaxed text-ink-2">
-        Just say it, in Hindi or English.
+        Say it or type it, in Hindi or English.
         {fms && <> For one FMS, say its name: “Who is weak in the dispatch FMS?”</>}
       </p>
     </div>
@@ -798,6 +809,7 @@ function Composer(props: {
   onVoice: () => void;
   centered?: boolean;
   small?: boolean; // in the voice panel
+  listening?: boolean; // the voice line above has the microphone: no microphone buttons here
   starters?: ReactNode;
 }) {
   const id = useId(); // the voice panel can be open beside the chat page's own box
@@ -879,22 +891,24 @@ function Composer(props: {
               props.onSend();
             }
           }}
-          placeholder={files.items.length ? "Ask about the file…" : props.attach.sheets.length ? "Ask about the attached sheets…" : "Ask anything…"}
+          placeholder={files.items.length ? "Ask about the file…" : props.attach.sheets.length ? "Ask about the attached sheets…" : props.listening ? "Or type here…" : "Ask anything…"}
           className={`max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] outline-none placeholder:text-ink-3 md:text-[15px] ${props.centered ? "md:min-h-[64px]" : ""}`}
         />
-        <MicButton
-          disabled={props.running}
-          onError={setVoiceError}
-          onText={(text) => {
-            props.onChange(props.value.trim() ? `${props.value.trimEnd()} ${text}` : text);
-            ref.current?.focus();
-          }}
-        />
+        {!props.listening && (
+          <MicButton
+            disabled={props.running}
+            onError={setVoiceError}
+            onText={(text) => {
+              props.onChange(props.value.trim() ? `${props.value.trimEnd()} ${text}` : text);
+              ref.current?.focus();
+            }}
+          />
+        )}
         {props.running ? (
           <button onClick={props.onStop} aria-label="Stop" className="grid size-10 place-items-center rounded-xl bg-ink text-paper hover:bg-ink-2">
             <Square size={14} fill="currentColor" />
           </button>
-        ) : !props.value.trim() && files.items.length === 0 ? (
+        ) : !props.value.trim() && files.items.length === 0 && !props.listening ? (
           // Empty box: the send button becomes "voice mode" (talk with the AI), like Claude and ChatGPT.
           <button
             onClick={props.onVoice}
@@ -907,7 +921,7 @@ function Composer(props: {
         ) : (
           <button
             onClick={props.onSend}
-            disabled={files.hold}
+            disabled={files.hold || (!props.value.trim() && files.items.length === 0)}
             aria-label="Send"
             className="grid size-10 place-items-center rounded-xl bg-accent text-white transition duration-200 hover:bg-accent-deep active:scale-90 disabled:scale-90 disabled:bg-line-strong disabled:shadow-none"
           >

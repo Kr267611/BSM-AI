@@ -14,7 +14,8 @@ asked, for example who is weak in one particular FMS. Approved in chat. Details 
 
 1. **On the website, on every page:** Ctrl+M (or the round button in the corner; there is no Ctrl+M on a phone) opens a
    small panel and listens at once. The answer starts with 2-3 spoken sentences; the list is in the panel. Then it
-   listens again. The keyboard button switches to typing. Esc, Ctrl+M or the cross closes it and lets go of the
+   listens again. A text box is always there too, and has the cursor on a PC: the first typed
+   letter ends the listening, and a typed question gets a written answer. Esc, Ctrl+M or the cross closes it and lets go of the
    microphone.
 2. **In the Windows app, from any program:** Ctrl+M opens the same panel as a small window in the corner of the screen,
    above other windows. Ctrl+M belongs to BSM AI while the app runs (in PowerPoint and Word it would do something else),
