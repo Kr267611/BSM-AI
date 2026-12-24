@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Newsreader, Schibsted_Grotesk } from "next/font/google";
+import { Suspense } from "react";
 import "./globals.css";
 import { AccessGate } from "@/components/AccessGate";
 import { Sidebar } from "@/components/Sidebar";
+import { TalkPanel } from "@/components/Talk";
 
 const schibsted = Schibsted_Grotesk({
   subsets: ["latin"],
@@ -41,6 +43,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             <AccessGate>{children}</AccessGate>
           </main>
         </div>
+        <Suspense>
+          <TalkPanel />
+        </Suspense>
       </body>
     </html>
   );

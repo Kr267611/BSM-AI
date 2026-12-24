@@ -190,3 +190,15 @@ def test_bot_does_not_promise_whatsapp_messages():
     store.execute("UPDATE bots SET instructions=%s WHERE id='fms'", (store.FMS_INSTRUCTIONS_2026_12_21,))
     store.init()
     assert store.get_bot("fms")["instructions"] == store.FMS_INSTRUCTIONS
+
+
+def test_weak_doers_of_one_system(fms):
+    out = fms_chat.fms_weak_spots({"system": "order", "weeks": 4, "min_jobs": 3})
+    assert (out["system"], out["department"], out["weeks"], out["min_jobs"]) == ("Order FMS", "Production", 4, 3)
+    assert [d["doer"] for d in out["weakest_doers"]] == ["CRM team"] and out["weakest_doers"][0]["planned"] == 3
+    assert out["too_few_jobs"] == [{"doer": "Store Team", "planned": 1}]
+    assert {"score", "stages", "late_now", "start", "end"} <= set(out)
+    assert fms_chat.fms_weak_spots({"system": "Order FMS", "weeks": 4})["weakest_doers"] == []  # default: 5 jobs
+    with pytest.raises(ToolInputError) as e:
+        fms_chat.fms_weak_spots({"system": "Spare FMS"})  # another department's
+    assert "Order FMS" in str(e.value) and "Spare" not in str(e.value)

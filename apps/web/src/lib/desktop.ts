@@ -7,6 +7,8 @@ export type DesktopApi = {
   save_token(token: string): Promise<void>;
   voice_state(on: boolean): Promise<void>;
   signed_out(): Promise<void>;
+  /** The small voice window was closed on its page: hide it. Windows app 0.1.3 and later. */
+  talk_closed?(): Promise<void>;
 };
 
 declare global {

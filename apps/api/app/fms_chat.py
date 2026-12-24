@@ -190,10 +190,13 @@ def fms_scores(args: dict) -> dict:
 WEAK_DESCRIPTION = (
     "The FMS panel's Weak spots for the departments this person may see, over 'weeks' full weeks (default 4): weakest "
     "systems (with their weakest stage and jobs late now), weakest doers in each system, weakest and best doers overall, "
-    "and per department its weakest and best doers. Doers with fewer than min_jobs planned jobs (default 5) are left out.")
+    "and per department its weakest and best doers. Doers with fewer than min_jobs planned jobs (default 5) are left out. "
+    "Asked who is weak in one system: give 'system'; then you get that system's doers, weakest first, its stages, and "
+    "apart from them the doers with too few jobs to judge.")
 WEAK_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "weeks": {**_WEEKS, "description": "How many full weeks (default 4)"}, "week": _WEEK,
     "department": {"type": "string", "description": "Only this department"},
+    "system": {**_SYSTEM, "description": "Only this system: its weak doers and stages"},
     "min_jobs": {"type": "integer", "minimum": 1, "description": "Least planned jobs for a doer to be listed (default 5)"}}}
 TOP = 10
 
@@ -202,14 +205,27 @@ def _best(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: (-r["score_pct"], -r["planned"]))
 
 
+def _weak_in(system: dict, dept: dict, weeks: int, week: str | None, min_jobs: int) -> dict:
+    """One system's doers, weakest first. Those with fewer than min_jobs are listed apart: one late job would make them "weak"."""
+    p = departments.period_scores([dept["id"]], weeks, week, system_id=system["id"])
+    return {"system": system["name"], "department": dept["name"], "weeks": weeks, "start": p["start"], "end": p["end"],
+            "min_jobs": min_jobs, "score": p["score"], "grade": p["grade"], "late_now": p["late_now"],
+            "weakest_doers": [d for d in p["doers"] if d["planned"] >= min_jobs],
+            "too_few_jobs": [{"doer": d["doer"], "planned": d["planned"]} for d in p["doers"] if d["planned"] < min_jobs],
+            "stages": p["stages"]}
+
+
 def fms_weak_spots(args: dict) -> dict:
     mine = _mine()
     if str(args.get("department") or "").strip():
         mine = [_pick(mine, str(args["department"]), "department")]
     weeks = _weeks({"weeks": args.get("weeks") or 4})
     try:
-        w = departments.weak_spots(weeks, _week(args), {d["id"] for d in mine},
-                                   min_jobs=max(1, int(args.get("min_jobs") or fms_weak.MIN_JOBS)))
+        min_jobs = max(1, int(args.get("min_jobs") or fms_weak.MIN_JOBS))
+        if str(args.get("system") or "").strip():
+            system = _system(args, mine)
+            return _weak_in(system, next(d for d in mine if d["id"] == system["department_id"]), weeks, _week(args), min_jobs)
+        w = departments.weak_spots(weeks, _week(args), {d["id"] for d in mine}, min_jobs=min_jobs)
     except ValueError as e:
         raise ToolInputError(str(e)) from e
     drop = ("department_id", "system_id")

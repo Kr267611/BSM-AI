@@ -342,7 +342,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Ask FMS** (`?tab=ask`, people with Chat too): the FMS Bot's chat inside the panel (`<Chat bot="fms" />`, the URL
   does not change). Its tools (`fms_chat.py`, in `tools.FMS_TOOLS`) give the panel's own numbers for the person's
   departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, or the jobs),
-  `fms_weak_spots` (weakest and best doers department-wise), `fms_scoring` (formula, settings, a system's skill),
+  `fms_weak_spots` (weakest and best doers department-wise, or the weak doers of one `system`), `fms_scoring` (formula, settings, a system's skill),
   `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending: the list of tabs with headings, rows,
   search, and exact totals per value; it adds up on the server, not in the model), `fms_sheet_rows` (live cells with
   their formulas, of any tab) and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
@@ -370,6 +370,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 | Page | What it is |
 |---|---|
 | `/` | Chat (`components/Chat.tsx`): model picker, bots, attach sheets, voice, steps (`RunTrace`), approval cards (`ApprovalCard`). `?bot=fms` opens the FMS Bot; `?panel=1` is the Chrome side-panel mode. Voice mode (`VoiceMode.tsx`) sends `voice: true`, reads only the part of the answer above the `---` line and can be interrupted by talking; its rules are in `lib/voiceTalk.ts` |
+| every page, `/talk` | The small voice panel (`components/Talk.tsx`, rules in `lib/talk.ts`): Ctrl+M or the round button opens the same `Chat` in the corner (`corner`), with voice mode as one line (`strip`). Only one voice mode listens at a time. `/talk` is that panel alone, for the Windows app's small window, which calls `window.bsmTalk.open()` / `.close()` |
 | `/login` | Sign in with Google (and the setup password while no admin is set) |
 | `/access` | Admin: the people who may use BSM AI and what each one may open |
 | `/plugins` | "Connectors": switch plugins, Google Drive and synced sheets, MCP servers, Chrome, PC and phone devices |
@@ -493,7 +494,9 @@ Nothing connects *to* the device, so no ports are opened.
   with Windows DPAPI in `%APPDATA%\BSM AI`. The page talks to the app through `window.pywebview.api`
   (`src/lib/desktop.ts`): token saved for the next start, voice mode pauses the offline Vosk "Hey BSM"
   listener, a 401 shows the app's own start page (Google refuses sign-in inside an embedded window).
-  Esc twice stops screen control; a yellow click-through border shows while it acts. Release: same version in
+  Ctrl+M (`hotkeys.TalkKey`, registered with Windows so no other program gets it; a tray switch) opens the page `/talk`
+  as a small window in the corner; hidden, it must not keep the microphone, so it is removed when its page does not
+  confirm that it closed. Only one of the two windows listens: opening either voice mode ends the other. Esc twice stops screen control; a yellow click-through border shows while it acts. Release: same version in
   `main.py` and `pc_link.DESKTOP_VERSION` (served at `GET /api/desktop/version`), then tag `desktop-v<version>`.
   The release carries `BSM-AI-Setup.exe` and its `.sha256`. From 0.1.2 the app updates itself (`updater.py`): it
   checks at start and every 6 hours, downloads only from this repository's release for that exact version, checks

@@ -1,7 +1,7 @@
 # BSM AI for Windows
 
 BSM AI's own app: the website in its own window, your PC connected to BSM AI, talk by saying **"Hey BSM"** or pressing
-**Ctrl+Shift+Space**, and quick commands like "open Notepad" or "open the April sales file".
+**Ctrl+Shift+Space**, a small voice window from any program with **Ctrl+M**, and quick commands like "open Notepad" or "open the April sales file".
 
 ## For staff
 
@@ -12,10 +12,12 @@ BSM AI's own app: the website in its own window, your PC connected to BSM AI, ta
    click **Yes, connect**. Go back to the app and the chat opens. No key to copy.
 4. Say **"Hey BSM"** (or press Ctrl+Shift+Space), then ask your question.
    "Hey BSM" is recognised on the PC itself: nothing goes over the internet until you say it.
+   **Ctrl+M** in any program opens a small voice window in the corner instead; Ctrl+M or Esc closes it. While the app
+   runs, other programs do not get Ctrl+M (Word, PowerPoint); switch it off in the tray menu if you need it there.
 5. While BSM AI uses the screen, a **yellow border** shows around it. To stop it, press **Esc twice** or move the mouse.
 6. Closing the window keeps the app running in the **tray** (next to the clock). Right-click the tray icon:
    - **Open BSM AI**, **Stop now**
-   - **Listen for "Hey BSM"** (on/off), **Start with Windows**
+   - **Listen for "Hey BSM"** (on/off), **Ctrl+M opens voice** (on/off), **Start with Windows**
    - **Remove this PC** (disconnect it from BSM AI), **Sign out**, **Quit**
 
 Without asking, the app can open an app (Notepad, Excel...) and find and open files in Desktop, Documents and Downloads.

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Keyboard, X } from "lucide-react";
 import { speakAudio, transcribeAudio, voiceConfig, type VoiceService } from "@/lib/api";
 import { pendingApproval, type Turn } from "@/lib/turns";
 import { approvalLine, Interrupt, isEcho, languageOf, problemLine, spokenPart, waitingLine } from "@/lib/voiceTalk";
@@ -39,6 +39,9 @@ type Take = { rec: MediaRecorder; chunks: Blob[]; type: string };
 /** The answer that was being read aloud when this recording began; cut = the recording stopped it. */
 type Over = { said: string; cut: boolean };
 
+/** Sent by a voice mode that opens: any other one on the page lets go, so two never listen to the same question. */
+const ONE_VOICE = "bsm:voice-mode";
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function drop(take: Take | null) {
@@ -56,9 +59,14 @@ function drop(take: Take | null) {
 export function VoiceMode({
   ask,
   onClose,
+  strip = false,
+  onType,
 }: {
   ask: (text: string, onTurn: (turn: Turn) => void) => Promise<Turn | null>;
   onClose: () => void;
+  /** One line at the bottom of the small voice panel, in place of the whole screen: the chat above shows the answer. */
+  strip?: boolean;
+  onType?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>("starting");
   const [level, setLevel] = useState(0);
@@ -90,6 +98,17 @@ export function VoiceMode({
     return () => {
       desktopApi()?.voice_state(false);
     };
+  }, []);
+
+  const giveWay = useRef(onClose);
+  useEffect(() => {
+    giveWay.current = strip && onType ? onType : onClose;
+  }, [strip, onType, onClose]);
+  useEffect(() => {
+    window.dispatchEvent(new Event(ONE_VOICE));
+    const onOther = () => giveWay.current();
+    window.addEventListener(ONE_VOICE, onOther);
+    return () => window.removeEventListener(ONE_VOICE, onOther);
   }, []);
 
   const go = useCallback((p: Phase) => {
@@ -396,10 +415,11 @@ export function VoiceMode({
   }, [go, stopSpeaking]);
 
   useEffect(() => {
+    if (strip) return; // the panel around it decides what Escape closes
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, strip]);
 
   function tapOrb() {
     const p = phaseRef.current;
@@ -416,6 +436,36 @@ export function VoiceMode({
         : "radial-gradient(circle at 35% 30%, #e9f1ec, #4f7d68 50%, #1f4a3a)",
     boxShadow: "0 0 70px rgba(31,74,58,0.28)",
   };
+
+  const scale = phase === "listening" ? 1 + Math.min(level * 6, 0.35) : 1;
+  const tapLabel = phase === "speaking" ? "Interrupt and speak" : phase === "listening" ? "Send what I said" : "Start listening";
+  const status = phase === "speaking" && tapOnly ? "Speaking… tap the circle to interrupt" : LABEL[phase];
+
+  if (strip)
+    return (
+      <div role="group" aria-label="Voice mode" className="border-t border-line bg-surface px-4 py-3">
+        {error && <p className="mb-2 text-[13px] text-bad">{error}</p>}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={tapOrb}
+            aria-label={tapLabel}
+            className={`size-12 flex-none rounded-full transition-transform duration-100 ${phase === "thinking" || phase === "transcribing" ? "animate-pulse" : ""}`}
+            style={{ background: orb.background, transform: `scale(${scale})` }}
+          />
+          <p aria-live="polite" className="min-w-0 flex-1 text-[14px] leading-snug text-ink-2">
+            {card ? "Waiting for you: use the buttons on the approval card above." : status}
+          </p>
+          <button
+            onClick={onType}
+            aria-label="Type instead"
+            title="Type instead"
+            className="grid size-10 flex-none place-items-center rounded-lg text-ink-2 hover:bg-line hover:text-ink"
+          >
+            <Keyboard size={18} />
+          </button>
+        </div>
+      </div>
+    );
 
   // The approval card is in the chat behind this screen: make room for it until the person has decided.
   if (card)
@@ -437,7 +487,6 @@ export function VoiceMode({
       document.body,
     );
 
-  const scale = phase === "listening" ? 1 + Math.min(level * 6, 0.35) : 1;
   // Portal to <body>: the chat column is its own stacking layer, so the sidebar would sit on top.
   return createPortal(
     <div
@@ -458,18 +507,12 @@ export function VoiceMode({
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-8">
         <button
           onClick={tapOrb}
-          aria-label={
-            phase === "speaking"
-              ? "Interrupt and speak"
-              : phase === "listening"
-                ? "Send what I said"
-                : "Start listening"
-          }
+          aria-label={tapLabel}
           className={`flex-none rounded-full transition-transform duration-100 ${reply ? "size-28 md:size-32" : "size-44 md:size-52"} ${phase === "thinking" || phase === "transcribing" ? "animate-pulse" : ""}`}
           style={{ ...orb, transform: `scale(${scale})` }}
         />
         <p aria-live="polite" className="text-center text-[16px] text-ink-2">
-          {phase === "speaking" && tapOnly ? "Speaking… tap the circle to interrupt" : LABEL[phase]}
+          {status}
         </p>
         {error && (
           <p className="max-w-[520px] text-center text-[14px] text-bad">

@@ -211,7 +211,7 @@ def bare_app(tmp_path):
     app.settings = app.store.settings()
     app.tray, app.window, app.watch = FakeTray(), None, None
     app.update_url = app.update_ready = None
-    app.visible = False
+    app.visible = app.talk_on = False
     app.quits = 0
     app.quit = lambda: setattr(app, "quits", app.quits + 1)
     app.auto = updater.AutoUpdate(current="0.1.1", latest=lambda: "0.1.2", fetch=lambda v: tmp_path / "setup.exe",

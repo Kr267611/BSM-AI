@@ -17,7 +17,7 @@ from . import access, auth, db, office_pc, store
 
 LIFE = 300
 MAX_OPEN = 5
-DESKTOP_VERSION = "0.1.2"
+DESKTOP_VERSION = "0.1.3"
 DESKTOP_URL = "https://github.com/Kr267611/BSM-AI/releases/latest/download/BSM-AI-Setup.exe"
 # The Android app. Its releases are never GitHub's "latest" (that stays the desktop installer), so name the exact tag.
 PHONE_VERSION = "0.2.0"

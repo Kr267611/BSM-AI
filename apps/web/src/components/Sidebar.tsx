@@ -373,7 +373,7 @@ export function Sidebar() {
   const hidden = useSyncExternalStore(subscribeCollapse, () => localStorage.getItem(COLLAPSE_KEY) === "1", () => false);
   const signIn = pathname === "/login" || pathname === "/link";
   const { me } = useAccess(!signIn);
-  if (signIn || extension) return null;
+  if (signIn || extension || pathname === "/talk") return null; // /talk: the Windows app's small voice window
 
   const allowed = (href: string) => canOpen(me, href);
   const rail = railItems(allowed);

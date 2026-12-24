@@ -183,7 +183,9 @@ def _bot_section(bot: dict) -> str:
 VOICE_NOTE = ("\n\n(Note from the BSM AI app: this was said in voice mode, and the start of your answer is read aloud. "
               "Begin with 2-3 short, natural spoken sentences that answer directly, the way a person talks: no table, list, "
               "heading or markdown there. If details help, add an empty line, then a line with only ---, and put them below "
-              "it; that part is shown on the screen and not read aloud. Answer in the language of the person's own words above, not of this note.)")
+              "it; that part is shown on the screen and not read aloud. Names (people, FMS systems, parties, files) may be "
+              "misheard or spelt differently: when exactly one known name clearly fits, use it and say it; otherwise ask which one, "
+              "naming the closest two or three, and never guess. Answer in the language of the person's own words above, not of this note.)")
 
 RESTORE_MESSAGES = 20
 

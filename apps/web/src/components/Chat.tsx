@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { can, useMe } from "@/lib/access";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import {
   ArrowUp,
@@ -22,6 +22,7 @@ import {
   SquarePen,
   ThumbsDown,
   ThumbsUp,
+  X,
 } from "lucide-react";
 import { api, del, post, streamChat, downloadFile, uploadChatFile, getUserName, API_URL, DEFAULT_BOT, NAME_CHANGED, type AgentEvent, type AgentFile, type AttachedSheet, type ChatFile, type ModelInfo, type ModelsResponse, type RunSummary } from "@/lib/api";
 import { useBots } from "@/lib/useBots";
@@ -63,8 +64,12 @@ function greeting(hour: number) {
 type Health = { demo_mode: boolean; auth_required: boolean };
 type StoredMessage = { id: string; role: "user" | "assistant"; content: string; meta: { steps?: AgentEvent[]; summary?: RunSummary; files?: ChatFile[]; stopped?: boolean } };
 
-/** The chat page; with `bot`, a chat with that one bot inside another page (Ask FMS): the URL stays as it is. */
-export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
+/** The chat as the small voice panel (components/Talk.tsx), which says whether it is talking or typing. */
+type Corner = { voice: boolean; onVoice: (on: boolean) => void; onClose: () => void };
+
+/** The chat page; with `bot`, a chat with that one bot inside another page (Ask FMS): the URL stays as it is.
+ * With `corner` too it is the small voice panel: no page around it, and the voice line in place of the question box. */
+export function Chat({ bot: fixedBot, corner }: { bot?: string; corner?: Corner } = {}) {
   const params = useSearchParams();
   const router = useRouter();
   const embedded = Boolean(fixedBot);
@@ -96,7 +101,8 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
   const [dropping, setDropping] = useState(false);
   const [offline, setOffline] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
-  useEffect(() => onDesktopVoice(() => setVoiceOpen(true)), []); // "Hey BSM" in the desktop app
+  const isCorner = Boolean(corner);
+  useEffect(() => (isCorner ? undefined : onDesktopVoice(() => setVoiceOpen(true))), [isCorner]); // "Hey BSM" in the desktop app
   const convId = useRef<string | null>(convParam);
   const ownConv = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -294,7 +300,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
 
   return (
     <div
-      className={`relative isolate flex flex-col ${embedded ? "h-[calc(100dvh-16rem)] min-h-[480px] overflow-hidden rounded-xl border border-line bg-paper" : "h-full"}`}
+      className={`relative isolate flex flex-col ${corner ? "h-full bg-paper" : embedded ? "h-[calc(100dvh-16rem)] min-h-[480px] overflow-hidden rounded-xl border border-line bg-paper" : "h-full"}`}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault(); // without this the browser opens the file in place of the chat
@@ -309,7 +315,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
       }}
     >
       {voiceOpen && <VoiceMode ask={send} onClose={() => setVoiceOpen(false)} />}
-      <header className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2.5 md:gap-4 md:px-6 md:py-3">
+      <header className={`flex items-center justify-between gap-2 border-b border-line bg-surface ${corner ? "py-1.5 pr-2 pl-4" : "px-3 py-2.5 md:gap-4 md:px-6 md:py-3"}`}>
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
           {!panel && !embedded && <MenuButton />}
           {bot && bot.id !== DEFAULT_BOT && (
@@ -318,7 +324,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
               {bot.name}
             </span>
           )}
-          <h1 className="truncate text-[15px] font-semibold">{empty ? "New chat" : turnTitle(turns[0])}</h1>
+          <h1 className="truncate text-[15px] font-semibold">{corner ? "Ask BSM AI" : empty ? "New chat" : turnTitle(turns[0])}</h1>
           {health?.demo_mode && (
             <span
               className="hidden flex-none rounded-full bg-attn-soft px-2.5 py-0.5 text-[12px] font-medium text-attn sm:inline"
@@ -329,7 +335,7 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
           )}
         </div>
         <div className="flex flex-none items-center gap-1 md:gap-2">
-          <ModelPicker models={models} value={model} onChange={pickModel} />
+          {!corner && <ModelPicker models={models} value={model} onChange={pickModel} />}
           {/* Leave this chat for a fresh one, like the pencil button in Claude and Gemini. */}
           {!empty && embedded && (
             <button
@@ -351,6 +357,16 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
               <SquarePen size={18} />
             </Link>
           )}
+          {corner && (
+            <button
+              onClick={corner.onClose}
+              aria-label="Close"
+              title="Close (Esc)"
+              className="grid size-9 place-items-center rounded-lg text-ink-2 hover:bg-line hover:text-ink"
+            >
+              <X size={18} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -362,7 +378,9 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
         </p>
       )}
 
-      {empty ? (
+      {empty && corner ? (
+        <CornerGreeting />
+      ) : empty ? (
         <div className="flex min-h-0 flex-1 flex-col items-center px-3 pb-3 md:justify-center md:px-6 md:pb-[12vh]">
           {/* Phones: greeting in the middle, input at the bottom (thumb reach). Desktop: both centred. */}
           <div className="flex flex-1 items-center md:flex-none">
@@ -395,13 +413,33 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
             }}
             className="scroll-thin min-h-0 flex-1 overflow-y-auto"
           >
-            <div className="mx-auto max-w-[860px] px-4 pt-5 pb-6 md:px-6 md:pt-8">
-              <div className="space-y-7">
+            <div className={`mx-auto max-w-[860px] px-4 pt-5 pb-6 ${corner ? "" : "md:px-6 md:pt-8"}`}>
+              <div className={corner ? "space-y-5" : "space-y-7"}>
                 {turns.map((t) => (t.role === "user" ? <UserBubble key={t.key} turn={t} /> : <AssistantTurn key={t.key} turn={t} question={questionFor(turns, t)} />))}
               </div>
             </div>
           </div>
 
+          {!corner && (
+            <Composer
+              value={input}
+              onChange={setInput}
+              onSend={() => send(input)}
+              onStop={() => abort.current?.abort()}
+              running={running}
+              files={toAdd}
+              attach={attach}
+              permission={permission}
+              mode={mode}
+              onVoice={() => setVoiceOpen(true)}
+            />
+          )}
+        </>
+      )}
+      {corner &&
+        (corner.voice ? (
+          <VoiceMode strip ask={send} onClose={corner.onClose} onType={() => corner.onVoice(false)} />
+        ) : (
           <Composer
             value={input}
             onChange={setInput}
@@ -412,10 +450,10 @@ export function Chat({ bot: fixedBot }: { bot?: string } = {}) {
             attach={attach}
             permission={permission}
             mode={mode}
-            onVoice={() => setVoiceOpen(true)}
+            onVoice={() => corner.onVoice(true)}
+            small
           />
-        </>
-      )}
+        ))}
     </div>
   );
 }
@@ -492,6 +530,20 @@ function BotStarters({ questions, onPick }: { questions: string[]; onPick: (q: s
           {q}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** The small voice panel before the first question. */
+function CornerGreeting() {
+  const fms = can(useMe(), "fms");
+  return (
+    <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-6 text-center">
+      <p className="font-serif text-[22px] leading-tight font-medium text-ink">What do you want to know?</p>
+      <p className="text-[14px] leading-relaxed text-ink-2">
+        Just say it, in Hindi or English.
+        {fms && <> For one FMS, say its name: “Who is weak in the dispatch FMS?”</>}
+      </p>
     </div>
   );
 }
@@ -745,8 +797,10 @@ function Composer(props: {
   mode: PermissionMode;
   onVoice: () => void;
   centered?: boolean;
+  small?: boolean; // in the voice panel
   starters?: ReactNode;
 }) {
+  const id = useId(); // the voice panel can be open beside the chat page's own box
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [voiceError, setVoiceError] = useState("");
@@ -770,7 +824,7 @@ function Composer(props: {
   }, [props.value]);
 
   return (
-    <div className={props.centered ? "flex flex-col" : "px-3 pt-2 pb-3 md:px-6 md:pb-5"}>
+    <div className={props.centered ? "flex flex-col" : `px-3 pt-2 pb-3 ${props.small ? "" : "md:px-6 md:pb-5"}`}>
       {/* Phones: starter questions sit above the box, near the thumb. Desktop: below it. */}
       {props.starters && <div className="md:hidden">{props.starters}</div>}
       {/* A 1px frame that turns into a slow-moving silk sheen while the box has focus. */}
@@ -804,11 +858,11 @@ function Composer(props: {
             ref.current?.focus();
           }}
         />
-        <label htmlFor="composer" className="sr-only">
+        <label htmlFor={id} className="sr-only">
           Ask a question
         </label>
         <textarea
-          id="composer"
+          id={id}
           ref={ref}
           rows={1}
           value={props.value}

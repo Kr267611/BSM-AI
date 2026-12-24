@@ -91,6 +91,7 @@ export function SheetPicker({
         onClick={toggle}
         aria-label={`${adds}${permission ? ", or change the permission mode" : ""}`}
         title={permission ? `${adds} · Permission mode: ${permission.mode === "auto" ? "Auto" : "Ask every time"}` : adds}
+        aria-haspopup="menu"
         aria-expanded={open}
         className={`relative grid size-10 place-items-center rounded-xl text-ink-2 transition hover:bg-line hover:text-ink ${open ? "bg-line text-ink" : ""}`}
       >

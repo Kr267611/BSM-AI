@@ -275,3 +275,10 @@ def test_voice_question_asks_for_a_spoken_answer(client, monkeypatch, spoken):
     assert orchestrator.VOICE_NOTE not in seen["system"]  # the system prompt stays the same, so Claude keeps its thinking
     saved = store.rows("SELECT content FROM messages WHERE role='user' ORDER BY created_at DESC LIMIT 1")
     assert saved[0]["content"] == "kitne PO pending hain?"
+
+
+def test_voice_note_says_that_names_may_be_misheard():
+    from app import orchestrator
+
+    note = orchestrator.VOICE_NOTE
+    assert "misheard" in note and "ask which one" in note and "never guess" in note

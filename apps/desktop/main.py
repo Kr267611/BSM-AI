@@ -36,7 +36,7 @@ import updater  # noqa: E402
 from updater import newer  # noqa: E402,F401  (main.newer, as before)
 from wake import WakeListener  # noqa: E402
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PC_SERVER = os.environ.get("BSM_PC_SERVER") or connector.DEFAULT_SERVER
 START_PAGE = HERE / "start.html"
@@ -47,9 +47,16 @@ NOT_HERE = "This can only be done from BSM AI's own page."
 log = logging.getLogger("bsm.app")
 
 
-def start_url(token: str, name: str, email: str) -> str:
+def start_url(token: str, name: str, email: str, page: str = "/") -> str:
     """The login page takes the token from the #fragment, which never reaches a server log."""
-    return f"{pairing.WEB_URL}/login#" + urlencode({"token": token, "name": name, "email": email, "next": "/"})
+    return f"{pairing.WEB_URL}/login#" + urlencode({"token": token, "name": name, "email": email, "next": page})
+
+
+def talk_place(screen) -> dict:
+    """The small voice window: the lower right corner of the screen, above the taskbar."""
+    width, height = 400, min(620, screen.height - 80)
+    return {"width": width, "height": height, "x": screen.x + screen.width - width - 16,
+            "y": screen.y + screen.height - height - 64}
 
 
 def set_autostart(on: bool, exe: str, reg=None) -> None:
@@ -73,13 +80,15 @@ class Bridge:
 
     def __init__(self, store, listener, show_start_page: Callable[[], None],
                  on_paired: Callable[[dict, str | None], None] | None = None,
-                 allowed: Callable[[], bool] = lambda: True, wake_on: Callable[[], bool] = lambda: True):
+                 allowed: Callable[[], bool] = lambda: True, wake_on: Callable[[], bool] = lambda: True,
+                 on_talk_closed: Callable[[], None] = lambda: None):
         self._store = store
         self._listener = listener
         self._show_start_page = show_start_page
         self._on_paired = on_paired
         self._allowed = allowed
         self._wake_on = wake_on
+        self._on_talk_closed = on_talk_closed
         self._pairing = threading.Lock()
 
     def save_token(self, token: str) -> None:
@@ -97,6 +106,11 @@ class Bridge:
             self._listener.pause()  # voice mode needs the microphone
         elif self._wake_on():
             self._listener.resume()
+
+    def talk_closed(self) -> None:
+        """The person closed the small voice window with its own button or Esc."""
+        if self._allowed():
+            self._on_talk_closed()
 
     def signed_out(self) -> None:
         if not self._allowed():
@@ -231,7 +245,11 @@ class App:
         self.border = None
         self.listener = WakeListener(self.voice, self.note)
         self.bridge = Bridge(self.store, self.listener, self.show_start_page, on_paired=self.paired,
-                             allowed=self.own_page, wake_on=lambda: self.wake_on)
+                             allowed=self.own_page, wake_on=self.may_wake)
+        self.talk = None  # the small voice window (Ctrl+M): made at the first press, then only hidden
+        self.talk_on = False
+        self.talk_lock = threading.Lock()
+        self.talk_key = None
         self.conn = ConnectorThread(self.make_cfg, self.connector_ended)
         self.auto = updater.AutoUpdate(
             current=VERSION, latest=lambda: http_json("GET", "/api/desktop/version").get("version"),
@@ -248,9 +266,10 @@ class App:
         self.store.save_settings(self.settings)
 
     # pages
-    def own_page(self) -> bool:
+    def own_page(self, window=None) -> bool:
+        window = window or self.window
         try:
-            url = (self.window.get_current_url() or "") if self.window else ""
+            url = (window.get_current_url() or "") if window else ""
         except Exception:
             return False
         if url.startswith("file:"):  # web pages cannot open file: URLs, so a local start.html is ours
@@ -264,6 +283,7 @@ class App:
         return START_PAGE.as_uri()
 
     def show_start_page(self) -> None:
+        self.drop_talk()  # nobody is signed in any more
         if not self.window:
             return
         try:
@@ -291,10 +311,136 @@ class App:
                 pass
 
     # voice and stop
+    def may_wake(self) -> bool:
+        """The big window's voice mode ended: "Hey BSM" may listen again, unless the small window is listening."""
+        return self.wake_on and not self.talk_on
+
     def voice(self) -> None:
+        self.close_talk()
         self.show()
         if self.window:
             self.window.evaluate_js("window.bsmDesktop && window.bsmDesktop.startVoice()")
+
+    # the small voice window (Ctrl+M)
+    def toggle_talk(self) -> None:
+        if not self.talk_lock.acquire(blocking=False):
+            return  # it is opening or closing right now
+        try:
+            if self.talk_on:
+                self.close_talk()
+            elif self.store.load("token"):
+                self.open_talk()
+            else:
+                self.show()
+        finally:
+            self.talk_lock.release()
+
+    def open_talk(self) -> None:
+        self.talk_on = True
+        self.listener.pause()  # "Hey BSM" lets go of the microphone, and so does voice mode in the big window
+        if self.window:
+            self.in_background(lambda: self.window.evaluate_js("window.dispatchEvent(new Event('bsm:voice-mode'))"))
+        if self.talk:
+            self.talk.show()
+            if self.tell_talk("open"):
+                return
+            self.remove_talk()
+        try:
+            self.talk = self.make_talk()
+        except Exception:
+            self.talk_on = False
+            self.wake_again()
+            raise
+
+    def close_talk(self) -> None:
+        if not self.talk_on:
+            return
+        self.talk_on = False
+        self.talk.hide()
+        if not self.tell_talk("close"):
+            self.remove_talk()  # a hidden window must not keep listening
+        self.wake_again()
+
+    def tell_talk(self, what: str) -> bool:
+        """The page's answer; False when it did not hear it (still loading, or an error page)."""
+        try:
+            return bool(self.talk.evaluate_js(f"window.bsmTalk ? window.bsmTalk.{what}() : false"))
+        except Exception as e:
+            log.info("voice window: %s", type(e).__name__)
+            return False
+
+    def drop_talk(self) -> None:
+        was_on, self.talk_on = self.talk_on, False
+        self.remove_talk()
+        if was_on:
+            self.wake_again()
+
+    def remove_talk(self) -> None:
+        window, self.talk = self.talk, None
+        try:
+            if window:
+                window.destroy()
+        except Exception as e:
+            log.info("voice window: %s", type(e).__name__)
+
+    def wake_again(self) -> None:
+        if self.wake_on:
+            self.listener.resume()
+
+    def make_talk(self):
+        import webview
+
+        made: list = []
+        mic: list = []
+        bridge = Bridge(self.store, self.listener, self.talk_signed_out,
+                        allowed=lambda: bool(made) and self.own_page(made[0]),
+                        wake_on=lambda: self.wake_on, on_talk_closed=self.close_talk)
+        window = webview.create_window(
+            "BSM AI voice", start_url(self.store.load("token"), self.settings.get("name", ""),
+                                      self.settings.get("email", ""), "/talk"),
+            js_api=bridge, on_top=True, min_size=(320, 360), **talk_place(webview.screens[0]))
+        made.append(window)
+
+        def loaded() -> None:
+            if not mic:
+                mic.append(True)
+                self.allow_microphone(window)
+
+        window.events.closing += self.on_talk_closing
+        window.events.loaded += loaded
+        return window
+
+    def on_talk_closing(self):
+        if self.quitting or not self.talk_on:
+            return True
+        self.in_background(self.close_talk)
+        return False  # hidden, not closed: it opens at once next time
+
+    def talk_signed_out(self) -> None:
+        """The login ran out in the small window: sign in again in the big one."""
+        def work() -> None:  # not in the small window's own call, which would remove itself
+            self.show_start_page()
+            self.show()
+
+        self.in_background(work)
+
+    def in_background(self, work: Callable[[], None]) -> None:
+        threading.Thread(target=work, daemon=True).start()
+
+    @property
+    def talk_key_on(self) -> bool:
+        return self.settings.get("talk_key", True)
+
+    def start_talk_key(self) -> None:
+        if self.talk_key_on and not self.talk_key.start():
+            self.note("Another program uses Ctrl+M, so it can't open BSM AI. Ctrl+Shift+Space still works.")
+
+    def toggle_talk_key(self) -> None:
+        self.save(talk_key=not self.talk_key_on)
+        if self.talk_key_on:
+            self.start_talk_key()
+        else:
+            self.talk_key.stop()
 
     def stop_screen(self) -> None:
         if self.watch and self.watch.stop():
@@ -367,8 +513,12 @@ class App:
         self.quitting = True
         self.listener.stop()
         self.conn.stop()
+        if self.talk_key:
+            self.talk_key.stop()
         if self.tray:
             self.tray.stop()
+        if self.talk:
+            self.talk.destroy()
         if self.window:
             self.window.destroy()
 
@@ -382,6 +532,7 @@ class App:
             item("Open BSM AI", lambda: self.show(), default=True),
             item("Stop now (Esc Esc)", lambda: self.stop_screen()),
             item("Listen for \"Hey BSM\"", lambda: self.toggle_wake(), checked=lambda i: self.wake_on),
+            item("Ctrl+M opens voice", lambda: self.toggle_talk_key(), checked=lambda i: self.talk_key_on),
             item("Start with Windows", lambda: self.toggle_autostart(), enabled=frozen,
                  checked=lambda i: self.settings.get("autostart", False)),
             item(lambda i: f"Restart to update ({self.update_ready})", lambda: self.restart_to_update(),
@@ -405,7 +556,7 @@ class App:
 
     # updates (updater.py): download, check, install when the person is not using the app
     def ready_to_update(self) -> bool:
-        return updater.ready_to_install(self.visible, bool(self.watch and self.watch.busy()))
+        return updater.ready_to_install(self.visible or self.talk_on, bool(self.watch and self.watch.busy()))
 
     def offer_update(self, version: str) -> None:
         self.update_ready = version
@@ -457,13 +608,13 @@ class App:
                 return
             time.sleep(30)
 
-    def allow_microphone(self) -> None:
+    def allow_microphone(self, window) -> None:
         """WebView2 asks every time in a private window; allow the mic for BSM AI's own site only."""
         try:
             from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState
             from System import Action
 
-            form = self.window.native
+            form = window.native
 
             def on_request(sender, args):
                 if args.PermissionKind == CoreWebView2PermissionKind.Microphone and \
@@ -482,7 +633,7 @@ class App:
         """WebView2 is ready once the first page has loaded."""
         if not self.mic_done:
             self.mic_done = True
-            self.allow_microphone()
+            self.allow_microphone(self.window)
 
     def session_ending(self) -> None:
         """Windows is shutting down or signing out: let the window close instead of hiding it."""
@@ -527,6 +678,8 @@ class App:
         self.watch = ScreenWatch(Screen(), self.border.touch)
         self.opener = default_opener()
         hotkeys.start(self.stop_screen, self.voice)
+        self.talk_key = hotkeys.TalkKey(self.toggle_talk)
+        self.start_talk_key()
         key = self.store.load("device_key")
         if key:
             self.conn.start(key)
@@ -539,6 +692,8 @@ class App:
     def run(self, hidden: bool) -> None:
         import webview
 
+        # The answer must be heard after a key press in another program: no click on our page has happened then.
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
         self.opener = None
         self.visible = not hidden
         self.window = webview.create_window("BSM AI", self.home_url(), js_api=self.bridge, width=1200, height=820,
