@@ -385,6 +385,8 @@ def _tab_view(tab: str, grid: list[list], args: dict) -> dict:
     serial = {c for c, n in enumerate(names) if re.sub(r"[^a-z]", "", n.lower()) in SERIAL}
     rows = [(i, r) for i, r in rows if any(v.casefold() not in UNUSED for c, v in enumerate(r) if c not in serial)]
     out = {"header_row": header, "rows_filled": len(rows)}
+    if fms_layout.month_first(c for _, r in rows for c in r):
+        out["dates"] = "This tab writes the month first: 12/24/2026 is 24 December. Give dates day first in the answer."
     find, value = _text(args.get("find")).casefold(), _text(args.get("value")).casefold()
     if find:
         rows = [(i, r) for i, r in rows if any(find in c.casefold() for c in r)]
@@ -436,13 +438,7 @@ def sheet_io(system: dict):
     return sheet_edit.IO
 
 
-def _col(i: int) -> str:
-    out = ""
-    i += 1
-    while i:
-        i, r = divmod(i - 1, 26)
-        out = chr(65 + r) + out
-    return out
+_col = fms_layout.column
 
 
 def _cell(grid: list, r: int, c: int) -> str:

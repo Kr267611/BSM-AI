@@ -12,6 +12,11 @@ export function notFound(p: Looked | object): { short: string; title: string } |
     : { short: "no stages found", title: "BSM AI found no stages in this sheet" };
 }
 
+/** Plan / Actual cells that hold something that is not a date, so that a person can look them up in the sheet. "": none. */
+export function unreadNote(cells: { cell: string; text: string }[] | undefined): string {
+  return cells?.length ? `Not dates, for example: ${cells.map((c) => `${c.cell} "${c.text}"`).join(", ")}.` : "";
+}
+
 /** Lines under the form's stage list. `searched`: BSM AI chose the tab itself. */
 export function foundNote(f: Found, searched: boolean): string[] {
   const tabs = f.tabs.length === 1 ? "the only tab" : `looked in all ${f.tabs.length} tabs`;

@@ -164,3 +164,50 @@ def test_health_counts_sheet_problems():
     grid.append(["03/12/2026", "Party C", "L3", "DUPLICATE", "", "", "", "", ""])
     h = fl.health(grid, fl.detect(LAYOUT_A))
     assert h == {"check_status": 1, "duplicate": 1, "rows": 4}
+
+
+# ---- how dates are written ----------------------------------------------------------------
+
+def month_first_grid():
+    """The same dates as Indian staff would write 02/12, 13/12 and 25/12 December 2026, in a month-first sheet."""
+    return [["Party", "Plan", "Actual"], ["A", "12/02/2026", "12/13/2026"], ["B", "12/13/2026 10:30:00", ""],
+            ["C", "12/25/2026", "12/02/2026"]]
+
+
+def test_month_first_dates_are_read_as_such():
+    grid = month_first_grid()
+    jobs, unparsed = fl.extract(grid, fl.detect(grid), "X")
+    assert [(j.plan, j.actual) for j in jobs] == [
+        (date(2026, 12, 2), date(2026, 12, 13)), (date(2026, 12, 13), None), (date(2026, 12, 25), date(2026, 12, 2))]
+    assert unparsed == 0
+
+
+def test_day_first_stays_the_rule():
+    grid = [["Party", "Plan", "Actual"], ["A", "02/12/2026", ""], ["B", "25/12/2026", ""], ["C", "12/25/2026", ""]]
+    jobs, unparsed = fl.extract(grid, fl.detect(grid), "X")  # both ways of writing: the odd one is not guessed at
+    assert [j.plan for j in jobs] == [date(2026, 12, 2), date(2026, 12, 25)] and unparsed == 1
+    assert not fl.month_first(["02/12/2026", "05/12/2026"])
+
+
+def test_unread_cells_are_named_one_of_each_kind():
+    grid = [["Party", "Plan", "Actual"], ["A", "02/12/2026", "#N/A"], ["B", "Not needed", "#N/A"], ["C", "24-Dec", "25-Dec"]]
+    lay = fl.detect(grid)
+    assert fl.unread(grid, lay) == [{"cell": "C2", "text": "#N/A"}, {"cell": "B3", "text": "Not needed"},
+                                    {"cell": "B4", "text": "24-Dec"}]
+    assert fl.unread(grid, lay, limit=1) == [{"cell": "C2", "text": "#N/A"}]
+
+
+# ---- names above the blocks ---------------------------------------------------------------
+
+def test_labels_with_other_row_names():
+    grid = [["Stage", "", "Payment follow up", "", "", "Entry in ERP"], ["Who :", "", "Asha", "", "", "Ravi"],
+            ["TAT", "", "2 days", "", "", "1 day"], ["Date", "Party", "Planned", "Actual", "Remarks", "Planned", "Actual"]]
+    assert [(s["name"], s["doer"]) for s in fl.detect(grid)["stages"]] == [("Payment follow up", "Asha"), ("Entry in ERP", "Ravi")]
+
+
+def test_a_plain_title_above_the_block_is_its_name():
+    grid = [["Part payment", "", "", ""], ["", "", "Call the party", ""], ["", "", 46361, ""],
+            ["Date", "Party", "Planned", "Actual"]]
+    assert [(s["name"], s["doer"]) for s in fl.detect(grid)["stages"]] == [("Call the party", "")]
+    grid[1][2] = "12"
+    assert fl.detect(grid)["stages"][0]["name"] == "Stage 1"

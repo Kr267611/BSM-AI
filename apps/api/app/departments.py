@@ -382,11 +382,12 @@ async def _as_owner(system: dict, fn, *args):
 
 
 async def _read(system: dict, raw: bool = True) -> list[list]:
-    """The whole tab as a grid. Shared-folder sheets via the folder's service account (raw values: dates as
-    serial numbers); sheets from someone's own Drive via the Google login of the admin who added them."""
+    """The whole tab as a grid. Shared-folder sheets via the folder's service account; sheets from someone's own
+    Drive via the Google login of the admin who added them. raw: dates as serial numbers, because a date's look
+    differs per sheet (12/03 is 3 December in one and 12 March in another)."""
     sid, tab = system["spreadsheet_id"], system.get("tab") or ""
     if system.get("source") == "mine":
-        return (await _as_owner(system, mydrive._sheet_values, sid, tab))[2]
+        return (await _as_owner(system, mydrive._sheet_values, sid, tab, raw))[2]
     args = {"spreadsheet_id": sid, "header_row": 1, "max_rows": MAX_ROWS, "raw": raw}
     if tab:
         args["tab"] = tab
@@ -418,18 +419,19 @@ async def _tabs(system: dict) -> list[str]:
 TABS = _tabs  # tests replace this
 
 
-async def _heads(system: dict, tabs: list[str]) -> dict[str, list[list]]:
-    """The top HEAD_ROWS rows of these tabs, as the sheet shows them: a few Google calls however many tabs there are."""
+async def _heads(system: dict, tabs: list[str], raw: bool = False) -> dict[str, list[list]]:
+    """The top HEAD_ROWS rows of these tabs, as the sheet shows them (raw: dates as serial numbers): a few Google calls
+    however many tabs there are."""
     out = {}
     for i in range(0, len(tabs), TABS_PER_CALL):
         some = tabs[i:i + TABS_PER_CALL]
         wanted = ["'" + t.replace("'", "''") + f"'!A1:ZZ{HEAD_ROWS}" for t in some]
         if system.get("source") == "mine":
-            grids = await _as_owner(system, mydrive.ranges, system["spreadsheet_id"], wanted)
+            grids = await _as_owner(system, mydrive.ranges, system["spreadsheet_id"], wanted, raw)
         else:
             got = await mcp_hub.call("gdrive", "sheet_cells_get",
                                      {"spreadsheet_id": system["spreadsheet_id"], "ranges": wanted}, timeout=60)
-            grids = [r.get("values") or [] for r in got["ranges"]]
+            grids = [r.get("raw" if raw else "values") or [] for r in got["ranges"]]
         out.update(zip(some, grids))
     return out
 
@@ -458,7 +460,7 @@ async def preview(spreadsheet_id: str, tab: str, source: str, email: str) -> dic
     layout, values = found["layout"], found["values"]
     return {"layout": layout, "stages": layout["stages"], "header": [str(c) for c in values[layout["header_row"] - 1]],
             "sample": [_job_json(j) for j in found["jobs"][:5]], "jobs": len(found["jobs"]), "unparsed": found["unparsed"],
-            "rows": len(values), "tab": found["tab"], "tabs": tabs, "also": found["also"], "source": probe["source"]}
+            "unread": found["unread"], "rows": len(values), "tab": found["tab"], "tabs": tabs, "also": found["also"], "source": probe["source"]}
 
 
 def _write_jobs(system: dict, department: str, jobs: list[ds.StageJob]) -> None:
@@ -802,12 +804,13 @@ async def _stages_in(probe: dict, tab: str, name: str) -> dict:
     values = await READER({**probe, "tab": tab})
     layout = fms_layout.detect(values)
     jobs, unparsed = fms_layout.extract(values, layout, name)
-    return {"tab": tab, "layout": layout, "values": values, "jobs": jobs, "unparsed": unparsed}
+    return {"tab": tab, "layout": layout, "values": values, "jobs": jobs, "unparsed": unparsed,
+            "unread": fms_layout.unread(values, layout)}
 
 
 async def _find_stages(probe: dict, tabs: list[str], name: str) -> dict:
     """Look at the top of every tab, then read the best one with stages in full. ValueError when no tab has them."""
-    good, close = stage_tabs(tabs, await HEADS(probe, tabs) if tabs else {})
+    good, close = stage_tabs(tabs, await HEADS(probe, tabs, raw=True) if tabs else {})
     if not good:
         raise ValueError(_nothing_found(tabs, close))
     return {**await _stages_in(probe, good[0]["tab"], name), "also": [g["tab"] for g in good[1:]]}
@@ -836,6 +839,7 @@ async def propose(system_id: str) -> dict:
         return p
     p = {"source": probe["source"], "tab": f["tab"], "layout": f["layout"], "tabs": tabs, "also": f["also"],
          "left_out": f["layout"].get("left_out", []), "jobs": len(f["jobs"]), "unparsed": f["unparsed"],
+         "unread": f["unread"],
          "stages": [{"name": x["name"], "doer": x["doer"], "doer_col": x["doer_col"]} for x in f["layout"]["stages"]],
          "at": time.time()}
     db.execute("UPDATE dept_systems SET proposal=%s, added_by=%s WHERE id=%s", (json.dumps(p), who, system_id))
@@ -925,7 +929,8 @@ def _proposal_out(raw: str) -> dict | None:
     if not raw:
         return None
     p = json.loads(raw)
-    return {k: p[k] for k in ("error", "opened", "tab", "source", "stages", "jobs", "unparsed", "tabs", "also", "left_out", "at") if k in p}
+    return {k: p[k] for k in ("error", "opened", "tab", "source", "stages", "jobs", "unparsed", "unread", "tabs", "also",
+                              "left_out", "at") if k in p}
 
 
 # ---- scores ------------------------------------------------------------------------------

@@ -62,10 +62,10 @@ def book(monkeypatch):
         state["full"].append(system.get("tab") or "")
         return [list(r) for r in b[system.get("tab") or next(iter(b))]]
 
-    async def heads(system, names):
+    async def heads(system, names, raw=False):
         b = opened(system)
         state["heads"] += 1
-        return {t: grid(b[t][:dp.HEAD_ROWS]) for t in names}
+        return {t: [list(r) for r in b[t][:dp.HEAD_ROWS]] if raw else grid(b[t][:dp.HEAD_ROWS]) for t in names}
 
     async def shown(system):
         return grid(opened(system)[system["tab"]])
@@ -382,3 +382,56 @@ def test_sheets_given_up_by_the_old_search_are_looked_at_again_once(book):
     book["closed"] = {"shared", "mine"}
     asyncio.run(dp.propose(book["pending"]))
     assert asyncio.run(dp.autodetect_all(only_new=True))["total"] == 0  # looked at by the new search: not again and again
+
+
+# ---- dates as they are, not as they look ----------------------------------------------------------------
+
+def test_a_sheet_from_someones_own_drive_gives_real_dates():
+    calls = []
+
+    def fake(url, params, raw):
+        calls.append(params)
+        if "values:batchGet" in url:
+            return {"valueRanges": [{"values": [["Plan "], [46361]]} for _ in params["ranges"]]}
+        if "/values/" in url:
+            shown = params["valueRenderOption"] == "FORMATTED_VALUE"
+            return {"values": [["Plan ", "Actual", "Qty"], ["12/5/2026" if shown else 46361, "", "7" if shown else 7]]}
+        return {"sheets": [{"properties": {"title": "FMS", "gridProperties": {"rowCount": 9}}}]}
+
+    sheet = {"spreadsheet_id": "sheet-0000000001", "source": "mine", "added_by": ADMIN, "tab": "FMS"}
+    token = mydrive.FAKE.set(fake)
+    try:
+        assert asyncio.run(dp._read(sheet)) == [["Plan", "Actual", "Qty"], [46361, "", 7]]
+        assert asyncio.run(dp._shown(sheet))[1] == ["12/5/2026", "", "7"]
+        assert asyncio.run(dp._heads(sheet, ["FMS"], raw=True)) == {"FMS": [["Plan"], [46361]]}
+        assert calls[-1]["valueRenderOption"] == "UNFORMATTED_VALUE"
+        asyncio.run(dp._heads(sheet, ["FMS"]))
+        assert calls[-1]["valueRenderOption"] == "FORMATTED_VALUE"
+    finally:
+        mydrive.FAKE.reset(token)
+
+
+def test_shared_sheet_tops_give_real_dates(monkeypatch):
+    async def call(server, tool, args, timeout=0):
+        return {"ranges": [{"values": [["24-Dec"]], "raw": [[46380]]} for _ in args["ranges"]]}
+
+    monkeypatch.setattr(dp.mcp_hub, "call", call)
+    sheet = {"spreadsheet_id": "SA", "source": "shared"}
+    assert asyncio.run(dp._heads(sheet, ["FMS"], raw=True)) == {"FMS": [[46380]]}
+    assert asyncio.run(dp._heads(sheet, ["FMS"])) == {"FMS": [["24-Dec"]]}
+
+
+def test_the_form_and_the_review_name_cells_that_are_not_dates(book):
+    odd = [list(r) for r in LAYOUT_A]
+    odd[6][4] = "soon"
+    book["book"] = {"FMS": odd}
+    p = asyncio.run(dp.preview("SA", "", "shared", ADMIN))
+    assert p["unparsed"] == 1 and p["unread"] == [{"cell": "E7", "text": "soon"}]
+    asyncio.run(dp.propose(book["pending"]))
+    assert dp._proposal_out(row(book["pending"])["proposal"])["unread"] == p["unread"]
+
+
+def test_the_bot_is_told_when_a_tab_writes_the_month_first(book):
+    book["book"]["Visits"] = [["Date", "Party"], ["12/05/2026", "Party A"], ["12/24/2026", "Party B"]]
+    assert "month first" in ask(system="Order FMS", tab="Visits")["dates"]
+    assert "dates" not in ask(system="Order FMS", tab="Cheques")

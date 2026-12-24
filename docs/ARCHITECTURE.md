@@ -325,6 +325,10 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   real Plan dates first, then the name "FMS") and reads only the best one in full. A tab with numbers under "Planned" is
   a summary, not jobs. When nothing is found the reason names the tab that came close; `opened: false` means the sheet
   itself did not open. A stage without an Actual column is left out and shown in the review (`left_out`).
+- **Dates** are read as Google's day numbers, never as the sheet shows them: 12/03 is 3 December in one sheet and
+  12 March in another. Only dates typed as text are read from their look: day first, or month first when the Plan and
+  Actual cells show that (`fms_layout.month_first`). Cells that hold something else are counted (`unparsed`) and a few
+  are named in the setup (`unread`), because their jobs are missing from the score.
 - **Per-system skill**: on setup, `fms_skill.draft` writes the system's work method (stages, doers, columns,
   score rule) into a skill `sys-<system id>`. Admins can edit it; an edited skill is never overwritten unless
   they press "Redraft from sheet". The chat lists these skills briefly and reads one before answering

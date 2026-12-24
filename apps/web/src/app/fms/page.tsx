@@ -13,7 +13,7 @@ import FmsReminders from "@/components/FmsReminders";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
-import { notFound } from "@/lib/fmsSetup";
+import { notFound, unreadNote } from "@/lib/fmsSetup";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
@@ -24,7 +24,7 @@ type System = {
   source: string; spreadsheet_id: string; last_read_at: number | null; last_error: string; skill_id: string | null;
   check: LastCheck | null; pc: string; hod: string; owner: string; links: { kind: string; url: string }[];
   in_sheet: boolean; from_sheet: boolean; tabs: string[] | null;
-  proposal: { error?: string; opened?: boolean; also?: string[]; left_out?: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; tabs?: string[];
+  proposal: { error?: string; opened?: boolean; also?: string[]; left_out?: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; unread?: { cell: string; text: string }[]; tabs?: string[];
     stages?: { name: string; doer: string; doer_col: number | null }[] } | null;
   health: { check_status: number; duplicate: number; rows: number; unparsed: number } | null;
 };
@@ -629,6 +629,7 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
         BSM AI opened the sheet: tab <b>{p.tab}</b>{p.source === "mine" && " (from your Drive)"}, {p.stages?.length} stages, {p.jobs} jobs found
         {p.unparsed ? `, ${p.unparsed} dates not understood` : ""}.
       </p>
+      {unreadNote(p.unread) && <p className="mt-1 break-words text-[13px] text-attn">{unreadNote(p.unread)}</p>}
       <ol className="mt-2 list-decimal space-y-0.5 pl-5">
         {p.stages?.map((st, i) => (
           <li key={i}>{st.name} <span className="text-ink-3">— doer: {st.doer_col != null ? "from the sheet's Doer column" : st.doer || "?"}</span></li>

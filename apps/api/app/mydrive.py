@@ -218,10 +218,20 @@ def tab_names(file_id: str) -> list[str]:
     return [t["title"] for t in tabs if t.get("sheetType", "GRID") == "GRID"]
 
 
-def ranges(file_id: str, wanted: list[str]) -> list[list[list[str]]]:
-    """Several ranges ("'Tab'!A1:ZZ40") in one call, as the sheet shows them; one grid per range."""
-    data = _get(f"{SHEETS}/{_file_id(file_id)}/values:batchGet", {"ranges": wanted, "valueRenderOption": "FORMATTED_VALUE"})
-    return [[[str(c).strip() for c in row] for row in vr.get("values", [])] for vr in data.get("valueRanges", [])]
+def _render(raw: bool) -> dict:
+    """raw: what a cell holds (a date is Google's day number), not how the sheet shows it, which differs per sheet."""
+    return {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "SERIAL_NUMBER"} if raw \
+        else {"valueRenderOption": "FORMATTED_VALUE"}
+
+
+def _grid(rows: list[list], raw: bool) -> list[list]:
+    return [[c if raw and not isinstance(c, str) else str(c).strip() for c in row] for row in rows]
+
+
+def ranges(file_id: str, wanted: list[str], raw: bool = False) -> list[list[list]]:
+    """Several ranges ("'Tab'!A1:ZZ40") in one call, as the sheet shows them (or raw); one grid per range."""
+    data = _get(f"{SHEETS}/{_file_id(file_id)}/values:batchGet", {"ranges": wanted, **_render(raw)})
+    return [_grid(vr.get("values", []), raw) for vr in data.get("valueRanges", [])]
 
 
 # ---- read ----------------------------------------------------------------------
@@ -231,7 +241,7 @@ def _meta(file_id: str) -> dict:
                                               "supportsAllDrives": "true"})
 
 
-def _sheet_values(file_id: str, tab: str) -> tuple[str, list[str], list[list[str]]]:
+def _sheet_values(file_id: str, tab: str, raw: bool = False) -> tuple[str, list[str], list[list]]:
     info = _get(f"{SHEETS}/{file_id}", {"fields": "sheets.properties.title"})
     tabs = [s["properties"]["title"] for s in info.get("sheets", [])]
     if not tabs:
@@ -240,9 +250,8 @@ def _sheet_values(file_id: str, tab: str) -> tuple[str, list[str], list[list[str
     if not chosen:
         raise ToolInputError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     name = chosen.replace("'", "''")
-    data = _get(f"{SHEETS}/{file_id}/values/'{name}'", {"valueRenderOption": "FORMATTED_VALUE"})
-    values = [[str(c).strip() for c in row] for row in data.get("values", [])]
-    return chosen, tabs, values
+    data = _get(f"{SHEETS}/{file_id}/values/'{name}'", _render(raw))
+    return chosen, tabs, _grid(data.get("values", []), raw)
 
 
 def _sheet_cells(file_id: str, tab: str) -> list[list[dict]]:

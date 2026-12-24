@@ -7,7 +7,7 @@ import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { SheetPicker } from "@/components/SheetPicker";
 import { api, del, patch, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 import { closeNote } from "@/lib/followUp";
-import { foundNote } from "@/lib/fmsSetup";
+import { foundNote, unreadNote } from "@/lib/fmsSetup";
 import { jobsUrl, type JobQuery } from "@/lib/weakSpots";
 
 // ---- types (as the API sends them) ------------------------------------------------
@@ -40,7 +40,7 @@ type Detail = {
 type Stage = { name: string; doer: string; doer_col: number | null; plan_col: number; actual_col: number; status_col: number | null };
 type Layout = { header_row: number; data_row: number; key_cols: number[]; stages: Stage[]; signature: Record<string, string>; left_out?: string[] };
 type Preview = {
-  layout: Layout; header: string[]; jobs: number; unparsed: number; rows: number;
+  layout: Layout; header: string[]; jobs: number; unparsed: number; unread?: { cell: string; text: string }[]; rows: number;
   tab: string; tabs: string[]; also: string[]; source: string;
 };
 export type JobFilter = JobQuery & { title: string; url?: string };
@@ -553,6 +553,7 @@ export function SystemForm({ deptId, setup, onDone, onCancel }: {
             {preview.unparsed > 0 && <span className="text-attn"> · {preview.unparsed} dates not understood</span>}.
             Fix any wrong doer; where each row of a stage has its own doer, pick the doer column.
           </p>
+          {unreadNote(preview.unread) && <p className="mt-1 break-words text-[13px] text-attn">{unreadNote(preview.unread)}</p>}
           <div className="mt-2 overflow-x-auto rounded-lg border border-line">
             <table className="w-full text-[13.5px]">
               <thead className="text-left text-[12px] text-ink-3">

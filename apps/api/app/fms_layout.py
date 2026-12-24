@@ -26,6 +26,11 @@ DOER = re.compile(r"^doer(\s*name)?$", re.I)
 DASH = re.compile(r"\s+[-–—]\s+")
 KV = re.compile(r"^(what|who|how|when)\s*[:\-–]\s*(.+)$", re.I)
 NO_VALUE = {"", "-", "–", "na", "n/a"}
+NUMBERS = re.compile(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})\b")
+# What the rows above the blocks are called in column A, besides What / Who.
+WHAT_ROW = {"what", "stage", "stage name", "step", "step name", "task", "activity", "process", "work"}
+WHO_ROW = {"who", "doer", "doer name", "responsible", "responsible person", "person"}
+OTHER_ROW = {"how", "when", "tat", "time", "target", "link", "status"}
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_abbr) if m} | \
          {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 
@@ -47,8 +52,17 @@ def _make(y: int, m: int, d: int) -> date | None:
         return None
 
 
-def parse_date(v) -> date | None:
-    """Google serial numbers and day-first text (Indian order); anything else is None."""
+def month_first(cells) -> bool:
+    """These cells write 12/24/2026 for 24 December: some have a middle number over 12, and none a first one."""
+    first = second = False
+    for v in cells:
+        if isinstance(v, str) and (m := NUMBERS.match(_text(v))):
+            first, second = first or int(m[1]) > 12, second or int(m[2]) > 12
+    return second and not first
+
+
+def parse_date(v, months_first: bool = False) -> date | None:
+    """Google serial numbers and text, day first (Indian order) unless told otherwise; anything else is None."""
     if isinstance(v, bool) or v is None:
         return None
     if isinstance(v, (int, float)):
@@ -60,8 +74,9 @@ def parse_date(v) -> date | None:
         return parse_date(float(s))
     if m := re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})\b", s):
         return _make(int(m[1]), int(m[2]), int(m[3]))
-    if m := re.match(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})\b", s):
-        return _make(int(m[3]), int(m[2]), int(m[1]))
+    if m := NUMBERS.match(s):
+        day, month = (int(m[2]), int(m[1])) if months_first else (int(m[1]), int(m[2]))
+        return _make(int(m[3]), month, day)
     if m := re.match(r"^(\d{1,2})[ \-]([A-Za-z]{3,9})[ \-,]+(\d{2}|\d{4})\b", s):
         month = MONTHS.get(m[2].lower())
         return _make(int(m[3]), month, int(m[1])) if month else None
@@ -83,20 +98,22 @@ def _header_row(values: list[list], scan_rows: int) -> int:
 
 
 def _labels(values: list[list], h: int, c0: int, c1: int, first_plan: int) -> tuple[str, str]:
-    """Stage name and doer from the rows above the header, within this block's columns."""
-    step = what = who = ""
+    """Stage name and doer from the rows above the header, within this block's columns. With no row called What,
+    Stage or the like, the nearest words above the block are its name."""
+    step = what = who = title = ""
     for r in range(h):
         text = next((_text(_cell(values, r, c)) for c in range(c0, c1) if _text(_cell(values, r, c))), "")
         row_label = next((_text(_cell(values, r, c)) for c in range(first_plan) if _text(_cell(values, r, c))), "")
         if not text:
             continue
+        row_name = " ".join(re.sub(r"[^a-z ]", " ", row_label.lower()).split())
         if m := KV.match(text):
             key, val = m[1].lower(), m[2].strip()
             what, who = (val, who) if key == "what" else (what, val) if key == "who" else (what, who)
-        elif row_label.lower() in {"what", "who", "how", "when"}:
-            if row_label.lower() == "what":
+        elif row_name in WHAT_ROW | WHO_ROW | OTHER_ROW:
+            if row_name in WHAT_ROW:
                 what = text
-            elif row_label.lower() == "who":
+            elif row_name in WHO_ROW:
                 who = text
         elif m := STEP.match(text):
             step, what = m[1].upper(), (m[2].strip() or what)
@@ -105,8 +122,10 @@ def _labels(values: list[list], h: int, c0: int, c1: int, first_plan: int) -> tu
             if len(parts) >= 3:
                 return " - ".join(parts[:-1]), parts[-1]
             return parts[0], (parts[1] if len(parts) > 1 else "")
+        elif re.search(r"[^\W\d_]{3}", text) and parse_date(text) is None:
+            title = text
     name = " - ".join(p for p in (step, what) if p)
-    return name, who
+    return name or title, who
 
 
 def detect(values: list[list], scan_rows: int = SCAN_ROWS) -> dict:
@@ -151,14 +170,46 @@ def check(values: list[list], layout: dict) -> bool:
     return True
 
 
+def _date_cells(values: list[list], layout: dict):
+    """(row, column, cell) of every Plan and Actual in the data rows."""
+    for r in range(layout["data_row"] - 1, len(values)):
+        for s in layout["stages"]:
+            for c in (s["plan_col"], s["actual_col"]):
+                yield r, c, _cell(values, r, c)
+
+
+def column(c: int) -> str:
+    """0 -> A, 26 -> AA."""
+    out = ""
+    while c >= 0:
+        c, out = c // 26 - 1, chr(65 + c % 26) + out
+    return out
+
+
+def unread(values: list[list], layout: dict, limit: int = 5) -> list[dict]:
+    """Plan / Actual cells that hold something that is not a date: the first of each kind (digits do not make a new kind)."""
+    order, seen, out = month_first(v for _, _, v in _date_cells(values, layout)), set(), []
+    for r, c, v in _date_cells(values, layout):
+        text = _text(v)
+        kind = re.sub(r"\d", "9", text.lower())
+        if text.lower() in NO_VALUE or kind in seen or parse_date(v, order) is not None:
+            continue
+        seen.add(kind)
+        out.append({"cell": f"{column(c)}{r + 1}", "text": text[:60]})
+        if len(out) == limit:
+            break
+    return out
+
+
 def extract(values: list[list], layout: dict, system: str) -> tuple[list[StageJob], int]:
     """One StageJob per (data row x stage) whose Plan is a date, and how many date cells could not be read."""
     jobs, unparsed = [], 0
+    order = month_first(v for _, _, v in _date_cells(values, layout))
     for r in range(layout["data_row"] - 1, len(values)):
         key = "|".join(_text(_cell(values, r, c)) for c in layout["key_cols"]) or str(r + 1)
         for s in layout["stages"]:
             raw_plan, raw_actual = _cell(values, r, s["plan_col"]), _cell(values, r, s["actual_col"])
-            plan, actual = parse_date(raw_plan), parse_date(raw_actual)
+            plan, actual = parse_date(raw_plan, order), parse_date(raw_actual, order)
             unparsed += sum(1 for raw, got in ((raw_plan, plan), (raw_actual, actual))
                             if got is None and _text(raw).lower() not in NO_VALUE)
             if plan is None:

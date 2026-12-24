@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foundNote, notFound } from "../src/lib/fmsSetup.ts";
+import { foundNote, notFound, unreadNote } from "../src/lib/fmsSetup.ts";
 
 test("a sheet that did not open is not called a sheet without stages", () => {
   assert.equal(notFound({ error: "The sheet did not open. ...", opened: false }).short, "sheet won't open");
@@ -19,4 +19,11 @@ test("the form says where the stages were found, which other tabs have some, and
     "Left out, because it has no Actual column: S2 - Dispatch.",
   ]);
   assert.deepEqual(foundNote({ tab: "Orders", tabs: ["Orders", "Old"], also: [], left_out: [] }, false), ["Read tab \"Orders\"."]);
+});
+
+test("cells that are not dates are named", () => {
+  assert.equal(unreadNote([{ cell: "C2", text: "#N/A" }, { cell: "B3", text: "Not needed" }]),
+    "Not dates, for example: C2 \"#N/A\", B3 \"Not needed\".");
+  assert.equal(unreadNote([]), "");
+  assert.equal(unreadNote(undefined), "");
 });
