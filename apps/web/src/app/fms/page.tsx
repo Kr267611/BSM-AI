@@ -12,6 +12,7 @@ import ByDoer from "@/components/ByDoer";
 import BySystem from "@/components/BySystem";
 import WeakSpots from "@/components/WeakSpots";
 import FmsReminders from "@/components/FmsReminders";
+import FmsDashboard from "@/components/FmsDashboard";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
@@ -19,11 +20,11 @@ import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
 import { TabTicks } from "@/components/TabTicks";
 import { firstTicks, lookNote, notFound, signInNote, uncountedNote, unreadNote, type Part, type SignIn } from "@/lib/fmsSetup";
+import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { useKept } from "@/lib/useKept";
 import { api, googleReloginUrl, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
-type State = "juda" | "setup_baaki" | "login_gaya" | "sheet_nahi_khuli" | "layout_badla" | "sirf_link" | "band";
 type LastCheck = { match: boolean; checked_at: number; doer: string; date_from: string; date_to: string };
 type System = {
   id: string; name: string; format: string; status: string; state: State; kind: string; link: string; tab: string;
@@ -44,14 +45,6 @@ type CheckRow = {
 };
 type CheckResult = { date_from: string; date_to: string; doer: string; rows: CheckRow[]; matched: number; mismatched: number };
 
-const STATE_TEXT: Record<State, string> = {
-  juda: "Connected", setup_baaki: "Setup pending", login_gaya: "Sign in again", sheet_nahi_khuli: "Sheet won't open",
-  layout_badla: "Layout changed", sirf_link: "Link only", band: "Not rolled out",
-};
-const STATE_CLS: Record<State, string> = {
-  juda: "bg-ok-soft text-ok", setup_baaki: "bg-attn-soft text-attn", login_gaya: "bg-attn-soft text-attn", sheet_nahi_khuli: "bg-bad-soft text-bad",
-  layout_badla: "bg-bad-soft text-bad", sirf_link: "bg-paper text-ink-3", band: "bg-paper text-ink-3",
-};
 const COUNT_COLS: { key: keyof Counts; label: string }[] = [
   { key: "planned", label: "Planned" }, { key: "actual", label: "Actual" }, { key: "late", label: "Late" },
   { key: "on_time", label: "On time" }, { key: "pending", label: "Pending" },
@@ -83,22 +76,26 @@ function FmsPanel() {
   const router = useRouter();
   const me = useMe();
   const tabs = fmsTabs({ chat: can(me, "chat"), edit: can(me, "fms", "edit"), companyWide: mayRunCompanyWide(me) });
-  const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "systems";
+  const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : tabs[0].id;
+  const [question, setQuestion] = useState(""); // asked on the dashboard, for Ask FMS to send
 
   return (
     <Page title="FMS"
-      intro="Every department's systems in one place: connect each sheet, write how each system works (its skill), and match BSM AI's numbers against the company scoring sheet.">
+      intro="Every department's systems in one place: what is done, what is stuck, who has it, and whether each sheet is read.">
       {me && (
         <>
-          <div role="tablist" className="mb-6 flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-line">
+          <div role="tablist" className="mb-6 flex gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-line">
             {tabs.map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id}
                 onClick={() => router.replace(`/fms?tab=${t.id}`)}
-                className={`flex-none border-b-2 px-3 py-2 text-[14px] font-medium ${tab === t.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
+                className={`flex-none border-b-2 px-2.5 py-2 text-[14px] font-medium ${tab === t.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink"}`}>
                 {t.label}
               </button>
             ))}
           </div>
+          {tab === "dashboard" && (
+            <FmsDashboard onAsk={can(me, "chat") ? (q) => { setQuestion(q); router.replace("/fms?tab=ask"); } : undefined} />
+          )}
           {tab === "systems" && <SystemsTab />}
           {tab === "bysystem" && <BySystem />}
           {tab === "bydoer" && <ByDoer />}
@@ -107,7 +104,7 @@ function FmsPanel() {
           {tab === "reminders" && <FmsReminders onDoers={() => router.replace("/fms?tab=doers")} />}
           {tab === "doers" && <FmsDoers />}
           {tab === "report" && <FmsReport />}
-          {tab === "ask" && <Chat bot="fms" />}
+          {tab === "ask" && <Chat bot="fms" first={question} onFirst={() => setQuestion("")} />}
           {tab === "check" && <CheckTab />}
         </>
       )}

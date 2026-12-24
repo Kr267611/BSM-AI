@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_dashboard, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -1163,6 +1163,22 @@ def fms_by_system(request: Request, weeks: int = 1, week: str = ""):
 def fms_by_doer(request: Request, weeks: int = 4, week: str = ""):
     """Every doer in one list, best score first; those with too few jobs to rank apart. Own departments only."""
     return _dept_call(departments.by_doer, weeks, week or None, _only(request))
+
+
+@app.get("/api/fms/dashboard")
+def fms_board(request: Request, weeks: int = 1, department: str = ""):
+    """The dashboard: score, what happens now, where work is stuck, whether the systems run. Own departments only."""
+    if department:
+        _department_access(request, department)
+    return _dept_call(fms_dashboard.build, weeks, department, _only(request))
+
+
+@app.get("/api/fms/jobs")
+def fms_board_jobs(request: Request, what: str, department: str = ""):
+    """The jobs behind one of the dashboard's counts, longest waiting first."""
+    if department:
+        _department_access(request, department)
+    return _dept_call(fms_dashboard.jobs, what, department, _only(request))
 
 
 # ---- FMS follow-up: doer list, reminders, Monday report, My score ------------------------------

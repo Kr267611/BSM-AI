@@ -23,6 +23,10 @@
   --attn-soft: #fbf3e6;
   --bad: #b4432f;
   --bad-soft: #fbebe7;
+  /* Late jobs by how long they wait, light to dark: one hue in three steps that also differ without colour vision. */
+  --late-1: #e0988a;
+  --late-2: #c4604c;
+  --late-3: #963020;
 
   --p-anthropic: #3b4ba8;
   --p-openai: #138a72;
@@ -51,6 +55,9 @@
   --color-attn-soft: var(--attn-soft);
   --color-bad: var(--bad);
   --color-bad-soft: var(--bad-soft);
+  --color-late-1: var(--late-1);
+  --color-late-2: var(--late-2);
+  --color-late-3: var(--late-3);
   --font-sans: var(--font-schibsted);
   --font-serif: var(--font-newsreader), Georgia, serif;
 }

@@ -34,6 +34,7 @@ DEFAULT_SETTINGS = {"week_start": 0, "yellow": -10, "red": -25}
 LAYOUT_CHANGED = "The layout changed; please confirm again"
 LOGIN_LOST = ("The Google login that opens this sheet has ended. The person who connected it needs to sign in to BSM AI "
               "with Google again; BSM AI then reads the sheet by itself.")
+AI_HINT = " Look up the id with drive_list."  # mcp_servers/gdrive.py says it to the AI; the panel's readers have no such tool
 SHEET_URL = "https://docs.google.com/spreadsheets/d/{}/edit"
 ROLL_OUT = "Roll out"  # only systems with this status are read and scored
 MAX_ROWS = 50_000
@@ -73,6 +74,7 @@ CREATE INDEX IF NOT EXISTS dept_stage_jobs_dept_idx ON warehouse.dept_stage_jobs
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_system_idx ON warehouse.dept_stage_jobs (system_id);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_plan_idx ON warehouse.dept_stage_jobs (plan_date);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_open_idx ON warehouse.dept_stage_jobs (plan_date) WHERE actual_date IS NULL;
+CREATE INDEX IF NOT EXISTS dept_stage_jobs_done_idx ON warehouse.dept_stage_jobs (actual_date);
 CREATE TABLE IF NOT EXISTS warehouse.dept_weekly_scores (week_start DATE, department_id TEXT, department TEXT,
     system_id TEXT, system TEXT, doer TEXT, planned INTEGER, done INTEGER, done_on_time INTEGER,
     late INTEGER, pending INTEGER, score_pct DOUBLE PRECISION);
@@ -650,7 +652,7 @@ async def refresh_system(system_id: str, read: list[dict] | None = None, rescore
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \
             else f"Could not read the sheet: {e}"
-        msg = LOGIN_LOST if _login_lost(e) else msg
+        msg = LOGIN_LOST if _login_lost(e) else msg.removesuffix(AI_HINT)
         if not isinstance(e, (LookupError, ValueError)) and type(e).__name__ != "ToolInputError":
             log.warning("Department system %s read failed: %s", system_id, e)
         db.execute("UPDATE dept_systems SET last_error=%s WHERE id=%s", (msg[:300], system_id))

@@ -12,6 +12,8 @@ from . import dept_score as ds
 from .dept_score import StageJob
 
 MIN_JOBS = 5
+# Late jobs by how long they wait: name -> first and last day (None: no end).
+AGES: dict[str, tuple[int, int | None]] = {"late_week": (1, 7), "late_month": (8, 30), "late_old": (31, None)}
 
 
 def _order(row: dict) -> tuple:
@@ -124,3 +126,29 @@ def by_doer(jobs: Iterable[tuple[str, StageJob]], start: date, end: date, today:
         (ranked if line["planned"] >= min_jobs else few).append(row)
     return {"doers": sorted(ranked, key=lambda r: (-r["score_pct"], -r["planned"], r["doer"])),
             "few": sorted(few, key=lambda r: (-r["planned"], -r["late_now"], r["doer"])), "no_name": no_name}
+
+
+def waiting(jobs: Iterable[tuple[str, StageJob]], today: date, top: int = 5) -> dict:
+    """The dashboard's "Late now": open jobs planned before today, any week. `jobs`: (department id, stage-job) pairs.
+
+    ages:                   how many wait how long (AGES)
+    systems, stages, doers: the `top` with the most of them, "days" = their longest wait, which breaks a tie
+    no_doer:                those without a doer name, who are in no doer's line
+    oldest:                 the pairs waiting longest
+    """
+    late = [(d, j) for d, j in jobs if j.actual is None and j.plan < today]
+    days = [(today - j.plan).days for _, j in late]
+
+    def most(key: Callable[[str, StageJob], tuple], names: tuple[str, ...]) -> list[dict]:
+        rows = [{**dict(zip(names, k)), "late_now": len(g), "days": max((today - j.plan).days for j in g), "_job": g[0]}
+                for k, g in _groups(late, key).items()]
+        return sorted(rows, key=lambda r: (-r["late_now"], -r["days"], *(r[n] for n in names)))
+
+    doers = [r for r in most(lambda d, j: (d, ds.normal_doer(j.doer)), ("department", "doer")) if r["doer"]]
+    out = {"systems": most(lambda d, j: (d, j.system), ("department", "system")),
+           "stages": most(lambda d, j: (d, j.system, j.stage), ("department", "system", "stage")),
+           "doers": [{**r, "doer": " ".join(r["_job"].doer.split())} for r in doers]}
+    return {"late_now": len(late), "ages": {k: sum(1 for n in days if n >= a and (b is None or n <= b)) for k, (a, b) in AGES.items()},
+            **{k: [{n: v for n, v in r.items() if n != "_job"} for r in rows[:top]] for k, rows in out.items()},
+            "no_doer": sum(1 for _, j in late if not ds.normal_doer(j.doer)),
+            "oldest": sorted(late, key=lambda x: (x[1].plan, x[1].system, x[1].row_no))[:top]}

@@ -48,7 +48,8 @@ type Preview = {
 };
 /** One tab in the setup form: its stages as the person edits them. */
 type FormPart = Omit<Part, "stages"> & { layout: Layout; header: string[]; stages: (Stage & { keep: boolean })[] };
-export type JobFilter = JobQuery & { title: string; url?: string };
+/** `total`: how many there are, when the server sends only the first of them. */
+export type JobFilter = JobQuery & { title: string; url?: string; total?: number };
 
 // ---- small helpers ----------------------------------------------------------------------
 
@@ -648,7 +649,7 @@ export function JobsPanel({ filter, onClose }: { filter: JobFilter; onClose: () 
         </div>
         {error && <div className="mt-3"><ErrorNote text={error} /></div>}
         {!rows && !error && <div className="mt-3"><Waiting what="jobs" /></div>}
-        {rows && <p className="mt-1 text-[13.5px] text-ink-3">{rows.length} jobs. Most overdue first.</p>}
+        {rows && <p className="mt-1 text-[13.5px] text-ink-3">{(filter.total ?? 0) > rows.length && rows.length > 0 ? `The first ${rows.length} of ${filter.total} jobs.` : `${rows.length} ${rows.length === 1 ? "job" : "jobs"}.`} Most overdue first.</p>}
         <ul className="mt-3 space-y-2">
           {rows?.map((j, i) => (
             <li key={i} className="rounded-lg border border-line bg-surface p-3 text-[14px]">

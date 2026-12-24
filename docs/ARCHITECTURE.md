@@ -218,6 +218,7 @@ lines only); nobody else can.
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
 | | `fms_weak.py` | Weak spots, System-wise and Doer-wise maths, pure: weakest systems, stages and doers over a period; delay in days |
+| | `fms_dashboard.py` | The FMS dashboard: one answer with score, work of today, stuck work, and the state of every system |
 | | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
 | | `fms_lock.py` | Locked weeks: a week's scores saved once after it ends (`dept_locked_scores`) |
 | | `fms_doers.py` | Doer list (WhatsApp number, login email, HOD) and My score (a person's own jobs by their login email) |
@@ -317,8 +318,16 @@ Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
 This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
 `skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
 
-**FMS panel** (`/fms`, people with the FMS module, only their departments), ten tabs:
+**FMS panel** (`/fms`, people with the FMS module, only their departments), eleven tabs:
 
+- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=`, `fms_dashboard.build`, spec
+  `docs/superpowers/specs/2026-12-24-fms-dashboard-design.md`): one page for "what is and is not happening". Score of the period with
+  its change and the last 8 weeks; right now (due today, done today, this week so far, late now by age); where work is stuck
+  (systems, stages, doers, longest waiting jobs); departments, or one department's systems; lowest and best; and whether the
+  systems run: which need a person and why, and connected ones with nothing marked done for 14 days. The numbers are the other
+  tabs' own (`_stage_pairs`, `fms_weak.side`, `by_doer`, `waiting`); only weeks outside the period and today's work are counted in
+  SQL. `GET /api/fms/jobs?what=...` lists the jobs behind a count of "Right now" over all departments the person sees, at most 300.
+  Its question box hands the text to `<Chat bot="fms" first=... />` inside the page, never through the address.
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.

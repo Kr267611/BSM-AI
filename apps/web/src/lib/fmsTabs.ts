@@ -1,13 +1,14 @@
 // The FMS panel's tabs and who sees each. Pure, so tests/fms-tabs.test.mjs can run it without a browser.
 
 export type FmsTab = {
-  id: "systems" | "bysystem" | "bydoer" | "score" | "weak" | "reminders" | "doers" | "report" | "ask" | "check";
+  id: "dashboard" | "systems" | "bysystem" | "bydoer" | "score" | "weak" | "reminders" | "doers" | "report" | "ask" | "check";
   label: string;
   /** What the tab needs besides seeing the FMS panel. */
   needs?: "chat" | "edit" | "companyWide";
 };
 
 const TABS: FmsTab[] = [
+  { id: "dashboard", label: "Dashboard" }, // the first one is what /fms opens on
   { id: "systems", label: "Systems" },
   { id: "bysystem", label: "System-wise" },
   { id: "bydoer", label: "Doer-wise" },

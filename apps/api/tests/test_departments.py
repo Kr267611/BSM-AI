@@ -249,3 +249,11 @@ def test_jobs_cover_several_weeks_and_one_stage(sheets):
     assert len(dp.jobs(d["id"], week=first, weeks=4)) == 4
     s2 = dp.jobs(d["id"], stage="S2 - Dispatch")
     assert [j["stage"] for j in s2] == ["S2 - Dispatch"]
+
+
+def test_a_sheet_error_is_written_for_people_not_for_the_ai(sheets):
+    d = dp.add_department("Production")
+    s = add_fms(d["id"], "SA", "Order FMS")
+    sheets["SA"] = ToolInputError("This file is not in the shared BSM AI folder (or the id is wrong). Look up the id with drive_list.")
+    assert run(dp.refresh_system(s["id"]))["error"] == "This file is not in the shared BSM AI folder (or the id is wrong)."
+    assert "drive_list" not in db.rows("SELECT last_error FROM dept_systems WHERE id=%s", (s["id"],))[0]["last_error"]

@@ -68,8 +68,9 @@ type StoredMessage = { id: string; role: "user" | "assistant"; content: string; 
 type Corner = { voice: boolean; onVoice: (on: boolean) => void; onClose: () => void };
 
 /** The chat page; with `bot`, a chat with that one bot inside another page (Ask FMS): the URL stays as it is.
- * With `corner` too it is the small voice panel: no page around it, and the voice line above the question box. */
-export function Chat({ bot: fixedBot, corner }: { bot?: string; corner?: Corner } = {}) {
+ * With `corner` too it is the small voice panel: no page around it, and the voice line above the question box.
+ * `first`: a question the person typed elsewhere on the page; it is sent once, and `onFirst` says so. */
+export function Chat({ bot: fixedBot, corner, first, onFirst }: { bot?: string; corner?: Corner; first?: string; onFirst?: () => void } = {}) {
   const params = useSearchParams();
   const router = useRouter();
   const embedded = Boolean(fixedBot);
@@ -260,6 +261,14 @@ export function Chat({ bot: fixedBot, corner }: { bot?: string; corner?: Corner 
     },
     [model, router, running, botId, sheets, mode, embedded, files, hold.hold],
   );
+
+  const firstSent = useRef(false);
+  useEffect(() => {
+    if (!first || firstSent.current || (models.length === 0 && !offline)) return; // the saved model and mode are known by then
+    firstSent.current = true;
+    void send(first);
+    onFirst?.();
+  }, [first, models, offline, send, onFirst]);
 
   const attach = {
     sheets,
