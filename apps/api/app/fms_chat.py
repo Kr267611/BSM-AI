@@ -16,7 +16,8 @@ MAX_JOBS = 100
 MAX_ROWS = 30
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 STATES = {"juda": "Connected", "setup_baaki": "Setup pending", "sirf_link": "Link only",
-          "layout_badla": "Layout changed", "sheet_nahi_khuli": "Sheet won't open", "band": "Not rolled out"}
+          "layout_badla": "Layout changed", "sheet_nahi_khuli": "Sheet won't open", "login_gaya": "Sign in again",
+          "band": "Not rolled out"}
 FORMULA = "-(Pending + Late / 2) / Planned x 100"
 
 _WEEKS = {"type": "integer", "minimum": 1, "maximum": departments.WEEKS_KEPT,
@@ -95,7 +96,8 @@ def _known_tabs(s: dict) -> list[str]:
 
 SYSTEMS_DESCRIPTION = (
     "FMS systems (one Google Sheet each) of the departments this person may see: department, state (Connected, Setup "
-    "pending, Sheet won't open, Layout changed, Not scored: its sheets can still be read, Link only, Not rolled out), "
+    "pending, Sheet won't open, Sign in again: the person who connected it must, Layout changed, "
+    "Not scored: its sheets can still be read, Link only, Not rolled out), "
     "sheet link and tab, how many sheets are linked if more than one, HOD / PC / owner, last "
     "read and last error, stages with their doers, and the last accuracy check. 'query' filters by system, "
     "department or tab name, and adds each sheet's tabs.")

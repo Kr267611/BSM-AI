@@ -1,15 +1,28 @@
 /** What BSM AI says after looking for the stages of an FMS sheet (the systems list, its side panel and the setup form). */
 
-export type Looked = { error?: string; opened?: boolean } | null;
+export type Looked = { error?: string; opened?: boolean; login?: boolean } | null;
+export type SignIn = { name: string; me: boolean; sheets: number; back: boolean };
 export type Found = { tab: string; tabs: string[]; also: string[]; left_out: string[] };
 
-/** Why a system has no stages yet: the sheet did not open, or it opened and no tab has stages. null: nothing went wrong. */
+/** Why a system has no stages yet: a Google login is missing, the sheet did not open, or it opened and no tab has stages.
+ *  null: nothing went wrong. */
 export function notFound(p: Looked | object): { short: string; title: string } | null {
-  const { error, opened } = (p ?? {}) as { error?: string; opened?: boolean };
+  const { error, opened, login } = (p ?? {}) as { error?: string; opened?: boolean; login?: boolean };
   if (!error) return null;
+  if (login) return { short: "sign in again", title: "BSM AI needs a Google login to open this sheet" };
   return opened === false
     ? { short: "sheet won't open", title: "BSM AI could not read this sheet" }
     : { short: "no stages found", title: "BSM AI found no stages in this sheet" };
+}
+
+/** Whose Google login sheets wait for. `back`: that person has signed in, and the sheets are being read. */
+export function signInNote({ name, me, sheets, back }: SignIn): string {
+  const [one, whose] = [sheets === 1, me ? "your Google login" : `the Google login of ${name || "the person who connected it"}`];
+  const count = `${sheets} ${one ? "sheet" : "sheets"}`;
+  if (back) return `BSM AI is reading ${count} again with ${whose}.`;
+  const then = `reads ${one ? "it" : "them"} again by itself.`;
+  return `${count} ${one ? "is" : "are"} waiting for ${whose}. ` +
+    (me ? `Sign in once and BSM AI ${then}` : `They need to sign in to BSM AI again, then it ${then}`);
 }
 
 /** Plan / Actual cells that hold something that is not a date, so that a person can look them up in the sheet. "": none. */

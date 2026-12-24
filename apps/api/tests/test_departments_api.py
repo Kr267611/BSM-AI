@@ -135,7 +135,7 @@ def test_panel_states(api):
     r = api.get("/api/fms", headers=h)
     assert r.status_code == 200
     dept = r.json()["departments"][0]
-    assert dept["counts"] == {"juda": 1, "setup_baaki": 1, "sheet_nahi_khuli": 1, "layout_badla": 1,
+    assert dept["counts"] == {"juda": 1, "setup_baaki": 1, "login_gaya": 0, "sheet_nahi_khuli": 1, "layout_badla": 1,
                               "sirf_link": 1, "band": 1}
     states = {s["name"]: s["state"] for s in dept["systems"]}
     assert states == {"Juda FMS": "juda", "Bad FMS": "sheet_nahi_khuli", "Moved FMS": "layout_badla",

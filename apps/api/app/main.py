@@ -91,6 +91,20 @@ async def require_login(request: Request, call_next):
     return response
 
 
+BACKGROUND: set[asyncio.Task] = set()  # keeps a started background task from being garbage-collected
+
+
+def _in_background(work) -> None:
+    """Start work that goes on after the answer; a failure is logged."""
+    def done(task: asyncio.Task) -> None:
+        BACKGROUND.discard(task)
+        if not task.cancelled() and task.exception():
+            log.warning("Background work failed", exc_info=task.exception())
+    task = asyncio.create_task(work)
+    BACKGROUND.add(task)
+    task.add_done_callback(done)
+
+
 def _person(request: Request) -> access.Person:
     return request.state.person
 
@@ -214,27 +228,35 @@ def google_start(request: Request, next: str = "/", consent: int = 0):
 
 
 @app.get("/api/auth/google/callback")
-def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+async def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    answer, email = await asyncio.to_thread(_google_answer, request, code, state, error)
+    if email:
+        _in_background(departments.login_back(email))  # FMS sheets that waited for this person's login
+    return answer
+
+
+def _google_answer(request: Request, code: str, state: str, error: str) -> tuple[RedirectResponse, str]:
+    """Where to send the browser after Google's page, and who has signed in ("" when nobody has)."""
     if error:
-        return _back_to_web({"error": "Google sign-in was cancelled." if error == "access_denied" else f"Google said: {error}"})
+        return _back_to_web({"error": "Google sign-in was cancelled." if error == "access_denied" else f"Google said: {error}"}), ""
     try:
         data = google_login.read_state(state, request.cookies.get(google_login.STATE_COOKIE, ""))
         user = google_login.finish(code, _api_base(request))
     except google_login.GoogleError as e:
-        return _back_to_web({"error": str(e)})
+        return _back_to_web({"error": str(e)}), ""
     except Exception:
         log.exception("Google sign-in failed")
-        return _back_to_web({"error": "Google sign-in failed. Please try again."})
+        return _back_to_web({"error": "Google sign-in failed. Please try again."}), ""
     if user.get("needs_consent") and not data.get("c"):
         # Google gave no lasting Drive access this time: ask once more with the consent screen.
         state2, nonce = google_login.make_state(data.get("next", "/"), True)
         res = RedirectResponse(google_login.auth_url(_api_base(request), state2, True), status_code=302)
         res.set_cookie(google_login.STATE_COOKIE, nonce, max_age=google_login.STATE_MAX_AGE, httponly=True,
                        secure=_api_base(request).startswith("https"), samesite="lax", path="/api/auth/google")
-        return res
+        return res, ""
     token, exp = auth.make_token(user["email"])
     return _back_to_web({"token": token, "name": user.get("name") or user["email"].split("@")[0],
-                         "email": user["email"], "next": data.get("next", "/")})
+                         "email": user["email"], "next": data.get("next", "/")}), user["email"]
 
 
 @app.get("/api/me")
@@ -1234,7 +1256,7 @@ class FmsSetupIn(BaseModel):
 
 @app.get("/api/fms")
 def fms_panel(request: Request):
-    return departments.panel(_only(request))
+    return departments.panel(_only(request), _user(request))
 
 
 @app.put("/api/fms/systems/{sid}/setup")
@@ -1260,9 +1282,6 @@ async def fms_skill_redraft(sid: str, request: Request):
         raise HTTPException(404, str(e).strip("'\"")) from e
     except (ValueError, ToolInputError) as e:
         raise HTTPException(400, str(e)) from e
-
-
-BACKGROUND: set[asyncio.Task] = set()  # keeps a started background task from being garbage-collected
 
 
 class FmsMasterIn(BaseModel):
@@ -1295,9 +1314,7 @@ async def fms_connect_all(request: Request):
     _all_departments(request)
     if not departments.AUTODETECT["running"]:
         departments.AUTODETECT.update(running=True, step="find", done=0, total=0, found=0, failed=0, connected=0)
-        task = asyncio.create_task(departments.connect_all())
-        BACKGROUND.add(task)
-        task.add_done_callback(BACKGROUND.discard)
+        _in_background(departments.connect_all())
     return dict(departments.AUTODETECT)
 
 

@@ -58,6 +58,10 @@ class GoogleError(Exception):
     """A message safe to show to the person signing in."""
 
 
+class SignInNeeded(GoogleError):
+    """This person's saved Google access is gone; signing in with Google again puts it right."""
+
+
 # ---- settings ---------------------------------------------------------------
 
 def client_id() -> str:
@@ -244,25 +248,30 @@ def access_token(email: str) -> str:
         return hit[0]
     u = get_user(email)
     if not u or not u.get("refresh_token"):
-        raise GoogleError("Google Drive is not connected for you. Sign out and sign in with Google again.")
+        raise SignInNeeded("Google Drive is not connected for you. Sign out and sign in with Google again.")
     try:
         refresh = _decrypt(u["refresh_token"])
     except InvalidToken:
         # Saved under another APP_SECRET: forget it, so the next sign-in shows Google's consent screen
         # and saves a fresh one (otherwise Google sends no new refresh token and this repeats forever).
-        disconnect(email, revoke=False)
-        raise GoogleError("Saved Google access can't be read (the server secret changed). Sign in with Google again.")
+        _drop(email, u["refresh_token"])
+        raise SignInNeeded("Saved Google access can't be read (the server secret changed). Sign in with Google again.")
     r = requests.post(TOKEN_URL, data={"client_id": client_id(), "client_secret": client_secret(),
                                        "refresh_token": refresh, "grant_type": "refresh_token"}, timeout=TIMEOUT)
     if r.status_code != 200:
         if "invalid_grant" in r.text:
-            disconnect(email, revoke=False)
-            raise GoogleError("Google access was removed or expired. Sign in with Google again.")
+            _drop(email, u["refresh_token"])
+            raise SignInNeeded("Google access was removed or expired. Sign in with Google again.")
         raise GoogleError(f"Google refused a new access token ({r.status_code}). Try again in a minute.")
     tok = r.json()
     with _lock:
         _access[email] = (tok["access_token"], time.time() + float(tok.get("expires_in", 3600)) - 60)
     return tok["access_token"]
+
+
+def _drop(email: str, saved: str) -> None:
+    """Forget a saved access that no longer works, but not a newer one the person has just signed in with."""
+    store.execute("UPDATE users SET refresh_token='', scope='' WHERE email=%s AND refresh_token=%s", (email, saved))
 
 
 def disconnect(email: str, revoke: bool = True) -> None:

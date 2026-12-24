@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
-from . import db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
+from . import access, db, dept_score as ds, fms_check, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_skill, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -31,6 +31,8 @@ SKILL_PREFIX = "sys-"  # a system's own skill: this + the system id
 SETTINGS_KEY = "dept_settings"
 DEFAULT_SETTINGS = {"week_start": 0, "yellow": -10, "red": -25}
 LAYOUT_CHANGED = "The layout changed; please confirm again"
+LOGIN_LOST = ("The Google login that opens this sheet has ended. The person who connected it needs to sign in to BSM AI "
+              "with Google again; BSM AI then reads the sheet by itself.")
 SHEET_URL = "https://docs.google.com/spreadsheets/d/{}/edit"
 ROLL_OUT = "Roll out"  # only systems with this status are read and scored
 MAX_ROWS = 50_000
@@ -89,6 +91,9 @@ def init() -> None:
         con.execute("CREATE SCHEMA IF NOT EXISTS warehouse")
         con.execute(SCHEMA)
         con.execute(fms_lock.SCHEMA)
+        # Until 2026-12-24 a missing Google login was saved like a sheet that does not open: look at those once more.
+        con.execute("""UPDATE dept_systems SET proposal='' WHERE proposal LIKE '%in with Google again%'
+                       AND proposal NOT LIKE '%"login"%' AND layout=''""")
     from . import fms_doers, fms_remind, fms_report  # they use this module
     for part in (fms_doers, fms_remind, fms_report):
         part.init()
@@ -393,6 +398,11 @@ async def _as_owner(system: dict, fn, *args):
         google_login.CURRENT_USER.reset(token)
 
 
+def _login_lost(e: BaseException) -> bool:
+    """The sheet itself may be fine: the person whose Google login opens it has to sign in again."""
+    return isinstance(e.__cause__, google_login.SignInNeeded)
+
+
 async def _read(system: dict, raw: bool = True) -> list[list]:
     """The whole tab as a grid. Shared-folder sheets via the folder's service account; sheets from someone's own
     Drive via the Google login of the admin who added them. raw: dates as serial numbers, because a date's look
@@ -529,6 +539,7 @@ async def refresh_system(system_id: str, values: list[list] | None = None, resco
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \
             else f"Could not read the sheet: {e}"
+        msg = LOGIN_LOST if _login_lost(e) else msg
         if not isinstance(e, (LookupError, ValueError)) and type(e).__name__ != "ToolInputError":
             log.warning("Department system %s read failed: %s", system_id, e)
         db.execute("UPDATE dept_systems SET last_error=%s WHERE id=%s", (msg[:300], system_id))
@@ -538,20 +549,25 @@ async def refresh_system(system_id: str, values: list[list] | None = None, resco
     return out
 
 
+async def _read_all(systems: list[dict]) -> dict:
+    """Read these systems' sheets again (sorted by department), and score each department after its last one."""
+    out = {}
+    for dept_id, some in groupby(systems, key=lambda s: s["department_id"]):
+        for s in some:
+            with suppress(KeyError):  # removed meanwhile
+                out[s["id"]] = await refresh_system(s["id"], rescore=False)
+        with suppress(KeyError):
+            await asyncio.to_thread(recompute, dept_id)
+    return out
+
+
 async def refresh_all() -> dict:
     """Read every connected sheet again, and score each department after its last sheet; soon after a week ends, also lock
     its scores and save its Monday report."""
     from . import fms_report  # it uses this module
     async with _lock:
-        out = {}
-        todo = db.rows("SELECT id, department_id FROM dept_systems WHERE kind='fms' AND layout<>'' AND status=%s "
-                       "ORDER BY department_id, added_at", (ROLL_OUT,))
-        for dept_id, systems in groupby(todo, key=lambda s: s["department_id"]):
-            for s in systems:
-                with suppress(KeyError):  # removed meanwhile
-                    out[s["id"]] = await refresh_system(s["id"], rescore=False)
-            with suppress(KeyError):
-                await asyncio.to_thread(recompute, dept_id)
+        out = await _read_all(db.rows("SELECT id, department_id FROM dept_systems WHERE kind='fms' AND layout<>'' AND status=%s "
+                                      "ORDER BY department_id, added_at", (ROLL_OUT,)))
         week = fms_lock.due_week(_now(), get_settings()["week_start"])
         if week:
             done = {r["department_id"] for r in fms_lock.rows(week)}
@@ -562,6 +578,24 @@ async def refresh_all() -> dict:
             if new or (done and not fms_report.exists(week)):
                 await asyncio.to_thread(fms_report.build, week, new)
         return out
+
+
+async def login_back(email: str) -> None:
+    """After a person signed in with Google: read what waited for their login (the company's list, connected sheets, sheets
+    whose stages are still to be found)."""
+    email = email.lower()
+
+    def waiting() -> list[dict]:
+        m = master()
+        return [s for s in db.rows("SELECT * FROM dept_systems ORDER BY department_id, added_at") if _waits_for(s, m) == email]
+    if _list_waits_for(master()) == email:
+        await sync_master()
+    async with _lock:  # a refresh that began before the sign-in may still be finding sheets it can't open
+        await _read_all([s for s in waiting() if s["layout"]])
+    while AUTODETECT["running"]:  # "Connect all sheets" was pressed: it may look at them itself
+        await asyncio.sleep(1)
+    if any(not s["layout"] for s in waiting()):
+        await autodetect_all(only_new=True)
 
 
 # ---- accuracy check against a doer's company scoring sheet ------------------------------
@@ -761,6 +795,7 @@ async def sync_master() -> dict:
         parsed = fms_master.read(await MASTER_READER(m))
     except Exception as e:  # noqa: BLE001 - shown on the panel; the last good list stays
         msg = str(e) if isinstance(e, ValueError) or type(e).__name__ == "ToolInputError" else f"Could not read the system list: {e}"
+        msg = LOGIN_LOST if _login_lost(e) else msg
         _save_master({"last_error": msg[:300]})
         return {"ok": False, "error": msg[:300]}
     async with _lock:
@@ -790,13 +825,14 @@ def _places(system: dict, who: str) -> list[dict]:
 async def _open(places: list[dict], login: str = "Login of the admin who connected it") -> tuple[dict, list[str]]:
     """The first place the sheet opens in, and all its tabs. ValueError with each place's reason when none does;
     `login`: what to call the Google login that was tried."""
-    errors = []
+    errors, lost = [], None
     for place in places:
         try:
             return place, await TABS(place)
         except Exception as e:  # noqa: BLE001 - try the other place, then report both
             errors.append(f"{login if place['source'] == 'mine' else 'Shared folder'}: {e}")
-    raise ValueError("The sheet did not open. " + " ".join(errors))
+            lost = e.__cause__ if _login_lost(e) else lost
+    raise ValueError("The sheet did not open. " + " ".join(errors)) from lost
 
 
 async def open_system(s: dict, admins_drive: bool = True) -> tuple[dict, list[str]]:
@@ -887,7 +923,8 @@ async def propose(system_id: str) -> dict:
         f = await _find_stages(probe, tabs, s["name"])
     except Exception as e:  # noqa: BLE001 - the panel shows why
         # "opened" with an error means: read, and no stages in it. A Google error halfway is not that.
-        p = {"error": str(e)[:900], "opened": opened and isinstance(e, ValueError), "tabs": tabs, "at": time.time()}
+        p = {"error": str(e)[:900], "opened": opened and isinstance(e, ValueError), "tabs": tabs, "at": time.time(),
+             **({"login": True} if _login_lost(e) else {})}
         db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s", (json.dumps(p), system_id))
         return p
     p = {"source": probe["source"], "tab": f["tab"], "layout": f["layout"], "tabs": tabs, "also": f["also"],
@@ -901,9 +938,9 @@ async def propose(system_id: str) -> dict:
 
 def _looked_at(s: dict) -> bool:
     """BSM AI has looked for this system's stages. Until 2026-12-24 it looked in at most four tabs and kept no "opened":
-    a sheet given up then is looked at once more."""
+    a sheet given up then is looked at once more. So is one that waited for a Google login."""
     p = json.loads(s["proposal"]) if s["proposal"] else {}
-    return bool(p) and ("error" not in p or "opened" in p) and not _too_fast(p)
+    return bool(p) and ("error" not in p or "opened" in p) and not _too_fast(p) and not p.get("login")
 
 
 def _too_fast(answer: dict) -> bool:
@@ -923,8 +960,8 @@ async def _patiently(step, again=None) -> dict:
 
 
 async def autodetect_all(only_new: bool = False, limit: int | None = None) -> dict:
-    """Look for the stages of every system that needs setup (only_new: those never looked at)."""
-    todo = [s for s in _candidates() if not (only_new and _looked_at(s))][:limit]
+    """Look for the stages of every system that needs setup (only_new: those with no answer yet, never tried ones first)."""
+    todo = sorted((s for s in _candidates() if not (only_new and _looked_at(s))), key=lambda s: bool(s["proposal"]))[:limit]
     AUTODETECT.update(running=True, step="find", done=0, total=len(todo), found=0, failed=0, connected=0)
     try:
         for s in todo:
@@ -1003,7 +1040,7 @@ async def connect_all() -> dict:
 
 # ---- the FMS panel's list -----------------------------------------------------------------
 
-STATES = ("juda", "setup_baaki", "sheet_nahi_khuli", "layout_badla", "sirf_link", "band")
+STATES = ("juda", "setup_baaki", "login_gaya", "sheet_nahi_khuli", "layout_badla", "sirf_link", "band")
 
 
 def _state(s: dict) -> str:
@@ -1012,13 +1049,34 @@ def _state(s: dict) -> str:
     if s["kind"] != "fms" or not s["layout"]:
         return "setup_baaki" if s["spreadsheet_id"] else "sirf_link"
     if s["last_error"]:
-        return "layout_badla" if s["last_error"] == LAYOUT_CHANGED else "sheet_nahi_khuli"
+        return {LAYOUT_CHANGED: "layout_badla", LOGIN_LOST: "login_gaya"}.get(s["last_error"], "sheet_nahi_khuli")
     return "juda"
 
 
-def panel(only: set[str] | None = None) -> dict:
+def _waits_for(s: dict, m: dict) -> str:
+    """The email of the person whose Google sign-in this system's sheet waits for, "" for nobody's. `m`: master()."""
+    state = _state(s)
+    if state == "login_gaya":
+        return s["added_by"].lower()
+    if state == "setup_baaki" and s["proposal"] and json.loads(s["proposal"]).get("login"):
+        return (m.get("added_by") or s["added_by"]).lower()
+    return ""
+
+
+def _list_waits_for(m: dict) -> str:
+    """The same for the company's system list."""
+    return (m.get("added_by") or "").lower() if m.get("source") == "mine" and m.get("last_error") == LOGIN_LOST else ""
+
+
+def _sign_ins(emails: list[str], me: str) -> list[dict]:
+    """Whose Google login sheets wait for, `me` first. "back": they have signed in, their sheets are being read again."""
+    return sorted(({"name": access.name_of(who), "me": who == me.lower(), "sheets": n, "back": google_login.drive_connected(who)}
+                   for who, n in Counter(filter(None, emails)).items()), key=lambda x: (not x["me"], -x["sheets"]))
+
+
+def panel(only: set[str] | None = None, me: str = "") -> dict:
     """Every department's systems with where each one stands, its skill and its last accuracy check.
-    `only`: the departments this person sees (None = all, with the company's system list)."""
+    `only`: the departments this person sees (None = all, with the company's system list); `me`: their email."""
     checks = last_checks()
     skills = {r["id"] for r in db.rows("SELECT id FROM skills WHERE id LIKE 'sys-%%'")}
     systems = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
@@ -1043,10 +1101,12 @@ def panel(only: set[str] | None = None) -> dict:
                     "match": sum(1 for x in mine if x["check"] and x["check"]["match"]),
                     "mismatch": sum(1 for x in mine if x["check"] and not x["check"]["match"])})
     m = master()
+    waits = [_waits_for(s, m) for s in systems if only is None or s["department_id"] in only]
     every = [{"department": d["name"], "status": x["status"]} for d in out for x in d["systems"]]
     return {"departments": out, "summary": fms_master.summary(every),
             "master": {k: m.get(k) for k in ("spreadsheet_id", "tab", "source", "last_sync_at", "last_error", "total",
                                               "skipped")} if m.get("spreadsheet_id") and only is None else None,
+            "sign_in": _sign_ins([*waits, _list_waits_for(m) if only is None else ""], me),
             "autodetect": dict(AUTODETECT)}
 
 
@@ -1054,7 +1114,7 @@ def _proposal_out(raw: str, look: list[str] | None = None) -> dict | None:
     if not raw:
         return None
     p = json.loads(raw)
-    return {**{k: p[k] for k in ("error", "opened", "tab", "source", "stages", "jobs", "unparsed", "unread", "tabs", "also",
+    return {**{k: p[k] for k in ("error", "opened", "login", "tab", "source", "stages", "jobs", "unparsed", "unread", "tabs", "also",
                                  "left_out", "at") if k in p}, "to_check": look or []}
 
 
@@ -1067,6 +1127,8 @@ def _no_numbers(s: dict, look: list[str] | None) -> str:
     p = json.loads(s["proposal"]) if s["proposal"] else {}
     if _too_fast(p):
         return "Google was busy when BSM AI looked in its sheet. Press 'Connect all sheets' again."
+    if p.get("login"):
+        return "Its sheet waits for the Google login of the person who connected it."
     if p.get("error"):
         return "Its sheet does not open for BSM AI." if p.get("opened") is False else "No stages (Plan / Actual) found in its sheet."
     if not p:

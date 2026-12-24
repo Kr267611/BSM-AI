@@ -47,7 +47,7 @@ def _get(url: str, params: dict | None = None, raw: bool = False):
     try:
         token = google_login.access_token(_user())
     except google_login.GoogleError as e:
-        raise ToolInputError(str(e))
+        raise ToolInputError(str(e)) from e
     r = requests.get(url, params=params, headers={"authorization": f"Bearer {token}"}, timeout=TIMEOUT)
     if r.status_code in (403, 404):
         raise ToolInputError("File not found, or this user has no access to it.")

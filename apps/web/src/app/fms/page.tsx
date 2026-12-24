@@ -17,19 +17,19 @@ import FmsReport from "@/components/FmsReport";
 import { Chat } from "@/components/Chat";
 import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
-import { notFound, unreadNote } from "@/lib/fmsSetup";
+import { notFound, signInNote, unreadNote, type SignIn } from "@/lib/fmsSetup";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { useKept } from "@/lib/useKept";
-import { api, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
+import { api, googleReloginUrl, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
-type State = "juda" | "setup_baaki" | "sheet_nahi_khuli" | "layout_badla" | "sirf_link" | "band";
+type State = "juda" | "setup_baaki" | "login_gaya" | "sheet_nahi_khuli" | "layout_badla" | "sirf_link" | "band";
 type LastCheck = { match: boolean; checked_at: number; doer: string; date_from: string; date_to: string };
 type System = {
   id: string; name: string; format: string; status: string; state: State; kind: string; link: string; tab: string;
   source: string; spreadsheet_id: string; last_read_at: number | null; last_error: string; skill_id: string | null;
   check: LastCheck | null; pc: string; hod: string; owner: string; links: { kind: string; url: string }[];
   in_sheet: boolean; from_sheet: boolean; tabs: string[] | null;
-  proposal: { error?: string; opened?: boolean; to_check: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; unread?: { cell: string; text: string }[]; tabs?: string[];
+  proposal: { error?: string; opened?: boolean; login?: boolean; to_check: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; unread?: { cell: string; text: string }[]; tabs?: string[];
     stages?: { name: string; doer: string; doer_col: number | null }[] } | null;
   health: { check_status: number; duplicate: number; rows: number; unparsed: number } | null;
 };
@@ -43,11 +43,11 @@ type CheckRow = {
 type CheckResult = { date_from: string; date_to: string; doer: string; rows: CheckRow[]; matched: number; mismatched: number };
 
 const STATE_TEXT: Record<State, string> = {
-  juda: "Connected", setup_baaki: "Setup pending", sheet_nahi_khuli: "Sheet won't open", layout_badla: "Layout changed",
-  sirf_link: "Link only", band: "Not rolled out",
+  juda: "Connected", setup_baaki: "Setup pending", login_gaya: "Sign in again", sheet_nahi_khuli: "Sheet won't open",
+  layout_badla: "Layout changed", sirf_link: "Link only", band: "Not rolled out",
 };
 const STATE_CLS: Record<State, string> = {
-  juda: "bg-ok-soft text-ok", setup_baaki: "bg-attn-soft text-attn", sheet_nahi_khuli: "bg-bad-soft text-bad",
+  juda: "bg-ok-soft text-ok", setup_baaki: "bg-attn-soft text-attn", login_gaya: "bg-attn-soft text-attn", sheet_nahi_khuli: "bg-bad-soft text-bad",
   layout_badla: "bg-bad-soft text-bad", sirf_link: "bg-paper text-ink-3", band: "bg-paper text-ink-3",
 };
 const COUNT_COLS: { key: keyof Counts; label: string }[] = [
@@ -122,7 +122,7 @@ type Master = {
   skipped?: { row: number; name: string; reason: string }[];
 };
 type Auto = { running: boolean; step: "find" | "connect"; done: number; total: number; found: number; failed: number; connected: number };
-type Panel = { departments: Dept[]; summary: SummaryRow[]; master: Master | null; autodetect: Auto };
+type Panel = { departments: Dept[]; summary: SummaryRow[]; master: Master | null; sign_in: SignIn[]; autodetect: Auto };
 
 const GROUPS: { id: Group; label: string }[] = [
   { id: "roll_out", label: "Roll out" }, { id: "alignment", label: "Alignment / Creation / Planned" },
@@ -156,11 +156,12 @@ function SystemsTab() {
   const [onlyDept, setOnlyDept] = useState("");
 
   const running = data?.autodetect.running ?? false;
+  const changing = running || (data?.sign_in.some((x) => x.back) ?? false);
   useEffect(() => {
-    if (!running) return;
+    if (!changing) return;
     const t = setInterval(load, 2500);
     return () => clearInterval(t);
-  }, [running, load]);
+  }, [changing, load]);
 
   async function act(label: string, fn: () => Promise<unknown>) {
     setBusy(label);
@@ -197,6 +198,13 @@ function SystemsTab() {
       {error && <div className="mb-4"><ErrorNote text={error} /></div>}
       {!data ? <Waiting what="systems" error={notLoaded} retry={load} />
         : notLoaded && <div className="mb-4"><ErrorNote text={`This is the last list. A new one did not come: ${notLoaded}`} /></div>}
+
+      {data?.sign_in.map((x, i) => (
+        <div key={i} role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-attn/30 bg-attn-soft px-4 py-3 text-[14px]">
+          <p>{x.back && <RefreshCw size={13} className="mr-1.5 inline animate-spin motion-reduce:animate-none" />}{signInNote(x)}</p>
+          {x.me && !x.back && <a className={btnPrimary} href={googleReloginUrl()}>Sign in with Google</a>}
+        </div>
+      ))}
 
       {data && data.summary.length > 0 && (
         <SummaryTable rows={data.summary} active={onlyDept} onPick={(d) => setOnlyDept(onlyDept === d ? "" : d)} />

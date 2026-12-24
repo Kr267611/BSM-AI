@@ -320,6 +320,9 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
+- **Whose login**: a sheet that is not in the shared folder is read with the Google login of the person who connected it
+  (`added_by`). When that login ends (Google took it back, or a restart without `APP_SECRET`), the state is *Sign in again*
+  (`LOGIN_LOST`) and the page names the person. Their next Google sign-in reads all of it again (`login_back`).
 - **Speed** (`docs/superpowers/specs/2026-12-24-fms-faster-design.md`): only waiting for Google happens on the server's main
   line; cells to jobs, saving and scoring run in worker threads (`_save_read`, `recompute`), so requests are answered
   meanwhile. New slow work belongs there too. An unchanged sheet is not written again, and a page loads only its period's
