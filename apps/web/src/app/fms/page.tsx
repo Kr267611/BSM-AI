@@ -15,6 +15,7 @@ import FmsReminders from "@/components/FmsReminders";
 import FmsDashboard from "@/components/FmsDashboard";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
+import FmsQuestions from "@/components/FmsQuestions";
 import { Chat } from "@/components/Chat";
 import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
@@ -22,6 +23,7 @@ import { TabTicks } from "@/components/TabTicks";
 import { firstTicks, lookNote, notFound, signInNote, uncountedNote, unreadNote, type Part, type SignIn } from "@/lib/fmsSetup";
 import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { fmsTabs } from "@/lib/fmsTabs";
+import { nextSystem, waitingNote, type Waiting as Questions } from "@/lib/fmsQuestions";
 import { useKept } from "@/lib/useKept";
 import { api, googleReloginUrl, post, put, timeAgo, type AttachedSheet } from "@/lib/api";
 
@@ -143,6 +145,8 @@ const filterCls = inputCls.replace("w-full", "w-auto");
 function SystemsTab() {
   const companyWide = mayRunCompanyWide(useMe());
   const { data, error: notLoaded, load } = useKept<Panel>("/api/fms");
+  const { data: questions, load: loadQuestions } = useKept<Questions>("/api/fms/questions", data?.departments.reduce((n, d) => n + d.counts.juda, 0));
+  const mayEdit = can(useMe(), "fms", "edit");
   const [error, setError] = useState(""); // of something done here
   const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState("");
@@ -186,6 +190,12 @@ function SystemsTab() {
     (!needle || [s.name, s.pc, s.hod, s.owner].some((v) => v.toLowerCase().includes(needle))) &&
     (!group || groupOf(s.status) === group) && (!fmt || s.format === fmt) && (!pc || s.pc === pc) &&
     (!state || s.state === state);
+  const openOf = new Map(questions?.systems.map((x) => [x.system_id, x]));
+  const next = nextSystem(questions, open?.system.id ?? "");
+  function ask(id: string | null) {
+    const dept = data?.departments.find((d) => d.systems.some((s) => s.id === id));
+    if (dept) setOpen({ dept, system: dept.systems.find((s) => s.id === id)! });
+  }
   const depts = (data?.departments ?? [])
     .filter((d) => !onlyDept || d.name === onlyDept)
     .map((d) => ({ ...d, list: d.systems.filter(shown) }))
@@ -241,6 +251,13 @@ function SystemsTab() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {questions && questions.open > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3 text-[13.5px]">
+          <p className="max-w-[72ch] text-ink-2">{waitingNote(questions)}</p>
+          {mayEdit && <button className={btnPrimary} onClick={() => ask(nextSystem(questions, ""))}>Answer them</button>}
         </div>
       )}
 
@@ -335,6 +352,12 @@ function SystemsTab() {
                               {notFound(s.proposal)?.short} · why
                             </button>
                           )}
+                          {(openOf.get(s.id)?.open ?? 0) > 0 && (
+                            <button className={`whitespace-nowrap text-left text-[12.5px] hover:underline ${openOf.get(s.id)!.doubts ? "text-attn" : "text-accent"}`}
+                              onClick={() => setOpen({ dept: d, system: s })}>
+                              {openOf.get(s.id)!.open} {openOf.get(s.id)!.open === 1 ? "question" : "questions"}
+                            </button>
+                          )}
                           {s.check && (
                             <span className={`whitespace-nowrap text-[12px] ${s.check.match ? "text-ok" : "text-bad"}`}>
                               {s.check.match ? "✓ match" : "✗ differs"}
@@ -354,7 +377,8 @@ function SystemsTab() {
           </section>
         ))}
       </div>
-      {open && <SystemDrawer dept={open.dept} system={open.system} onClose={() => setOpen(null)} onChanged={load} />}
+      {open && <SystemDrawer key={open.system.id} dept={open.dept} system={open.system} onClose={() => setOpen(null)}
+        onChanged={() => { load(); loadQuestions(); }} onNext={next ? () => ask(next) : undefined} />}
     </div>
   );
 }
@@ -556,10 +580,11 @@ function ImportBox({ onDone, onClose }: { onDone: () => void; onClose: () => voi
   );
 }
 
-function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system: System; onClose: () => void; onChanged: () => void }) {
+function SystemDrawer({ dept, system, onClose, onChanged, onNext }: { dept: Dept; system: System; onClose: () => void; onChanged: () => void; onNext?: () => void }) {
   const me = useMe();
   const edit = can(me, "fms", "edit");
   const [setting, setSetting] = useState((system.state === "setup_baaki" && !system.proposal) || system.state === "layout_badla");
+  const [answers, setAnswers] = useState(0); // saved here so far: each one changes the skill's text
   const sheetBased = Boolean(system.spreadsheet_id);
   const linked = system.links.find(isSheet);
   const counted = system.counted ?? (system.tab ? [system.tab] : []);
@@ -593,6 +618,8 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
         {system.last_error && <div className="mt-3"><ErrorNote text={system.last_error} /></div>}
         {!system.in_sheet && <p className="mt-3 text-[13px] text-attn">This system is no longer in the company system list. It has not been removed here.</p>}
 
+        {system.state === "juda" && <div className="mt-6"><FmsQuestions systemId={system.id} edit={edit} onSaved={() => { setAnswers((n) => n + 1); onChanged(); }} onNext={onNext} /></div>}
+
         <Section title="Setup" note={sheetBased ? "Which tabs, which stages, which doer. Once confirmed, the score and the skill are built." : sheetNote(system.format, system.links)}>
           {edit && sheetBased && !setting && system.state === "setup_baaki" && system.proposal && (
             <Proposal system={system} onDone={() => { onChanged(); onClose(); }} onManual={() => setSetting(true)} />
@@ -621,7 +648,7 @@ function SystemDrawer({ dept, system, onClose, onChanged }: { dept: Dept; system
 
         {system.health && <Health system={system} />}
 
-        {system.skill_id && <SkillBox id={system.skill_id} systemId={system.id} />}
+        {system.skill_id && <SkillBox key={answers} id={system.skill_id} systemId={system.id} />}
 
         {(sheetBased || system.check) && <Section title="Last accuracy check">
           {system.check ? (

@@ -6,7 +6,7 @@ import { errText } from "@/components/DepartmentScore";
 import { api, post, put } from "@/lib/api";
 import { phoneLabel } from "@/lib/followUp";
 
-type Doer = { doer: string; phone: string; email: string; late_now: number; in_sheet: boolean };
+type Doer = { doer: string; phone: string; email: string; emp_id: string; late_now: number; in_sheet: boolean };
 type Dept = { id: string; name: string; head: { name: string; phone: string }; doers: Doer[] };
 type Pasted = { saved: number; problems: { line: number; doer: string; reason: string }[] };
 
@@ -27,7 +27,7 @@ export default function FmsDoers() {
   return (
     <div>
       <p className="mb-4 max-w-2xl text-[14px] text-ink-2">
-        The names come from the FMS sheets. Add each doer&apos;s WhatsApp number for reminders, and the email they sign in with so they
+        The names come from the FMS sheets. A doer is a person with an employee ID. Add also the WhatsApp number for reminders, and the email they sign in with so they
         can see their own score (they also need a login on the Access page).
         {data && all.length > 0 && <b className="font-semibold"> {withNumber} of {all.length} have a number.</b>}
       </p>
@@ -40,10 +40,10 @@ export default function FmsDoers() {
             <p className="mt-3 text-[14px] text-ink-3">No doers yet. They appear once a system of this department is connected.</p>
           ) : (
             <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-surface">
-              <table className="w-full min-w-[720px] text-[14px]">
+              <table className="w-full min-w-[860px] text-[14px]">
                 <thead className="border-b border-line text-left text-[12.5px] text-ink-3">
                   <tr><th className="px-3 py-2 font-medium">Doer</th><th className="px-3 py-2 font-medium">Late now</th>
-                    <th className="px-3 py-2 font-medium">WhatsApp number</th><th className="px-3 py-2 font-medium">Login email</th><th className="px-3 py-2" /></tr>
+                    <th className="px-3 py-2 font-medium">Employee ID</th><th className="px-3 py-2 font-medium">WhatsApp number</th><th className="px-3 py-2 font-medium">Login email</th><th className="px-3 py-2" /></tr>
                 </thead>
                 <tbody>{d.doers.map((x) => <DoerRow key={x.doer} dept={d.id} row={x} onSaved={load} />)}</tbody>
               </table>
@@ -90,16 +90,18 @@ function HeadRow({ dept, onSaved }: { dept: Dept; onSaved: () => void }) {
 function DoerRow({ dept, row, onSaved }: { dept: string; row: Doer; onSaved: () => void }) {
   const [phone, setPhone] = useState(phoneLabel(row.phone));
   const [email, setEmail] = useState(row.email);
+  const [empId, setEmpId] = useState(row.emp_id);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const changed = phone !== phoneLabel(row.phone) || email !== row.email;
+  const changed = phone !== phoneLabel(row.phone) || email !== row.email || empId !== row.emp_id;
 
   async function save() {
     setBusy(true);
     try {
-      const saved = await put<{ phone: string; email: string }>("/api/fms/doers", { department_id: dept, doer: row.doer, phone, email });
+      const saved = await put<{ phone: string; email: string; emp_id: string }>("/api/fms/doers", { department_id: dept, doer: row.doer, phone, email, emp_id: empId });
       setPhone(phoneLabel(saved.phone));
       setEmail(saved.email);
+      setEmpId(saved.emp_id);
       setError("");
       onSaved();
     } catch (e) {
@@ -114,6 +116,9 @@ function DoerRow({ dept, row, onSaved }: { dept: string; row: Doer; onSaved: () 
     <tr className="border-b border-line last:border-0">
       <td className="px-3 py-2 font-medium">{row.doer}{!row.in_sheet && <div className="text-[12.5px] font-normal text-ink-3">not in any sheet now</div>}</td>
       <td className={`px-3 py-2 tabular-nums ${row.late_now ? "font-semibold text-bad" : "text-ink-3"}`}>{row.late_now}</td>
+      <td className="w-32 px-3 py-2">
+        <input aria-label={`Employee ID of ${row.doer}`} className={inputCls} value={empId} onChange={(e) => setEmpId(e.target.value)} onKeyDown={key} />
+      </td>
       <td className="px-3 py-2">
         <input aria-label={`WhatsApp number of ${row.doer}`} className={inputCls} inputMode="tel" value={phone} placeholder="98765 43210"
           onChange={(e) => setPhone(e.target.value)} onKeyDown={key} />
@@ -149,7 +154,7 @@ function PasteBox({ onDone }: { onDone: () => void }) {
   if (!open) return <button className={btnGhost} onClick={() => setOpen(true)}>Paste many at once</button>;
   return (
     <div className="rounded-xl border border-line-strong bg-surface p-4">
-      <label className="text-[13px] text-ink-2">Copy these columns from a sheet and paste: Department, Doer, WhatsApp number, Email
+      <label className="text-[13px] text-ink-2">Copy these columns from a sheet and paste: Department, Doer, WhatsApp number, Email, Employee ID
         <textarea rows={6} className={`${inputCls} mt-1 font-mono`} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       {error && <div className="mt-3"><ErrorNote text={error} /></div>}

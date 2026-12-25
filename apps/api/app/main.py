@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_dashboard, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_answers, fms_dashboard, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -1200,6 +1200,7 @@ class DoerIn(BaseModel):
     doer: str
     phone: str = ""
     email: str = ""
+    emp_id: str | None = None  # None: the page did not ask
 
 
 class HeadIn(BaseModel):
@@ -1227,7 +1228,7 @@ def fms_doer_list(request: Request):
 @app.put("/api/fms/doers")
 def fms_doer_save(body: DoerIn, request: Request):
     _department_access(request, body.department_id)
-    return _dept_call(fms_doers.save, body.department_id, body.doer, body.phone, body.email, _user(request))
+    return _dept_call(fms_doers.save, body.department_id, body.doer, body.phone, body.email, _user(request), body.emp_id)
 
 
 @app.post("/api/fms/doers/import")
@@ -1313,6 +1314,38 @@ async def fms_skill_redraft(sid: str, request: Request):
     _system_access(request, sid)
     try:
         return await departments.redraft_skill(sid)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except (ValueError, ToolInputError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+class FmsAnswerIn(BaseModel):
+    key: str
+    value: dict
+
+
+class FmsAnswersIn(BaseModel):
+    answers: list[FmsAnswerIn]
+
+
+@app.get("/api/fms/questions")
+def fms_questions_open(request: Request):
+    """The connected systems this person sees, with how many questions about their sheet are open."""
+    return fms_answers.overview(_only(request))
+
+
+@app.get("/api/fms/systems/{sid}/questions")
+def fms_system_questions(sid: str, request: Request):
+    _system_access(request, sid)
+    return _dept_call(fms_answers.of_system, sid)
+
+
+@app.put("/api/fms/systems/{sid}/answers")
+async def fms_system_answers(sid: str, body: FmsAnswersIn, request: Request):
+    _system_access(request, sid)
+    try:
+        return await fms_answers.answer(sid, [a.model_dump() for a in body.answers], _user(request))
     except KeyError as e:
         raise HTTPException(404, str(e).strip("'\"")) from e
     except (ValueError, ToolInputError) as e:

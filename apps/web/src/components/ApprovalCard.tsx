@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { post } from "@/lib/api";
-import type { DriveCard, SheetCard } from "@/lib/api";
+import type { AnswersCard, DriveCard, SheetCard } from "@/lib/api";
 import type { ApprovalStep } from "@/lib/turns";
 
 export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
@@ -44,7 +44,9 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
         </ul>
       )}
 
-      {approval.card && "kind" in approval.card ? (
+      {approval.card && "kind" in approval.card && approval.card.kind === "answers" ? (
+        <AnswersCardTable card={approval.card} />
+      ) : approval.card && "kind" in approval.card ? (
         <DriveCardTable card={approval.card} />
       ) : approval.card ? (
         <SheetCardTable card={approval.card} />
@@ -83,6 +85,28 @@ export function ApprovalCard({ approval }: { approval: ApprovalStep }) {
         </button>
       </div>
     </section>
+  );
+}
+
+/** Every answer that will be saved, beside what BSM AI goes by until now. */
+function AnswersCardTable({ card }: { card: AnswersCard }) {
+  return (
+    <div className="scroll-thin mt-3 max-h-72 overflow-auto rounded-lg border border-line bg-surface">
+      <table className="w-full text-left text-[13px]">
+        <thead className="sticky top-0 bg-paper text-[12px] text-ink-3">
+          <tr><th className="px-3 py-1.5 font-medium">Question</th><th className="px-3 py-1.5 font-medium">Until now</th><th className="px-3 py-1.5 font-medium">Answer</th></tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {card.rows.map((r) => (
+            <tr key={r.key}>
+              <td className="px-3 py-1.5">{r.stage && <b className="font-medium">{r.stage}: </b>}{r.ask}</td>
+              <td className="px-3 py-1.5 text-ink-3">{r.before || "—"}</td>
+              <td className="px-3 py-1.5 text-ink">{r.after}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

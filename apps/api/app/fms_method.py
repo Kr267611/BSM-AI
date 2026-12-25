@@ -165,7 +165,7 @@ def read(values: list[list], layout: dict) -> dict:
         status = s["status_col"] if s["status_col"] is not None and not re.search("remark", heading(s["status_col"]), re.I) else None
         words, texts = _count(values, data, status) if status is not None else ([], 0)
         out.append({"no": no, "name": s["name"], "what": what if what and not STEP_NO.fullmatch(what) else STEP_NO.sub("", s["name"]) or s["name"],
-                    "who": who or s["doer"], "who_column": heading(s["doer_col"]), "how": how, "when": when, "tat": days,
+                    "who": s["doer"] if s.get("answered") and s["doer"] else who or s["doer"], "who_column": heading(s["doer_col"]), "how": how, "when": when, "tat": days,
                     "fill": {"plan": fl.column(s["plan_col"]), "actual": fl.column(s["actual_col"]), "status": fl.column(status) if status is not None else ""},
                     "words": words if texts <= FEW_WORDS else [], "texts": texts})
 
@@ -258,6 +258,11 @@ def _with_rules(stage: dict, rules: list[dict]) -> list[dict]:
     used = {w["text"].casefold() for w in stage["words"]}
     return [{**w, **(_leads(own[k]["next"]) if (k := w["text"].casefold()) in own else {"next": None, "closed": False})} for w in stage["words"]] \
         + [{"text": r["status"], "n": 0, **_leads(r["next"])} for k, r in own.items() if k not in used]
+
+
+def unruled(stage: dict, rules: list[dict]) -> list[str]:
+    """The statuses in use at a stage that the Rules tab has no line for; [] for a sheet without rules."""
+    return [w["text"] for w in _with_rules(stage, rules) if w["next"] is None and not w["closed"]] if rules else []
 
 
 def _join(items: list) -> str:

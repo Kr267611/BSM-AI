@@ -237,6 +237,8 @@ def _approval_summary(name: str, args: dict, card: dict | None = None) -> str:
         return f"{card['count']} changes to your Google Sheet '{card['spreadsheet']}' › {card['tab']}"
     if name == "fms_fix_apply" and card:
         return f"{card['count']} changes to the sheet of {card['spreadsheet']} › {card['tab']}"
+    if name == "fms_answer" and card:
+        return f"{card['count']} {'answer' if card['count'] == 1 else 'answers'} about {card['system']}: BSM AI scores and explains it by them from now on"
     if name == "mydrive_change_apply" and card:
         return f"{card['count']} file changes in your Google Drive"
     if name == "wa_send":

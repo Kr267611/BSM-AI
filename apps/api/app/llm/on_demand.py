@@ -25,6 +25,8 @@ GROUPS = {
     "fms_problems": "what is wrong in an FMS sheet: mistyped dates, formula errors, headings, the company's score",
     "fms_fix_preview": "correct cells or formulas in an FMS sheet: the plan",
     "fms_fix_apply": "write that plan after the person approves",
+    "fms_questions": "what is still unclear about an FMS sheet: its open questions for people, and their answers",
+    "fms_answer": "save the person's answers to those questions, after a card",
     "sheet_edit_": "change cells in a Google Sheet of the shared BSM AI folder",
     "mydrive_change_": "change files in the person's own Google Drive: rename, move, Trash, restore, Google Doc text",
     "mydrive_sheet_edit_": "change cells in a Google Sheet of the person's own Drive",
