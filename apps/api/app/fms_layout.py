@@ -413,6 +413,19 @@ def unread(values: list[list], layout: dict, limit: int = 5) -> list[dict]:
     return out
 
 
+def _same(cell, word: str) -> bool:
+    return re.sub(r"\.0$", "", _text(cell)).casefold() == _text(word).casefold()
+
+
+def _doer(values: list[list], r: int, s: dict) -> str:
+    """Who does this stage of this row: on a condition that a person gave (fms_questions) its doer, else the name in the doer
+    column, else the stage's own."""
+    for rule in s.get("doer_rules") or []:
+        if _same(_cell(values, r, rule["col"]), rule["is"]):
+            return rule["doer"]
+    return (_text(_cell(values, r, s["doer_col"])) if s.get("doer_col") is not None else "") or s["doer"]
+
+
 def extract(values: list[list], layout: dict, system: str, tab: str = "") -> tuple[list[StageJob], int]:
     """One StageJob per (data row x stage) whose Plan is a date, and how many cells that should be a date could not be
     read. Words like "Not Required" are not counted (`words`), nor an Actual without a Plan date: there is no job."""
@@ -427,8 +440,7 @@ def extract(values: list[list], layout: dict, system: str, tab: str = "") -> tup
                 unparsed += broken(raw_plan)
                 continue
             unparsed += actual is None and broken(raw_actual)
-            doer = _text(_cell(values, r, s["doer_col"])) if s.get("doer_col") is not None else ""
-            jobs.append(StageJob(system=system, row_no=r + 1, row_key=key, stage=s["name"], doer=doer or s["doer"],
+            jobs.append(StageJob(system=system, row_no=r + 1, row_key=key, stage=s["name"], doer=_doer(values, r, s),
                                  plan=plan, actual=actual, tab=tab))
     return jobs, unparsed
 

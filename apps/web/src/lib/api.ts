@@ -211,9 +211,9 @@ export type AgentEvent =
   | { type: "llm"; step: number; model: string; thinking: string; text: string; input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: number; notes: string[] }
   | { type: "tool_call"; step: number; id: string; name: string; input: Record<string, unknown>; needs_approval: boolean }
   | { type: "tool_result"; id: string; ok: boolean; result?: Record<string, unknown>; rows?: number; ms?: number; error?: string }
-  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | DriveCard | null }
+  | { type: "approval_required"; approval_id: string; tool: string; input: Record<string, unknown>; summary: string; card?: SheetCard | DriveCard | AnswersCard | null }
   | { type: "approval_result"; approval_id: string; decision: string }
-  | { type: "auto_approved"; id: string; tool: string; summary: string; card?: SheetCard | DriveCard | null } // ran without a card (Auto)
+  | { type: "auto_approved"; id: string; tool: string; summary: string; card?: SheetCard | DriveCard | AnswersCard | null } // ran without a card (Auto)
   | { type: "file"; step: number; file_id: string; name: string; mime: string }
   | { type: "screen"; step: number; pc?: string; image?: string }
   | { type: "answer_delta"; text: string } // the next words of the answer; `answer` brings all of it at the end
@@ -244,6 +244,8 @@ export type DriveCardRow = {
   count?: number | null;
   link: string;
 };
+/** The answers about an FMS sheet that the AI wants to save (fms_ask.card). */
+export type AnswersCard = { kind: "answers"; system: string; count: number; rows: { key: string; tab: string; stage: string; ask: string; before: string; after: string }[] };
 export type DriveCard = { kind: "drive"; plan_id: string; count: number; actions: DriveCardRow[] };
 export type DriveChange = {
   id: string;

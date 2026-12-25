@@ -73,6 +73,17 @@ to dono score alag aate hain: fms_problems ye batata hai.
 - Key column (jaise Lot|Quality) se row pehchaano. Akele lot number pe bharosa mat karo: same lot alag
   quality/party mein repeat hota hai. "DUPLICATE" wali rows ka alag zikr karo.
 
+## Sheet se saaf na ho to: sawaal poochho
+
+Har connected system ke liye BSM AI khud sawaal banata hai. Pehle: ye **FMS** hai, **checklist** hai ya simple **task list**; aur stages ki Actual
+date alag-alag aati hai ya **poora kaam hone par sabme ek saath** (tab tak sab pending dikhte hain). Har **doer** ke liye: ye kaun hai, naam
+aur **employee ID** (doer hamesha ek insaan hai; "HOD" ya "PC" role hai, doer nahi). Phir har stage ke liye: **Plan column** kaunsa, **Actual column** kaunsa,
+**doer** kaun, **kis condition pe** kaunsa doer (jaise Type = Export ho to Ramesh), aur **Plan date kis hisaab se** banti hai. Saath mein:
+Rules tab mein jo status nahi hai wo kahan jaata hai, aur jis stage ka Actual column nahi hai uska kaam kaise dikhega.
+- Khule sawaal: **fms_questions**. Jawab: **fms_answer** (card ke baad), ya FMS page > Systems > system kholo > Questions.
+- Jawab ka andaza mat lagao; jo user bole wahi save karo. Ek baar mein ek stage poochho, apna andaza bata ke.
+- Jawab system ki skill mein "Questions answered by people" mein milte hain. Wahan aur sheet mein farak ho to log ka jawab sahi maano.
+
 ## MIS score (company ka formula)
 
 Ek hi score, negative mein (0 = perfect, -100 = kuch nahi hua). Company ki scoring sheets (Task Count,

@@ -15,14 +15,14 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
-from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_method, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
+from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_method, fms_questions, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -67,6 +67,7 @@ ALTER TABLE dept_systems ADD COLUMN IF NOT EXISTS pc TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS tabs TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS dept_methods (system_id TEXT PRIMARY KEY, about TEXT NOT NULL DEFAULT '', sheet TEXT NOT NULL DEFAULT '',
     extra TEXT NOT NULL DEFAULT '', extra_at DOUBLE PRECISION);
+ALTER TABLE dept_methods ADD COLUMN IF NOT EXISTS cols TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS dept_checks (id TEXT PRIMARY KEY, system_id TEXT, doer TEXT, sheet_id TEXT, tab TEXT,
     date_from DATE, date_to DATE, sheet TEXT, ours TEXT, match INTEGER, checked_by TEXT, checked_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer TEXT,
@@ -102,8 +103,8 @@ def init() -> None:
         # Until 2026-12-24 a missing Google login was saved like a sheet that does not open: look at those once more.
         con.execute("""UPDATE dept_systems SET proposal='' WHERE proposal LIKE '%in with Google again%'
                        AND proposal NOT LIKE '%"login"%' AND layout=''""")
-    from . import fms_doers, fms_remind, fms_report  # they use this module
-    for part in (fms_doers, fms_remind, fms_report):
+    from . import fms_answers, fms_doers, fms_remind, fms_report  # they use this module
+    for part in (fms_answers, fms_doers, fms_remind, fms_report):
         part.init()
 
 
@@ -218,6 +219,7 @@ def delete_department(dept_id: str) -> None:
     db.execute("DELETE FROM warehouse.dept_weekly_scores WHERE department_id=%s", (dept_id,))
     for sys_ in systems:
         db.execute("DELETE FROM dept_methods WHERE system_id=%s", (sys_["id"],))
+        db.execute("DELETE FROM dept_answers WHERE system_id=%s", (sys_["id"],))
         db.execute("DELETE FROM skills WHERE id=%s", (skill_id(sys_["id"]),))
         db.execute("DELETE FROM dept_checks WHERE system_id=%s", (sys_["id"],))
     db.execute("DELETE FROM dept_doer_alias WHERE department_id=%s", (dept_id,))
@@ -431,17 +433,20 @@ async def learn_methods(limit: int = METHODS_PER_SYNC) -> int:
 
 
 async def first_read(system_id: str) -> dict:
-    """Read a newly set-up FMS sheet: draft its skill (with its Rules tab flow), then score it."""
+    """Read a newly set-up FMS sheet: draft its skill (with its Rules tab flow and people's answers), then score it."""
+    from . import fms_answers  # it uses this module
     s = _system(system_id)
     if s["kind"] != "fms" or not s["layout"]:
         return await refresh_system(system_id)
     try:
-        read = await _read_tabs(s)
+        s, read = await _read_settled(s)
     except Exception:  # noqa: BLE001 - refresh_system reads again and records the error for the panel
         return await refresh_system(system_id)
     rules = await _rules(s)
     await asyncio.to_thread(save_system_skill, system_id, [r["top"] for r in read], rules)
-    return await refresh_system(system_id, read)
+    out = await refresh_system(system_id, read)
+    await asyncio.to_thread(fms_answers.write_skill, system_id)  # once more: the headings are known only now
+    return out
 
 
 async def redraft_skill(system_id: str) -> dict:
@@ -462,11 +467,12 @@ def skill_id(system_id: str) -> str:
 def save_system_skill(system_id: str, tops: list[list[list]], rules: list[dict] | None = None) -> dict:
     """Draft the system's skill from its sheet; an admin-edited skill is left as it is. `tops`: the first rows of each
     counted tab."""
+    from . import fms_answers  # it uses this module
     s = _system(system_id)
     dept = _department(s["department_id"])["name"]
     sid = skill_id(system_id)
     first, *more = [(tab, layout, top) for (tab, layout), top in zip(counted(s), tops)]
-    content = fms_skill.draft(s["name"], dept, *first, rules=rules, more=more)
+    content = fms_questions.with_section(fms_skill.draft(s["name"], dept, *first, rules=rules, more=more), fms_answers.section(system_id))
     desc = f"{s['name']} ({dept}): stages, doers and how the score is worked out"[:300]
     cur = db.rows("SELECT edited FROM skills WHERE id=%s", (sid,))
     if not cur:
@@ -484,6 +490,7 @@ def remove_system(system_id: str) -> None:
     db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM dept_checks WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM dept_methods WHERE system_id=%s", (system_id,))
+    db.execute("DELETE FROM dept_answers WHERE system_id=%s", (system_id,))
     db.execute("DELETE FROM skills WHERE id=%s", (skill_id(system_id),))
     refresh_grants()
     recompute(s["department_id"])
@@ -670,6 +677,12 @@ def _write_jobs(system: dict, jobs: list[ds.StageJob]) -> bool:
     return True
 
 
+def _by_person(jobs: list[ds.StageJob], layout: dict) -> list[ds.StageJob]:
+    """The jobs with the person that people said a doer is ("HOD" is Ramesh): fms_questions, "person"."""
+    people = layout.get("people") or {}
+    return [replace(j, doer=people.get(ds.normal_doer(j.doer), j.doer)) for j in jobs] if people else jobs
+
+
 def _tab_read(values: list[list], tab: str, layout: dict, system: str) -> dict:
     jobs, unparsed = fms_layout.extract(values, layout, system, tab)
     fits, method = fms_layout.check(values, layout), None
@@ -677,7 +690,7 @@ def _tab_read(values: list[list], tab: str, layout: dict, system: str) -> dict:
         method = {"tab": tab, **fms_method.read(values, layout)} if fits else None
     except Exception:  # noqa: BLE001 - only the dashboard's "How this system works" needs it; the score must not wait for it
         log.exception("Method of tab %s (%s) not understood", tab, system)
-    return {"tab": tab, "fits": fits, "jobs": jobs, "top": values[:HEAD_ROWS], "method": method,
+    return {"tab": tab, "fits": fits, "columns": fms_questions.columns(values, layout) if fits else [], "work": fms_questions.work(jobs), "jobs": _by_person(jobs, layout), "top": values[:HEAD_ROWS], "method": method,
             "health": {**fms_layout.health(values, layout), "unparsed": unparsed}}
 
 
@@ -695,6 +708,9 @@ async def _relearn(s: dict) -> dict:
         with suppress(ValueError):  # no stages any more: the read itself says that the layout changed
             new = fms_layout.detect(heads[tab], title=tab)
             if fms_layout.check(heads[tab], old) and fms_layout.pairs(old) <= fms_layout.pairs(new):
+                told = {(x["plan_col"], x["actual_col"]): x for x in old["stages"] if x.get("answered")}  # a person's word stays
+                new = {**new, "stages": [told.get((x["plan_col"], x["actual_col"]), x) for x in new["stages"]],
+                       "signature": {**new["signature"], **(old["signature"] if told else {})}, **({"people": old["people"]} if old.get("people") else {})}
                 layout, better = new, better or new["stages"] != old["stages"]
         parts.append({"tab": tab, "layout": layout})
     out = json.dumps(fms_tabs.layout_of(parts))
@@ -712,6 +728,14 @@ async def _read_tabs(s: dict) -> list[dict]:
             for tab, layout in counted(s)]
 
 
+async def _read_settled(s: dict) -> tuple[dict, list[dict]]:
+    """_read_tabs with people's answers in the layout (fms_answers); read once more when they changed it."""
+    from . import fms_answers  # it uses this module
+    read = await _read_tabs(s)
+    now = await asyncio.to_thread(fms_answers.settle, s, read)
+    return (s, read) if now["layout"] == s["layout"] else (now, await _read_tabs(now))
+
+
 def _save_read(s: dict, read: list[dict]) -> dict:
     """The jobs in a system's tabs, saved: all of them or none. LookupError when a tab no longer has its stages where
     they were."""
@@ -726,7 +750,7 @@ def _save_read(s: dict, read: list[dict]) -> dict:
                (time.time(), unparsed, json.dumps(health), s["id"]))
     if parts := [r["method"] for r in read if r["method"]]:
         about = next((what for p in parts if (what := p["lines"]["what"])), "")
-        _keep_method(s, about=about, sheet=json.dumps(parts))
+        _keep_method(s, about=about, sheet=json.dumps(parts), cols=json.dumps({r["tab"]: {"columns": r["columns"], "work": r["work"]} for r in read}))
     return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
 
 
@@ -739,7 +763,7 @@ async def refresh_system(system_id: str, read: list[dict] | None = None, rescore
     try:
         if not read:
             s = await _relearn(s)
-            read = await _read_tabs(s)
+            s, read = await _read_settled(s)
         out = await asyncio.to_thread(_save_read, s, read)
     except Exception as e:
         msg = str(e) if isinstance(e, (LookupError, ValueError)) or type(e).__name__ == "ToolInputError" \

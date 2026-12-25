@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_chat, fms_fix, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
+from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_ask, fms_chat, fms_fix, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -411,8 +411,11 @@ FMS_TOOLS = {  # the FMS Bot's tools (Ask FMS): everyone with FMS, limited to th
                           arun=fms_fix.fms_fix_apply, plugin=None, needs_approval=True, fixed_input=True,
                           card=lambda a: fms_fix.card(str(a.get("plan_id") or "")), auto=lambda a: True, precheck=fms_fix.refused,
                           on_reject=lambda a: sheet_edit.reject(str(a.get("plan_id") or ""))),
+    "fms_questions": Tool(ToolSpec("fms_questions", fms_ask.QUESTIONS_DESCRIPTION, fms_ask.QUESTIONS_SCHEMA), fms_ask.fms_questions, plugin=None),
+    "fms_answer": Tool(ToolSpec("fms_answer", fms_ask.ANSWER_DESCRIPTION, fms_ask.ANSWER_SCHEMA), None, arun=fms_ask.fms_answer, plugin=None,
+                       needs_approval=True, fixed_input=True, card=fms_ask.card, precheck=fms_ask.refused),
 }
-FMS_EDIT_TOOLS = {"fms_refresh", "fms_fix_preview", "fms_fix_apply"}
+FMS_EDIT_TOOLS = {"fms_answer", "fms_refresh", "fms_fix_preview", "fms_fix_apply"}
 
 
 def module_for(tool: Tool) -> tuple[str, str] | None:
