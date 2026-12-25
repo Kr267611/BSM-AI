@@ -1,7 +1,7 @@
 // The FMS dashboard's words and its line of weekly scores. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardUrl, change, countJobsUrl, crumbs, datesFault, doersOf, fillText, jobKey, leads, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
+import { boardUrl, byName, change, countJobsUrl, crumbs, datesFault, doersOf, fillText, jobKey, leads, minusText, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
 import { STATE_TEXT } from "../src/lib/fmsStates.ts";
 
 const week = (score_pct, i) => ({ week: `2026-11-0${i + 1}`, score_pct });
@@ -136,4 +136,17 @@ test("dates that make no period say why", () => {
   assert.equal(fault("2026-12-01", "2026-12-11"), "The To date can't be after today.");
   assert.equal(fault("2025-12-10", "2026-12-10"), ""); // 366 days
   assert.equal(fault("2025-12-09", "2026-12-10"), "Pick at most 366 days.");
+});
+
+test("a doer's minus in words: pending costs full, delayed half", () => {
+  const t = { planned: 8, late: 4, pending: 4, minus: 8, score_pct: -75 };
+  assert.equal(minusText(t), "8 of 8 planned tasks cost score: 4 pending (a full minus each) and 4 delayed (half a minus each). The minus points of all systems together make the score, -75.00.");
+  assert.equal(minusText({ planned: 6, late: 0, pending: 0, minus: 0, score_pct: 0 }), "All 6 planned tasks were done on time: no minus.");
+  assert.equal(minusText({ planned: 0, late: 0, pending: 0, minus: 0, score_pct: null }), "No tasks were planned in this period, so there is no score.");
+});
+
+test("a doer is found by any part of the name", () => {
+  const rows = [{ name: "Asha Rao" }, { name: "Ramesh" }];
+  assert.deepEqual(byName(rows, " asha  r"), [rows[0]]);
+  assert.deepEqual(byName(rows, ""), rows);
 });

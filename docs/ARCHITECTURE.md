@@ -324,7 +324,10 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=&system=&doer=`, or `start=&end=` in place of `weeks`, `fms_dashboard.build`, spec
   `docs/superpowers/specs/2026-12-24-fms-dashboard-design.md`): from all departments down to one doer. The departments are on top;
   a pressed department opens a box below its line with its systems, and a system one with its stages in the order of the sheet and
-  each stage's doers (`DepartmentBox`, `SystemBox`), so nobody leaves the page. The From and To dates take any days up to today, at
+  each stage's doers (`DepartmentBox`, `SystemBox`), so nobody leaves the page. The doers of all departments are a
+  list of their own under them, with a search: a doer opens their systems (`DoerBox`), each with its Minus tasks (pending or done
+  late, `what=minus`) and Minus points (its part of the doer's score: pending costs full, late half; together they are the score), and a
+  system their stages. A name in two departments is two lines. The From and To dates take any days up to today, at
   most 366 (`fms_dashboard._period`), compared with as many days before. A link in each box opens the page of that department or
   system, and a doer's page has everything about them in that department (`fms_dashboard.Scope`). Every step has the same numbers (score, planned, actual, on time, delayed, pending, overdue), the ten tasks
   stuck longest and the ten done latest, the score week by week and today's work, and its own address (`&dept=&system=&doer=`), so

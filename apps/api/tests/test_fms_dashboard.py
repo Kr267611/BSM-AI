@@ -169,7 +169,7 @@ def numbers(row):
 @pytest.mark.db
 def test_the_departments_with_all_their_numbers(panel):
     out = board(panel)
-    assert out["level"] == "all" and list(out["tables"]) == ["departments"]
+    assert out["level"] == "all" and list(out["tables"]) == ["departments", "doers"]
     assert [(r["name"], *numbers(r), r["before"], r["systems"]) for r in out["tables"]["departments"]] == [
         ("Production", 12, 8, 6, 2, 4, 6, -41.67, -50.0, 2), ("Store", 6, 5, 5, 0, 1, 1, -16.67, None, 1)]
 
@@ -371,3 +371,38 @@ def test_a_system_says_who_works_at_each_stage_in_the_order_of_its_sheet(panel):
     one = listed(panel, "pending", system=panel.s["Order FMS"], stage="S2 Packing", doer="Ramesh", department=panel.d["Production"])
     assert len(one) == 4
     assert "doers" not in board(panel, department=panel.d["Production"], doer="Ramesh")["tables"]["stages"][0]
+
+
+# ---- doer by doer: the score, and which systems it was lost in ----------------------------------------
+
+@pytest.mark.db
+def test_every_doer_of_every_department_with_one_score(panel):
+    panel.add("Stock FMS", date(2026, 12, 1), None, doer="asha", n=1)  # another department's Asha is a line of her own
+    rows = board(panel)["tables"]["doers"]
+    assert [(r["name"], r["department"], r["planned"], r["score_pct"]) for r in rows] == [
+        ("No doer name", "Store", 1, -100.0), ("asha", "Store", 1, -100.0), ("Ramesh", "Production", 6, -83.33),
+        ("Asha", "Production", 6, 0.0), ("Mohan", "Store", 5, 0.0)]
+    for r in rows[1:]:  # the line is what the doer's own box says
+        assert numbers(board(panel, department=r["department_id"], doer=r["doer"])["total"]) == numbers(r)
+
+
+@pytest.mark.db
+def test_a_doer_s_systems_say_how_many_tasks_cost_the_score_and_how_much(panel):
+    panel.add("Spare FMS", date(2026, 12, 1), date(2026, 12, 4), n=2)
+    dept = {"department": panel.d["Production"], "doer": "Ramesh"}
+    out = board(panel, **dept)
+    rows = {r["name"]: r for r in out["tables"]["systems"]}
+    # 8 planned: in Order FMS 4 pending and 2 delayed cost 5 of them, in Spare FMS 2 delayed cost 1.
+    assert {n: (r["minus"], r["minus_points"]) for n, r in rows.items()} == {"Order FMS": (6, -62.5), "Spare FMS": (2, -12.5)}
+    assert out["total"]["score_pct"] == -75.0 and out["total"]["minus"] == 8
+    assert len(listed(panel, "minus", **dept)) == 8 and len(listed(panel, "minus", system=panel.s["Spare FMS"], **dept)) == 2
+    one = board(panel, system=panel.s["Order FMS"], **dept)
+    assert one["level"] == "doer" and [(r["name"], r["no"], r["minus"]) for r in one["tables"]["stages"]] == [("S2 Packing", 2, 4), ("S1 Cutting", 1, 2)]
+
+
+@pytest.mark.db
+def test_a_system_that_cost_nothing_or_had_nothing_planned(panel):
+    rows = board(panel, department=panel.d["Production"], doer="Asha")["tables"]["systems"]
+    assert [(r["minus"], r["minus_points"]) for r in rows] == [(0, 0.0)]
+    rows = {r["name"]: r for r in board(panel, department=panel.d["Production"], doer="Ramesh")["tables"]["systems"]}
+    assert (rows["Spare FMS"]["planned"], rows["Spare FMS"]["minus"], rows["Spare FMS"]["minus_points"]) == (0, 0, None)

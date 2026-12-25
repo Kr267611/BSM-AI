@@ -82,3 +82,13 @@ Asked in chat: no going to another page to see a department's systems and a syst
 - The pages of a department, a system and a doer stay; each box links to its page.
 - From and To: any days up to today, at most 366, sent as `start` and `end` in place of `weeks`, also for the jobs behind a count.
   The change is against as many days before. Overdue counts open jobs of any date, whatever is picked.
+
+Asked next, the same day: the same doer by doer, with one score, the systems a doer has tasks in, and where how many tasks were
+"minus".
+
+- The first page also lists the doers of all departments, weakest first, with a search by name. A doer is a name inside one
+  department, so a name in two departments is two lines, each with its department.
+- A doer's line opens their systems, each with **Minus tasks** (planned in the period and pending, or done late) and **Minus
+  points**: its part of the doer's score. A pending task costs a full minus and a late one half, as in the score, so the points of
+  all systems together are the score (but for rounding). A system opens the doer's stages in it.
+- `tables.doers` also comes for all departments; every line has `minus`, and a doer's systems `minus_points`. `what=minus` lists the jobs.

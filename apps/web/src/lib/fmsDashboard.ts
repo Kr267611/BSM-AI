@@ -131,6 +131,19 @@ export function sortLines<T>(rows: T[], key: keyof T, down: boolean): T[] {
   });
 }
 
+/** The lines whose name has `find` in it, however it is typed. */
+export function byName<T extends { name: string }>(rows: T[], find: string): T[] {
+  const same = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  return rows.filter((r) => same(r.name).includes(same(find)));
+}
+
+/** Which jobs took how much from a doer's score, in words. */
+export function minusText(t: { planned: number; late: number; pending: number; minus: number; score_pct: number | null }) {
+  if (t.score_pct === null) return "No tasks were planned in this period, so there is no score.";
+  if (t.minus === 0) return `All ${t.planned} planned tasks were done on time: no minus.`;
+  return `${t.minus} of ${t.planned} planned tasks cost score: ${t.pending} pending (a full minus each) and ${t.late} delayed (half a minus each). The minus points of all systems together make the score, ${t.score_pct.toFixed(2)}.`;
+}
+
 /** Several key columns are stored joined with "|". */
 export function jobKey(job: { row_key: string; row_no: number }) {
   return job.row_key.split("|").filter(Boolean).join(", ") || `row ${job.row_no}`;
