@@ -321,10 +321,12 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 
 **FMS panel** (`/fms`, people with the FMS module, only their departments), eleven tabs:
 
-- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=&system=&doer=`, `fms_dashboard.build`, spec
+- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=&system=&doer=`, or `start=&end=` in place of `weeks`, `fms_dashboard.build`, spec
   `docs/superpowers/specs/2026-12-24-fms-dashboard-design.md`): from all departments down to one doer. The departments are on top;
-  a department opens its systems, a system its doers and stages, a doer everything about them in that department
-  (`fms_dashboard.Scope`). Every step has the same numbers (score, planned, actual, on time, delayed, pending, overdue), the ten tasks
+  a pressed department opens a box below its line with its systems, and a system one with its stages in the order of the sheet and
+  each stage's doers (`DepartmentBox`, `SystemBox`), so nobody leaves the page. The From and To dates take any days up to today, at
+  most 366 (`fms_dashboard._period`), compared with as many days before. A link in each box opens the page of that department or
+  system, and a doer's page has everything about them in that department (`fms_dashboard.Scope`). Every step has the same numbers (score, planned, actual, on time, delayed, pending, overdue), the ten tasks
   stuck longest and the ten done latest, the score week by week and today's work, and its own address (`&dept=&system=&doer=`), so
   Back goes one step up. "Overdue" is what the other tabs call "Late now". The first two steps also show where work is stuck and
   whether the systems run: which need a person and why, and connected ones with nothing marked done for 14 days. The numbers are the

@@ -63,7 +63,7 @@ def panel(env, monkeypatch):  # noqa: F811
     def system(name, dept, *, connected=True, **cols):
         s = dp.add_system(env.d[dept], name=name, kind="link", link="https://example.com/x", added_by=ADMIN)
         cols = {"spreadsheet_id": f"sheet-{len(env.s)}", "format": "FMS", "last_read_at": 1000.0 + len(env.s),
-                **({"kind": "fms", "layout": json.dumps({"stages": [1]}), "tab": "FMS"} if connected else {}), **cols}
+                **({"kind": "fms", "layout": json.dumps({"stages": [{"name": "S1 Cutting"}, {"name": "S2 Packing"}]}), "tab": "FMS"} if connected else {}), **cols}
         db.execute(f"UPDATE dept_systems SET {', '.join(f'{k}=%s' for k in cols)} WHERE id=%s", (*cols.values(), s["id"]))
         env.s[name] = s["id"]
 
@@ -318,3 +318,56 @@ def test_a_very_long_list_is_cut_and_own_departments_only(panel, monkeypatch):
     assert [j["delay_days"] for j in listed(panel, "late")] == [100, 16, 9]
     give_access([VIEWER], {"fms": "view"}, [panel.d["Store"]])
     assert {j["system"] for j in listed(panel, "late", VIEWER)} == {"Stock FMS"}
+
+
+# ---- dates picked by hand, and who works at each stage -------------------------------------------------
+
+@pytest.mark.db
+def test_dates_picked_by_hand_give_the_same_numbers_as_the_week_they_cover(panel):
+    out, week = board(panel, start="2026-11-30", end="2026-12-06"), board(panel)
+    assert (out["start"], out["end"], out["weeks"]) == ("2026-11-30", "2026-12-06", 0)
+    assert all(out[k] == week[k] for k in ("total", "tables", "trend", "people", "now", "tasks"))
+
+
+@pytest.mark.db
+def test_any_first_and_last_day_compared_with_as_many_days_before(panel):
+    out = board(panel, start="2026-12-02", end="2026-12-10")  # Wednesday to today
+    assert (out["total"]["planned"], out["total"]["done"], out["total"]["pending"]) == (4, 2, 2)
+    assert out["total"]["before"] == -35.0  # 23 Nov - 1 Dec: 20 planned, 14 done, 12 on time
+    assert out["trend"][-1]["week"] == "2026-11-30"  # the last full week in it
+    assert board(panel, start="2026-12-01", end="2026-12-01")["total"]["planned"] == 18
+    late = board(panel, start="2026-10-01", end="2026-10-07")
+    assert late["total"]["planned"] == 0 and late["total"]["late_now"] == 7 and late["trend"][-1]["week"] == "2026-09-28"
+
+
+@pytest.mark.db
+def test_a_count_of_picked_dates_opens_exactly_its_jobs(panel):
+    dates = {"start": "2026-11-24", "end": "2026-12-01"}
+    t = board(panel, **dates)["total"]
+    assert t["planned"] == 20
+    got = {k: len(listed(panel, w, **dates)) for k, w in (("planned", "planned"), ("done_on_time", "on_time"), ("late", "delayed"), ("pending", "pending"))}
+    assert got == {k: t[k] for k in got}
+
+
+@pytest.mark.db
+def test_dates_that_make_no_period_are_refused(panel):
+    for q in ({"start": "2026-12-06", "end": "2026-11-30"}, {"start": "2026-12-01"}, {"end": "2026-12-01"},
+              {"start": "2026-12-01", "end": "2026-12-11"}, {"start": "2025-01-01", "end": "2026-12-01"}):
+        for url in ("/api/fms/dashboard", "/api/fms/jobs"):
+            assert panel.get(url, params={**q, "what": "planned"}, headers=H(ADMIN)).status_code == 400, (url, q)
+
+
+@pytest.mark.db
+def test_a_system_says_who_works_at_each_stage_in_the_order_of_its_sheet(panel):
+    panel.add("Order FMS", date(2026, 12, 2), None, doer="", n=1)
+    out = board(panel, system=panel.s["Order FMS"])
+    stages = sorted(out["tables"]["stages"], key=lambda r: r["no"])
+    assert [(r["name"], r["no"]) for r in stages] == [("S1 Cutting", 1), ("S2 Packing", 2)]
+    assert [[(d["name"], *numbers(d)) for d in r["doers"]] for r in stages] == [
+        [("No doer name", 1, 0, 0, 0, 1, 1, -100.0), ("Ramesh", 2, 2, 0, 2, 0, 1, -50.0), ("Asha", 6, 6, 6, 0, 0, 0, 0.0)],
+        [("Ramesh", 4, 0, 0, 0, 4, 4, -100.0)]]
+    for r in stages:
+        assert all(sum(d[k] for d in r["doers"]) == r[k] for k in NUMBERS[:-1])
+    one = listed(panel, "pending", system=panel.s["Order FMS"], stage="S2 Packing", doer="Ramesh", department=panel.d["Production"])
+    assert len(one) == 4
+    assert "doers" not in board(panel, department=panel.d["Production"], doer="Ramesh")["tables"]["stages"][0]

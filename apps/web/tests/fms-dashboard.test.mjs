@@ -1,7 +1,7 @@
 // The FMS dashboard's words and its line of weekly scores. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardUrl, change, countJobsUrl, crumbs, doersOf, fillText, jobKey, leads, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
+import { boardUrl, change, countJobsUrl, crumbs, datesFault, doersOf, fillText, jobKey, leads, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
 import { STATE_TEXT } from "../src/lib/fmsStates.ts";
 
 const week = (score_pct, i) => ({ week: `2026-11-0${i + 1}`, score_pct });
@@ -118,4 +118,22 @@ test("who does a stage: the people, and the sheet's own word for them when it is
   assert.deepEqual(who({ who: "PC" }), { role: "PC", names: [], more: 0 });
   assert.deepEqual(who({ who_column: "Doer Name" }), { role: "Named in the column Doer Name", names: [], more: 0 });
   assert.deepEqual(who({}), { role: "", names: [], more: 0 });
+});
+
+test("dates picked by hand go to the server instead of the weeks, also for the jobs behind a count", () => {
+  const dates = { start: "2026-12-01", end: "2026-12-10" };
+  assert.equal(boardUrl(dates, { dept: "d1" }), "/api/fms/dashboard?start=2026-12-01&end=2026-12-10&department=d1");
+  assert.equal(countJobsUrl("pending", dates, { system: "s1", stage: "Check", doer: "Asha" }), "/api/fms/jobs?what=pending&start=2026-12-01&end=2026-12-10&system=s1&doer=Asha&stage=Check");
+  assert.equal(change(-2, dates).text, "2.0 points worse than the 10 days before");
+  assert.equal(change(0, { start: "2026-12-01", end: "2026-12-01" }).text, "Same as the day before");
+});
+
+test("dates that make no period say why", () => {
+  const fault = (start, end) => datesFault(start, end, "2026-12-10");
+  assert.equal(fault("2026-12-01", "2026-12-10"), "");
+  assert.equal(fault("", "2026-12-10"), "Pick both dates.");
+  assert.equal(fault("2026-12-09", "2026-12-08"), "The From date is after the To date.");
+  assert.equal(fault("2026-12-01", "2026-12-11"), "The To date can't be after today.");
+  assert.equal(fault("2025-12-10", "2026-12-10"), ""); // 366 days
+  assert.equal(fault("2025-12-09", "2026-12-10"), "Pick at most 366 days.");
 });

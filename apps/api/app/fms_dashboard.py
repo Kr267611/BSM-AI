@@ -19,6 +19,7 @@ TASKS = 10        # tasks stuck longest, tasks done latest, weak doers
 STAGE_DOERS = 6   # people named at one stage
 DOER_DAYS = 90    # who worked at a stage: people with a job planned in these last days, or an open one
 MAX_JOBS = 300    # jobs behind a count
+MAX_DAYS = 366    # the longest period picked by hand
 NO_PERSON = ("juda", "sirf_link", "band")  # states that wait for nobody
 JOBS = "warehouse.dept_stage_jobs j"
 # The counts of the period: which of its jobs each one is.
@@ -75,8 +76,23 @@ class Scope:
         return {"system_id": system_id, "system": s["name"], "department_id": s["department_id"], "department": self.names[s["department_id"]]}
 
 
+def _period(weeks: int, first: date | None, last: date | None, today: date) -> tuple[date, date, date]:
+    """(last full week, first day, last day) of `weeks` full weeks, or of the days picked by hand."""
+    if not first and not last:
+        return dp.period(weeks, None, today)
+    if not first or not last:
+        raise ValueError("Pick both a first and a last day")
+    if first > last:
+        raise ValueError("The first day is after the last day")
+    if last > today:
+        raise ValueError("The last day can't be after today")
+    if (last - first).days >= MAX_DAYS:
+        raise ValueError(f"Pick at most {MAX_DAYS} days")
+    return ds.week_start(last + timedelta(days=1), dp.get_settings()["week_start"]) - timedelta(days=7), first, last
+
+
 def _history(scope: Scope, start: date, end: date) -> list[dict]:
-    """Planned / done / on time per system and week from `start`: up to 16 weeks, so counted in the database."""
+    """Planned / done / on time per system and week from `start`: many weeks, so counted in the database."""
     return db.rows("SELECT j.department_id, j.system_id, (j.plan_date - %s::date) / 7 AS week, count(*) AS planned, count(j.actual_date) AS done, "
                    f"count(*) FILTER (WHERE j.actual_date <= j.plan_date) AS on_time FROM {JOBS} "
                    f"WHERE {scope.where} AND j.plan_date BETWEEN %s AND %s GROUP BY 1, 2, 3", (start, *scope.args, start, end))
@@ -93,27 +109,25 @@ def _lowest(r: dict) -> tuple:
 
 
 def build(weeks: int = 1, department: str = "", system: str = "", doer: str = "", only: set[str] | None = None,
-          today: date | None = None) -> dict:
+          today: date | None = None, first: date | None = None, last: date | None = None) -> dict:
+    """`first` and `last`: the days picked by hand, instead of `weeks` full weeks."""
     today = today or dp._today()
     settings = dp.get_settings()
-    head, start, end = dp.period(weeks, None, today)
+    head, start, end = _period(weeks, first, last, today)
     scope = Scope(department, system, doer, only)
     pairs = scope.pairs(start, end, today)
 
-    before = start - timedelta(days=7 * weeks)
-    since = min(before, head - timedelta(days=7 * (TREND_WEEKS - 1)))
-    history = _history(scope, since, end)
-
-    def week(r: dict) -> date:
-        return since + timedelta(days=7 * r["week"])
+    earlier = _history(scope, start - (end - start) - timedelta(days=1), start - timedelta(days=1))  # as many days before
+    since = head - timedelta(days=7 * (TREND_WEEKS - 1))
+    weekly = _history(scope, since, head + timedelta(days=6))
 
     def line(jobs: list[StageJob], old: list[dict] | None = None) -> dict:
-        """One row's numbers; with `old`, its weeks, also the change against as many weeks before."""
+        """One row's numbers; with `old`, its counts of as many days before, also the change."""
         s = fms_weak.side(jobs, start, end, today)
         out = {**{k: v for k, v in s.items() if k != "worst"}, "grade": dp._graded(s, settings)}
         if old is None:
             return out
-        was = _pooled([r for r in old if before <= week(r) < start])["score_pct"]
+        was = _pooled(old)["score_pct"]
         return {**out, "before": was, "change": None if was is None or s["score_pct"] is None else round(s["score_pct"] - was, 2)}
 
     def split(key: Callable[[str, StageJob], str]) -> dict[str, list[StageJob]]:
@@ -125,44 +139,58 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
     scored = [s for s in scope.systems if s["status"] == dp.ROLL_OUT and s["kind"] == "fms" and s["layout"]]
     by_system = split(lambda _, j: j.system)
     about = {r["system_id"]: r["about"] for r in db.rows("SELECT system_id, about FROM dept_methods WHERE system_id = ANY(%s)", ([s["id"] for s in scored],))}
-    systems = [{**scope.named(s["id"]), "name": s["name"], "about": about.get(s["id"], ""), **line(by_system.get(s["id"], []), [r for r in history if r["system_id"] == s["id"]])}
+    systems = [{**scope.named(s["id"]), "name": s["name"], "about": about.get(s["id"], ""), **line(by_system.get(s["id"], []), [r for r in earlier if r["system_id"] == s["id"]])}
                for s in scored if scope.level != "doer" or s["id"] in by_system]
 
     def departments() -> list[dict]:
         jobs = split(lambda d, _: d)
         return [{"department_id": d, "name": scope.names[d], "systems": sum(1 for s in scored if s["department_id"] == d),
-                 **line(jobs.get(d, []), [r for r in history if r["department_id"] == d])} for d in scope.ids]
+                 **line(jobs.get(d, []), [r for r in earlier if r["department_id"] == d])} for d in scope.ids]
 
-    def doers() -> list[dict]:
+    def doers(mine: list[StageJob] | None = None) -> list[dict]:
+        groups: dict[str, list[StageJob]] = {}
+        for j in [j for _, j in pairs] if mine is None else mine:
+            groups.setdefault(ds.normal_doer(j.doer), []).append(j)
         rows = []
-        for who, jobs in split(lambda _, j: ds.normal_doer(j.doer)).items():
+        for jobs in groups.values():
             name = " ".join(jobs[0].doer.split())
             rows.append({"doer": name, "name": name or "No doer name", "department_id": scope.department, **line(jobs)})
         return rows
+
+    def seen(rows: list[dict]) -> list[dict]:
+        return sorted((r for r in rows if r["planned"] or r["late_now"]), key=_lowest)
+
+    def at_stage(jobs: list[StageJob]) -> dict:
+        """In one system: the stage's place in the sheet, and its doers, weakest first."""
+        return {"no": order.get(jobs[0].stage, len(order) + 1), "doers": seen(doers(jobs))} if scope.level == "system" else {}
 
     def stages() -> list[dict]:
         said = {(m["system_id"], s["name"]): {"how": s["how"], "when": s["when"]}
                 for m in db.rows("SELECT system_id, sheet FROM dept_methods WHERE system_id = ANY(%s) AND sheet<>''", (list(by_system),))
                 for p in json.loads(m["sheet"]) for s in p["stages"]}
         return [{"stage": jobs[0].stage, "name": jobs[0].stage, **scope.named(jobs[0].system),
-                 **said.get((jobs[0].system, jobs[0].stage), {"how": "", "when": ""}), **line(jobs)}
+                 **said.get((jobs[0].system, jobs[0].stage), {"how": "", "when": ""}), **at_stage(jobs), **line(jobs)}
                 for jobs in split(lambda _, j: f"{j.system}|{j.stage}").values()]
 
     tables = {"all": {"departments": departments}, "department": {"systems": lambda: systems, "doers": doers},
               "system": {"doers": doers, "stages": stages}, "doer": {"systems": lambda: systems, "stages": stages}}[scope.level]
+    order: dict[str, int] = {}
+    for _, x in dp.counted(scope.system) if scope.level == "system" else []:
+        for st in x["stages"]:
+            order.setdefault(st["name"], len(order) + 1)
     trend = [head - timedelta(days=7 * i) for i in range(TREND_WEEKS - 1, -1, -1)]
     one = scope.system
     return {
-        "week": head.isoformat(), "weeks": weeks, "start": start.isoformat(), "end": end.isoformat(), "today": today.isoformat(),
+        "week": head.isoformat(), "weeks": 0 if first else weeks, "start": start.isoformat(), "end": end.isoformat(), "today": today.isoformat(),
         "level": scope.level, "department": scope.department, "system": one["id"] if one else "", "doer": scope.doer,
         "names": {"department": scope.names.get(scope.department, ""), "system": one["name"] if one else "", "doer": scope.doer},
         "departments": [{"id": d, "name": n} for d, n in scope.names.items()], "settings": settings,
         "sheet": {"link": _sheet(one), "last_read_at": one["last_read_at"], "last_error": one["last_error"]} if one else None,
         "how": _how(scope, today) if scope.level == "system" else None,
-        "tables": {k: sorted((r for r in rows() if k in ("departments", "systems") or r["planned"] or r["late_now"]), key=_lowest)
+        "tables": {k: sorted(rows(), key=_lowest) if k in ("departments", "systems") else seen(rows())
                    for k, rows in tables.items()},
-        "total": line([j for _, j in pairs], history),
-        "trend": [{"week": w.isoformat(), **_pooled([r for r in history if week(r) == w])} for w in trend],
+        "total": line([j for _, j in pairs], earlier),
+        "trend": [{"week": w.isoformat(), **_pooled([r for r in weekly if r["week"] == i])} for i, w in enumerate(trend)],
         **_waiting(scope, pairs, start, end, today),
         "people": _people(scope, pairs, systems, start, end, today, settings),
         "health": _health(scope, scored, today),
@@ -275,19 +303,19 @@ def _health(scope: Scope, scored: list[dict], today: date) -> dict:
 
 
 def jobs(what: str, weeks: int = 1, department: str = "", system: str = "", doer: str = "", stage: str = "", tab: str = "",
-         only: set[str] | None = None, today: date | None = None) -> list[dict]:
+         only: set[str] | None = None, today: date | None = None, first: date | None = None, last: date | None = None) -> list[dict]:
     """The jobs behind one of the page's counts, at most MAX_JOBS: the longest waiting first; in the period the most days behind."""
     today = today or dp._today()
     scope = Scope(department, system, doer, only, stage, tab)
+    _, start, end = _period(weeks, first, last, today)
     order = "j.plan_date"
     if what in COUNTS:
-        _, start, end = dp.period(weeks, None, today)
         where, args = f"j.plan_date BETWEEN %s AND %s AND {COUNTS[what]}", [start, end, today]
         order = "COALESCE(j.actual_date, %s) - j.plan_date DESC, j.plan_date"
     elif what in ("late", *fms_weak.AGES):
-        first, last = fms_weak.AGES.get(what, (1, None))
-        where = "j.actual_date IS NULL AND j.plan_date <= %s" + (" AND j.plan_date >= %s" if last else "")
-        args = [today - timedelta(days=n) for n in (first, last) if n]
+        least, most = fms_weak.AGES.get(what, (1, None))
+        where = "j.actual_date IS NULL AND j.plan_date <= %s" + (" AND j.plan_date >= %s" if most else "")
+        args = [today - timedelta(days=n) for n in (least, most) if n]
     elif what == "open":
         where, args = "j.actual_date IS NULL", []
     elif what == "due_today":

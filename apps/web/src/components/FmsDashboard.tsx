@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowDown, ArrowUp, ChevronRight, RefreshCw, Send } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, ChevronRight, RefreshCw, Send } from "lucide-react";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
-import { GradeChip, JobsPanel, day, errText, pct, weekLabel, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
+import { GradeChip, JobsPanel, addDays, day, errText, pct, weekLabel, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
 import HowItWorks from "@/components/HowItWorks";
 import { Num, card } from "@/components/Num";
 import { PeriodPicker } from "@/components/PeriodPicker";
@@ -14,7 +14,7 @@ import { Waiting } from "@/components/Waiting";
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { post, timeAgo } from "@/lib/api";
 import { days } from "@/lib/bySystem";
-import { boardUrl, change, countJobsUrl, crumbs, jobKey, pageUrl, placeOf, plural, sortLines, trendShape, type Go, type How, type JobsOf, type OnCount, type Place, type Tone } from "@/lib/fmsDashboard";
+import { boardUrl, change, countJobsUrl, crumbs, datesFault, jobKey, pageUrl, placeOf, plural, sortLines, trendShape, type Go, type How, type JobsOf, type OnCount, type Period, type Place, type Tone } from "@/lib/fmsDashboard";
 import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { useKept } from "@/lib/useKept";
 
@@ -23,7 +23,7 @@ import { useKept } from "@/lib/useKept";
 type Line = Score & { grade: Grade; before?: number | null; change?: number | null; late_now: number; avg_delay: number | null };
 type Named = { system: string; system_id: string; department: string; department_id: string };
 type Row = Line & { name: string; department_id: string; system_id?: string; system?: string; systems?: number; stage?: string; doer?: string;
-  about?: string; how?: string; when?: string };
+  about?: string; how?: string; when?: string; no?: number; doers?: Row[] };
 type Stuck = { late_now: number; days: number };
 type Task = Named & { stage: string; doer: string; row_no: number; row_key: string; tab: string; plan: string; actual: string | null; days: number; link: string };
 type Week = { week: string; planned: number; done: number; late: number; pending: number; score_pct: number | null };
@@ -49,15 +49,19 @@ type Data = {
 
 const AGAIN = 5 * 60_000; // ms; sheets are read every 15 minutes
 const TONE: Record<Tone, string> = { ok: "text-ok", bad: "text-bad", muted: "text-ink-3" };
+/** The period the numbers are of, as the server says it. */
+const periodOf = (data: Data): Period => data.weeks || { start: data.start, end: data.end };
 const share = (part: number, whole: number) => `${whole ? (part / whole) * 100 : 0}%`;
 
-/** The Dashboard tab of the FMS panel. All departments are on top; a department opens its systems, a system its doers, and a
- *  doer everything about them. Every step shows the same numbers and has its own address, so Back works.
+/** The Dashboard tab of the FMS panel. All departments are on top. A department opens a box below it with its systems, and a
+ *  system one with its doers, stage by stage, so nobody has to leave the page. Each of them, and each doer, also has a page of
+ *  its own with everything about it; every page has its own address, so Back works.
  *  onAsk: sends a question to Ask FMS; missing for people without Chat. */
 export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => void }) {
   const place = placeOf(useSearchParams());
-  const [weeks, setWeeks] = useState<number>(1);
-  const { data: now, fresh, error, load } = useKept<Data>(boardUrl(weeks, place));
+  const [period, setPeriod] = useState<Period>(1);
+  const { data: now, fresh, error, load } = useKept<Data>(boardUrl(period, place));
+  const [turn, setTurn] = useState(0); // the open boxes ask again when it changes
   const [shown, setShown] = useState<Data | null>(null); // stays, dimmed, while the numbers of the next place come
   if (now && now !== shown) setShown(now);
   const data = now ?? (error ? null : shown);
@@ -69,7 +73,11 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
   const edit = can(me, "fms", "edit");
 
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && load(), AGAIN);
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      load();
+      setTurn((n) => n + 1);
+    }, AGAIN);
     return () => clearInterval(t);
   }, [load]);
 
@@ -78,7 +86,7 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
     top.current?.focus({ preventScroll: true }); // what was pressed is gone
     top.current?.scrollIntoView();
   };
-  const count: OnCount = (what, title, total, where) => setJobs({ title, dept: where.dept ?? "", url: countJobsUrl(what, weeks, where), total });
+  const count: OnCount = (what, title, total, where) => setJobs({ title, dept: where.dept ?? "", url: countJobsUrl(what, period, where), total });
 
   async function readSheets() {
     setBusy(true);
@@ -86,6 +94,7 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
     try {
       await post("/api/departments/refresh");
       load();
+      setTurn((n) => n + 1);
     } catch (e) {
       setFailed(errText(e));
     } finally {
@@ -105,17 +114,20 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
   const here: Place = { dept: data.department || undefined, system: data.system || undefined, doer: data.doer || undefined };
   const connected = data.health.last_read_at !== null || data.total.planned > 0 || data.total.late_now > 0;
   const table = { data, count, go };
+  const box = { period, turn, count, go };
+  const systemBox = (r: Row) => <SystemBox {...box} place={{ dept: r.department_id, system: r.system_id }} />;
 
   return (
     <div ref={top} tabIndex={-1} className="scroll-mt-4 [overflow-anchor:none] outline-none">
       <Path data={data} go={go} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <PeriodPicker weeks={weeks} onChange={setWeeks} range={`${day(data.start)} – ${day(data.end)}`} updating={!fresh && !error} />
+          <PeriodPicker weeks={typeof period === "number" ? period : 0} onChange={setPeriod} range="" />
+          <Dates key={`${data.start}|${data.end}`} data={data} onChange={setPeriod} />
           <DepartmentSelect departments={data.departments} value={data.department} onChange={(dept) => go(dept ? { dept } : {})} className={inputCls.replace("w-full", "w-auto")} />
         </div>
         <div className="flex items-center gap-3 text-[13px] text-ink-3">
-          {data.health.last_read_at !== null && <span>{level === "system" ? "Sheet" : "Sheets"} read {timeAgo(data.health.last_read_at)}</span>}
+          {data.health.last_read_at !== null && <span>{level === "system" ? "Sheet" : "Sheets"} read {timeAgo(data.health.last_read_at)}{!fresh && !error && ", updating…"}</span>}
           {edit && seesAllDepartments(me) && (
             <button className={btnGhost} onClick={readSheets} disabled={busy}>
               <span className="inline-flex items-center gap-1.5"><RefreshCw size={13} className={busy ? "animate-spin motion-reduce:animate-none" : ""} /> {busy ? "Reading sheets…" : "Read sheets now"}</span>
@@ -132,12 +144,15 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
         ) : (
           <>
             {level === "all"
-              ? <Numbers {...table} title="Departments" first="Department" rows={tables.departments ?? []} total words note="Lowest score first. Press a department to see its systems." />
+              ? <Numbers {...table} title="Departments" first="Department" rows={tables.departments ?? []} total words
+                  inside={(r) => <DepartmentBox {...box} place={{ dept: r.department_id }} />}
+                  note="Lowest score first. Press a department to open its systems below it, and a system to open its doers, stage by stage." />
               : <ScoreCard data={data} here={here} count={count} />}
             {data.how && <HowItWorks how={data.how} here={here} count={count} go={go} />}
             {level !== "all" && tables.systems && (
               <Numbers {...table} title={level === "doer" ? "Systems they work in" : "Systems"} first="System" rows={tables.systems} words
-                note={`Lowest score first. Press a system to see its doers${level === "doer" ? "" : " and stages"}.`} />
+                inside={level === "department" ? systemBox : undefined}
+                note={level === "doer" ? "Lowest score first. Press a system to see its doers." : "Lowest score first. Press a system to open its doers below it, stage by stage."} />
             )}
             {level === "system" && <DoersTable {...table} />}
             <Tasks data={data} here={here} count={count} go={go} />
@@ -178,6 +193,33 @@ function Path({ data, go }: { data: Data; go: Go }) {
   );
 }
 
+/** The first and last day of the numbers, picked by hand. */
+function Dates({ data, onChange }: { data: Data; onChange: (period: Period) => void }) {
+  const [start, setStart] = useState(data.start);
+  const [end, setEnd] = useState(data.end);
+  const [fault, setFault] = useState("");
+  const id = useId();
+  function show(e: FormEvent) {
+    e.preventDefault();
+    const wrong = datesFault(start, end, data.today);
+    setFault(wrong);
+    if (!wrong) onChange({ start, end });
+  }
+  const field = (name: string, value: string, set: (v: string) => void) => (
+    <label className="flex items-center gap-1.5 text-[13px] text-ink-3">{name}
+      <input type="date" className={`${inputCls.replace("w-full", "w-auto")} py-1!`} value={value} min="2000-01-01" max={data.today} aria-describedby={fault ? id : undefined}
+        onChange={(e) => { set(e.target.value); setFault(""); }} />
+    </label>
+  );
+  return (
+    <form noValidate onSubmit={show} aria-label="Pick dates" className="flex flex-wrap items-center gap-2">
+      {field("From", start, setStart)}{field("To", end, setEnd)}
+      <button className={btnGhost} disabled={start === data.start && end === data.end}>Show</button>
+      {fault && <p id={id} role="alert" className="w-full text-[13px] text-bad">{fault}</p>}
+    </form>
+  );
+}
+
 /** What stands in the way of one system's numbers, and its sheet. */
 function SystemNotes({ data }: { data: Data }) {
   const { problems, quiet, quiet_days } = data.health;
@@ -205,20 +247,72 @@ const COUNTS: { key: "planned" | "done" | "done_on_time" | "late" | "pending" | 
 const FEW_LINES = 10;
 
 type TableProps = { data: Data; count: OnCount; go: Go };
+type BoxProps = { place: Place; period: Period; turn: number; count: OnCount; go: Go };
+
+/** The box under a department: its systems. Each opens its own box. */
+function DepartmentBox(props: BoxProps) {
+  return (
+    <Box {...props} what="its systems" page="Everything about this department">
+      {(data) => <Lines data={data} count={props.count} go={props.go} first="System" rows={data.tables.systems ?? []} none="No system of this department is connected yet."
+        inside={(r) => <SystemBox {...props} place={{ dept: r.department_id, system: r.system_id }} />} />}
+    </Box>
+  );
+}
+
+/** The box under a system: its stages in the order of the sheet, each with its doers. */
+function SystemBox(props: BoxProps) {
+  return (
+    <Box {...props} what="its doers" page="Everything about this system">
+      {(data) => <Lines data={data} count={props.count} go={props.go} first="Stage and doer" withDoers none="Nobody had work planned here in this period."
+        rows={[...(data.tables.stages ?? [])].sort((a, b) => (a.no ?? 0) - (b.no ?? 0))} />}
+    </Box>
+  );
+}
+
+/** What a pressed line opens below itself: the same numbers one step down, asked for when it is opened. */
+function Box({ place, period, turn, go, what, page, children }: BoxProps & { what: string; page: string; children: (data: Data) => ReactNode }) {
+  const { data: now, error, load } = useKept<Data>(boardUrl(period, place), turn);
+  const [shown, setShown] = useState<Data | null>(null); // stays, dimmed, while another period's numbers come
+  if (now && now !== shown) setShown(now);
+  const data = now ?? (error ? null : shown);
+  if (!data) return <Waiting what={what} error={error} retry={load} />;
+  return (
+    <div className={`transition-opacity ${now ? "" : "opacity-50"}`} aria-busy={!now}>
+      {error && <div className="mb-3"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
+      {children(data)}
+      <button className="mt-2 inline-flex min-h-7 items-center gap-1 text-[13px] text-accent hover:underline" onClick={() => go(place)}>{page} <ArrowUpRight size={13} aria-hidden /></button>
+    </div>
+  );
+}
 
 function DoersTable(props: TableProps) {
   return <Numbers {...props} title="Doers" first="Doer" rows={props.data.tables.doers ?? []} few words={props.data.level === "system"} note="The weakest first. Press a doer to see everything about them." />;
 }
 
+type LinesProps = TableProps & { first: string; rows: Row[]; few?: boolean; total?: boolean; withDoers?: boolean; inside?: (r: Row) => ReactNode; none?: string };
+
+/** A part of the page with its lines of numbers. words: say below what the columns mean. */
+function Numbers({ title, note, words, ...lines }: LinesProps & { title: string; note?: string; words?: boolean }) {
+  const n = lines.rows.length;
+  return (
+    <Section title={`${title}${lines.total || n === 0 ? "" : ` (${n})`}`} note={n ? note : undefined}>
+      <Lines {...lines} />
+      {words && n > 0 && <Words />}
+    </Section>
+  );
+}
+
 /** One line per department, system, doer or stage with all its numbers. Each number opens its jobs. On a phone a line is a card.
- *  few: show the first lines only until asked; total: a last line for all of them; words: say below what the columns mean. */
-function Numbers({ data, count, go, title, note, first, rows, few, total, words }: TableProps & {
-  title: string; note?: string; first: string; rows: Row[]; few?: boolean; total?: boolean; words?: boolean;
-}) {
+ *  withDoers: each stage's doers are lines under it. few: show the first lines only until asked; total: a last line for all of
+ *  them; inside: what a pressed line opens below itself, instead of going to its page; none: said when there are no lines. */
+function Lines({ data, count, go, first, rows, few, total, withDoers, inside, none = "Nobody had work planned here in this period." }: LinesProps) {
+  const [open, setOpen] = useState<string[]>([]); // the lines with an open box
+  const id = useId();
   const [sort, setSort] = useState<{ key: keyof Row; down: boolean } | null>(null); // null: as the server sends them
   const [all, setAll] = useState(false);
-  if (rows.length === 0) return <Section title={title}><p className="text-[14px] text-ink-2">Nobody had work planned here in this period.</p></Section>;
+  if (rows.length === 0) return <p className="text-[14px] text-ink-2">{none}</p>;
   const moved = rows[0].change !== undefined;
+  const period = periodOf(data);
   const sorted = sort ? sortLines(rows, sort.key, sort.down) : rows;
   const visible = few && !all ? sorted.slice(0, FEW_LINES) : sorted;
   const heads: { key: keyof Row; name: string }[] = [{ key: "name", name: first }, { key: "score_pct", name: "Score" }, ...(moved ? [{ key: "change" as const, name: "Change" }] : []), ...COUNTS];
@@ -233,17 +327,25 @@ function Numbers({ data, count, go, title, note, first, rows, few, total, words 
     return { open: { dept }, jobs: { dept } };
   }
 
-  const line = (r: Line & { name: string }, sub: string, { open, jobs }: ReturnType<typeof placesOf>, key: string, last = false) => (
-    <tr key={key} className={`border-b border-line last:border-0 max-md:grid max-md:grid-cols-3 max-md:gap-y-2.5 max-md:px-4 max-md:py-3 ${last ? "bg-paper font-semibold" : ""}`}>
-      <th scope="row" className="text-left font-medium max-md:col-span-2 md:min-w-44 md:px-3 md:py-2">
-        {open ? <button className="min-h-7 text-left text-accent hover:underline max-md:text-[15px]" onClick={() => go(open)}>{r.name}</button> : r.name}
+  const toggle = (key: string) => setOpen(open.includes(key) ? open.filter((k) => k !== key) : [...open, key]);
+  const nameCls = "min-h-7 text-left text-accent hover:underline max-md:text-[15px]";
+
+  /** strong: a line for others together (all departments, a stage with its doers); under: one of those others; box: what it opens below. */
+  const line = (r: Line & { name: string }, sub: string, { open: page, jobs }: ReturnType<typeof placesOf>, key: string, { strong, under, box }: { strong?: boolean; under?: boolean; box?: boolean } = {}) => (
+    <tr key={key} className={`border-b border-line max-md:grid max-md:grid-cols-3 max-md:gap-y-2.5 max-md:px-4 max-md:py-3 ${box && open.includes(key) ? "" : "last:border-0"} ${strong ? "bg-paper font-semibold" : ""}`}>
+      <th scope="row" className={`text-left font-medium max-md:col-span-2 md:min-w-44 md:px-3 md:py-2 ${under ? "pl-3 md:pl-7" : ""}`}>
+        {box ? (
+          <button className={`${nameCls} inline-flex items-center gap-1`} aria-expanded={open.includes(key)} aria-controls={open.includes(key) ? `${id}${key}` : undefined} onClick={() => toggle(key)}>
+            <ChevronRight size={15} aria-hidden className={`flex-none transition-transform motion-reduce:transition-none ${open.includes(key) ? "rotate-90" : ""}`} />{r.name}
+          </button>
+        ) : page ? <button className={nameCls} onClick={() => go(page)}>{r.name}</button> : r.name}
         {sub && <span className="block text-[12.5px] font-normal text-ink-3">{sub}</span>}
       </th>
       <td className="whitespace-nowrap max-md:text-right md:px-3 md:py-2">
         {r.score_pct === null ? <span className="text-[13px] font-normal text-ink-3">None planned</span>
           : <span className="inline-flex items-center gap-2 max-md:flex-col max-md:items-end max-md:gap-1"><b className="font-semibold md:min-w-14">{pct(r.score_pct)}</b><GradeChip grade={r.grade} /></span>}
       </td>
-      {moved && <td className="max-md:col-span-3 max-md:-mt-1.5 max-md:text-[13px] md:px-3 md:py-2"><span className="max-md:hidden"><Moved points={r.change ?? null} /></span><span className={`font-normal md:hidden ${TONE[change(r.change ?? null, data.weeks).tone]}`}>{change(r.change ?? null, data.weeks).text}</span></td>}
+      {moved && <td className="max-md:col-span-3 max-md:-mt-1.5 max-md:text-[13px] md:px-3 md:py-2"><span className="max-md:hidden"><Moved points={r.change ?? null} /></span><span className={`font-normal md:hidden ${TONE[change(r.change ?? null, period).tone]}`}>{change(r.change ?? null, period).text}</span></td>}
       {COUNTS.map((c) => (
         <td key={c.key} className="md:px-3 md:py-2">
           <span aria-hidden className="block text-[12px] font-normal text-ink-3 md:hidden">{c.name}</span>
@@ -255,7 +357,7 @@ function Numbers({ data, count, go, title, note, first, rows, few, total, words 
   );
 
   return (
-    <Section title={`${title}${total ? "" : ` (${rows.length})`}`} note={note}>
+    <>
       <div className={`${card} overflow-x-auto`}>
         <table className="w-full text-[14px] max-md:block">
           <thead className="border-b border-line text-left text-[12.5px] text-ink-3 max-md:hidden">
@@ -268,15 +370,27 @@ function Numbers({ data, count, go, title, note, first, rows, few, total, words 
             ))}</tr>
           </thead>
           <tbody className="max-md:block">
-            {visible.map((r, i) => line(r, underName(r, data.level),
-              placesOf(r), `${r.department_id}|${r.system_id}|${r.stage}|${r.doer}|${i}`))}
-            {total && rows.length > 1 && line({ ...data.total, name: "All departments" }, "", { jobs: {} }, "total", true)}
+            {visible.map((r) => {
+              const key = [r.department_id, r.system_id, r.stage, r.doer].join("|");
+              const doers = (withDoers && r.doers) || [];
+              return (
+                <Fragment key={key}>
+                  {line(r, underName(r, data.level), placesOf(r), key, { strong: doers.length > 0, box: !!inside })}
+                  {doers.map((d) => line(d, "", { jobs: d.doer ? { dept: r.department_id, system: r.system_id, stage: r.stage, doer: d.doer } : undefined }, `${key}|${d.doer}`, { under: true }))}
+                  {inside && open.includes(key) && (
+                    <tr id={`${id}${key}`} className="border-b border-line last:border-0 max-md:block">
+                      <td colSpan={heads.length} className="bg-paper p-3 max-md:block max-md:p-2 md:pl-6">{inside(r)}</td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+            {total && rows.length > 1 && line({ ...data.total, name: "All departments" }, "", { jobs: {} }, "total", { strong: true })}
           </tbody>
         </table>
       </div>
       {few && rows.length > FEW_LINES && <button className={`${btnGhost} mt-3`} onClick={() => setAll(!all)}>{all ? `Show the first ${FEW_LINES}` : `Show all ${rows.length}`}</button>}
-      {words && <Words />}
-    </Section>
+    </>
   );
 }
 
@@ -355,7 +469,7 @@ function TaskList({ title, note, none, rows, all, onAll, level, go, cls }: {
 
 function ScoreCard({ data, here, count }: { data: Data; here: Place; count: OnCount }) {
   const t = data.total;
-  const moved = change(t.change ?? null, data.weeks);
+  const moved = change(t.change ?? null, periodOf(data));
   const name = data.names[data.level === "all" ? "department" : data.level] || "All departments";
   return (
     <section aria-label="Score" className={`${card} grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]`}>
@@ -402,7 +516,7 @@ function Trend({ data }: { data: Data }) {
   const { ticks, points, lines, good } = trendShape(data.trend, goodFrom);
   const last = points.findLastIndex((p) => p.y !== null);
   const on = at === null ? null : points[at];
-  const inPeriod = points.filter((p) => p.week >= data.start);
+  const inPeriod = points.filter((p) => p.week >= data.start && addDays(p.week, 6) <= data.end);
   const half = 50 / (points.length - 1);
   return (
     <div className="flex min-w-0 flex-col border-t border-line p-4 md:p-5 lg:border-t-0 lg:border-l">
@@ -425,7 +539,7 @@ function Trend({ data }: { data: Data }) {
       ) : last < 0 ? <p className="mt-3 text-[13.5px] text-ink-3">No jobs were planned in these weeks.</p> : (
         <div className="mt-4 flex min-h-[170px] flex-1 flex-col">
           <div className="relative mr-14 ml-10 flex-1" onPointerLeave={() => setAt(null)}>
-            {data.weeks < points.length && (
+            {inPeriod.length > 0 && inPeriod.length < points.length && (
               <div aria-hidden className="absolute inset-y-0 rounded-sm bg-accent-soft/70"
                 style={{ left: `${Math.max(0, inPeriod[0].x - half)}%`, right: 0 }} />
             )}
