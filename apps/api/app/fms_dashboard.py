@@ -24,7 +24,8 @@ NO_PERSON = ("juda", "sirf_link", "band")  # states that wait for nobody
 JOBS = "warehouse.dept_stage_jobs j"
 # The counts of the period: which of its jobs each one is.
 COUNTS = {"planned": "TRUE", "done": "j.actual_date IS NOT NULL", "on_time": "j.actual_date <= j.plan_date",
-          "delayed": "j.actual_date > j.plan_date", "pending": "j.actual_date IS NULL"}
+          "delayed": "j.actual_date > j.plan_date", "pending": "j.actual_date IS NULL",
+          "minus": "(j.actual_date IS NULL OR j.actual_date > j.plan_date)"}  # what costs score: pending in full, delayed by half
 
 
 class Scope:
@@ -124,7 +125,7 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
     def line(jobs: list[StageJob], old: list[dict] | None = None) -> dict:
         """One row's numbers; with `old`, its counts of as many days before, also the change."""
         s = fms_weak.side(jobs, start, end, today)
-        out = {**{k: v for k, v in s.items() if k != "worst"}, "grade": dp._graded(s, settings)}
+        out = {**{k: v for k, v in s.items() if k != "worst"}, "minus": s["late"] + s["pending"], "grade": dp._graded(s, settings)}
         if old is None:
             return out
         was = _pooled(old)["score_pct"]
@@ -141,6 +142,10 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
     about = {r["system_id"]: r["about"] for r in db.rows("SELECT system_id, about FROM dept_methods WHERE system_id = ANY(%s)", ([s["id"] for s in scored],))}
     systems = [{**scope.named(s["id"]), "name": s["name"], "about": about.get(s["id"], ""), **line(by_system.get(s["id"], []), [r for r in earlier if r["system_id"] == s["id"]])}
                for s in scored if scope.level != "doer" or s["id"] in by_system]
+    if scope.level == "doer":  # what each system took from the doer's score; together they are the score
+        every = sum(r["planned"] for r in systems)
+        for r in systems:
+            r["minus_points"] = None if r["score_pct"] is None else round(r["score_pct"] * r["planned"] / every, 2) + 0.0
 
     def departments() -> list[dict]:
         jobs = split(lambda d, _: d)
@@ -148,21 +153,22 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
                  **line(jobs.get(d, []), [r for r in earlier if r["department_id"] == d])} for d in scope.ids]
 
     def doers(mine: list[StageJob] | None = None) -> list[dict]:
-        groups: dict[str, list[StageJob]] = {}
-        for j in [j for _, j in pairs] if mine is None else mine:
-            groups.setdefault(ds.normal_doer(j.doer), []).append(j)
+        groups: dict[tuple[str, str], list[StageJob]] = {}
+        for d, j in pairs if mine is None else [(scope.department, j) for j in mine]:
+            groups.setdefault((d, ds.normal_doer(j.doer)), []).append(j)
         rows = []
-        for jobs in groups.values():
+        for (d, _), jobs in groups.items():
             name = " ".join(jobs[0].doer.split())
-            rows.append({"doer": name, "name": name or "No doer name", "department_id": scope.department, **line(jobs)})
+            rows.append({"doer": name, "name": name or "No doer name", "department_id": d, "department": scope.names[d], **line(jobs)})
         return rows
 
     def seen(rows: list[dict]) -> list[dict]:
         return sorted((r for r in rows if r["planned"] or r["late_now"]), key=_lowest)
 
     def at_stage(jobs: list[StageJob]) -> dict:
-        """In one system: the stage's place in the sheet, and its doers, weakest first."""
-        return {"no": order.get(jobs[0].stage, len(order) + 1), "doers": seen(doers(jobs))} if scope.level == "system" else {}
+        """In one system: the stage's place in the sheet, and, when it is not about one doer, its doers, weakest first."""
+        place = {"no": order.get(jobs[0].stage, len(order) + 1)} if scope.system else {}
+        return {**place, "doers": seen(doers(jobs))} if scope.level == "system" else place
 
     def stages() -> list[dict]:
         said = {(m["system_id"], s["name"]): {"how": s["how"], "when": s["when"]}
@@ -172,10 +178,10 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
                  **said.get((jobs[0].system, jobs[0].stage), {"how": "", "when": ""}), **at_stage(jobs), **line(jobs)}
                 for jobs in split(lambda _, j: f"{j.system}|{j.stage}").values()]
 
-    tables = {"all": {"departments": departments}, "department": {"systems": lambda: systems, "doers": doers},
+    tables = {"all": {"departments": departments, "doers": doers}, "department": {"systems": lambda: systems, "doers": doers},
               "system": {"doers": doers, "stages": stages}, "doer": {"systems": lambda: systems, "stages": stages}}[scope.level]
     order: dict[str, int] = {}
-    for _, x in dp.counted(scope.system) if scope.level == "system" else []:
+    for _, x in dp.counted(scope.system) if scope.system else []:
         for st in x["stages"]:
             order.setdefault(st["name"], len(order) + 1)
     trend = [head - timedelta(days=7 * i) for i in range(TREND_WEEKS - 1, -1, -1)]
