@@ -1,6 +1,6 @@
 import { PERIODS, periodName } from "@/lib/weakSpots";
 
-/** Last week, 4 weeks or 8 weeks, with the days it covers. `updating`: the numbers shown are the last ones, new ones are coming. */
+/** Last week, 4 weeks or 8 weeks, with the days it covers. `weeks`: 0 when none of them is chosen. `updating`: the numbers shown are the last ones, new ones are coming. */
 export function PeriodPicker({ weeks, onChange, range, updating }: {
   weeks: number; onChange: (weeks: number) => void; range: string; updating?: boolean;
 }) {

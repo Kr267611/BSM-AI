@@ -2,11 +2,31 @@
 
 export type Tone = "ok" | "bad" | "muted";
 
-const weeksBefore = (weeks: number) => (weeks === 1 ? "the week before" : `the ${weeks} weeks before`);
+/** What the numbers cover: so many full weeks, or the days picked by hand (both included, YYYY-MM-DD). */
+export type Period = number | { start: string; end: string };
 
-/** The score's change in points against as many weeks before. Scores are 0 or less, so up is better. */
-export function change(points: number | null, weeks: number): { tone: Tone; text: string } {
-  const before = weeksBefore(weeks);
+const DAY = 86_400_000; // ms
+
+function lengthBefore(period: Period) {
+  if (typeof period === "number") return period === 1 ? "the week before" : `the ${period} weeks before`;
+  const n = Math.round((Date.parse(period.end) - Date.parse(period.start)) / DAY) + 1;
+  return n === 1 ? "the day before" : `the ${n} days before`;
+}
+
+export const MAX_DAYS = 366; // as fms_dashboard.MAX_DAYS
+
+/** Why these two days can't be shown; "" when they can. */
+export function datesFault(start: string, end: string, today: string) {
+  if (!start || !end) return "Pick both dates.";
+  if (start > end) return "The From date is after the To date.";
+  if (end > today) return "The To date can't be after today.";
+  if ((Date.parse(end) - Date.parse(start)) / DAY >= MAX_DAYS) return `Pick at most ${MAX_DAYS} days.`;
+  return "";
+}
+
+/** The score's change in points against as much time before. Scores are 0 or less, so up is better. */
+export function change(points: number | null, period: Period): { tone: Tone; text: string } {
+  const before = lengthBefore(period);
   if (points === null) return { tone: "muted", text: `Nothing to compare with in ${before}` };
   const size = Math.abs(points).toFixed(1);
   if (size === "0.0") return { tone: "muted", text: `Same as ${before}` };
@@ -60,13 +80,15 @@ function placeQuery(q: URLSearchParams, place: Place) {
   return q;
 }
 
-export function boardUrl(weeks: number, place: Place) {
-  return `/api/fms/dashboard?${placeQuery(new URLSearchParams({ weeks: String(weeks) }), place)}`;
+const periodQuery = (period: Period): Record<string, string> => (typeof period === "number" ? { weeks: String(period) } : { start: period.start, end: period.end });
+
+export function boardUrl(period: Period, place: Place) {
+  return `/api/fms/dashboard?${placeQuery(new URLSearchParams(periodQuery(period)), place)}`;
 }
 
 /** The jobs behind one count. */
-export function countJobsUrl(what: string, weeks: number, place: JobsOf) {
-  const q = placeQuery(new URLSearchParams({ what, weeks: String(weeks) }), place);
+export function countJobsUrl(what: string, period: Period, place: JobsOf) {
+  const q = placeQuery(new URLSearchParams({ what, ...periodQuery(period) }), place);
   if (place.stage) q.set("stage", place.stage);
   if (place.tab) q.set("tab", place.tab);
   return `/api/fms/jobs?${q}`;

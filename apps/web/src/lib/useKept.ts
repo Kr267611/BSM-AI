@@ -9,8 +9,8 @@ function reason(e: unknown): string {
 }
 
 /** The server's answer for `path`. Its last answer is there at once, and is replaced when the new one arrives.
- *  data: null until there is one; fresh: it is not an old one; load: ask again. */
-export function useKept<T>(path: string): { data: T | null; fresh: boolean; error: string; load: () => void } {
+ *  data: null until there is one; fresh: it is not an old one; load: ask again. `again`: a number; another one also asks again. */
+export function useKept<T>(path: string, again = 0): { data: T | null; fresh: boolean; error: string; load: () => void } {
   const [came, setCame] = useState({ path: "", error: "" });
   const [turn, setTurn] = useState(0);
   const load = useCallback(() => {
@@ -25,7 +25,7 @@ export function useKept<T>(path: string): { data: T | null; fresh: boolean; erro
       () => setCame({ path, error: "" }),
       (e) => setCame({ path, error: reason(e) }),
     );
-  }, [path, turn]);
+  }, [path, turn, again]);
 
   const answered = came.path === path;
   return { data: lastSeen<T>(getUserEmail(), path), fresh: answered && !came.error, error: answered ? came.error : "", load };

@@ -69,3 +69,16 @@ week / 4 weeks / 8 weeks, and the department) counts for the whole page. There a
 
 - Money, parties and quantities: FMS sheets have no common column for them.
 - Sending reminders from here: the Reminders tab does it, and the page links to it for people with FMS edit.
+
+## Added on 2026-12-25: boxes that open in place, and dates picked by hand
+
+Asked in chat: no going to another page to see a department's systems and a system's doers, and a date filter.
+
+- A department's line opens a box right below it with its systems, and a system's line a box with its doers stage by stage: name,
+  score, planned, actual, on time, delayed, pending, overdue. Several can be open at once, and they stay open when the dates change.
+  Stages come in the order of the sheet; at each stage the weakest doer is first.
+- The boxes ask the same `GET /api/fms/dashboard` as the pages, so the numbers are the same. In one system each line of
+  `tables.stages` also has `no` (its place in the sheet) and `doers`.
+- The pages of a department, a system and a doer stay; each box links to its page.
+- From and To: any days up to today, at most 366, sent as `start` and `end` in place of `weeks`, also for the jobs behind a count.
+  The change is against as many days before. Overdue counts open jobs of any date, whatever is picked.
