@@ -220,6 +220,7 @@ lines only); nobody else can.
 | | `fms_import.py`, `fms_skill.py`, `fms_check.py` | FMS panel: list import, per-system skill draft, reading a doer's scoring tab |
 | | `fms_method.py` | How a system works, from its own sheet (What / Who / How / When, statuses and where they lead, where Plan dates come from) and what it lacks against the FMS playbook; pure |
 | | `fms_questions.py`, `fms_answers.py`, `fms_ask.py` | What BSM AI asks about a connected sheet (pure), people's answers and what they change, and the FMS Bot's tools for both |
+| | `fms_book.py`, `fms_shelf.py` | What every tab, column and formula of a sheet is for (pure); reading all sheets to the end once a day, keeping that, and the tool `fms_sheet_map` |
 | | `fms_weak.py` | Weak spots, System-wise and Doer-wise maths, pure: weakest systems, stages and doers over a period; delay in days |
 | | `fms_dashboard.py` | The FMS dashboard: one answer with score, work of today, stuck work, and the state of every system |
 | | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
@@ -257,7 +258,7 @@ lines only); nobody else can.
 | Search | `doc_files`, `doc_chunks` (text + pgvector embedding) |
 | Devices | `pc_devices`, `chrome_devices` (only SHA-256 hashes of keys) |
 | Quality | `runs`, `eval_runs` |
-| Departments | `departments`, `dept_systems`, `dept_methods` (how each system works), `dept_answers` (people's answers about each sheet), `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers`, `dept_heads`, `dept_reminders`, `dept_reports` |
+| Departments | `departments`, `dept_systems`, `dept_methods` (how each system works), `dept_answers` (people's answers about each sheet), `dept_books` (every tab of each Google Sheet as BSM AI understood it), `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers`, `dept_heads`, `dept_reminders`, `dept_reports` |
 
 **`warehouse` = business data the agent may query** with SQL:
 
@@ -412,6 +413,14 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   `fms_answers.settle` puts columns, doers, conditions (`doer_rules`) and persons (`people`) into the saved layout at every read, so they outlive
   a new setup and a newer reader; an answer about a column that is gone is dropped and asked again. All answers stand in the last section of the
   system's skill, also of an edited one. In the chat: `fms_questions` and `fms_answer` (FMS edit, always a card).
+- **Every tab of every sheet** (`fms_book.py` pure, `fms_shelf.py` reading and keeping, `components/SheetBook.tsx`, spec
+  `docs/superpowers/specs/2026-12-28-fms-sheet-book-design.md`): BSM AI reads all tabs of the rolled-out systems' sheets, also linked ones, to the last
+  row, each sheet once a day, four sheets in the pause after each background sync. It keeps no rows, only what describes them, one book per Google
+  Sheet in `dept_books`: what a tab is (FMS, report, list with doers, holidays, copy, ...), its columns with what they hold and how full they are,
+  how each is worked out (in words, and the formula with headings in place of cell addresses), and which tabs and other sheets feed which.
+  `fms_book.VERSION` goes up when a tab is understood better, and every sheet is read once more. `fms_shelf._closed` decides who sees a book, as
+  in `fms_sheet_tab`. In the panel it is the section "Every tab of this sheet" of a system's box (`GET` / `POST /api/fms/systems/{id}/book`, POST
+  reads again now), in the chat `fms_sheet_map`.
 - **Score**: weekly department scores, trend, latest jobs.
 - **System-wise** (`?tab=bysystem`, `GET /api/fms/by-system?weeks=1|4|8`, `fms_weak.side`): one row per connected system
   with planned, done, late, pending, score, late now, average delay (days, over the period's jobs behind their plan) and
@@ -432,7 +441,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending or when it is not scored; `sheet` picks
   one of several linked sheets, which open with the admin's login only for people who see every department: the list of tabs with headings, rows,
   search, and exact totals per value; it adds up on the server, not in the model), `fms_sheet_rows` (live cells with
-  their formulas, of any tab), `fms_problems` and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
+  their formulas, of any tab), `fms_sheet_map` (what every tab and column is for and its logic, and a search through all sheets), `fms_problems` and `fms_refresh` (FMS edit). Chats are saved like any other. FMS view is enough to ask
   about every tab, and the sheet is read with the shared folder's account or the login of the admin who connected it, so
   a private tab does not belong in an FMS sheet.
 - **Finding and correcting faults** (`fms_fix.py`, `fms_faults.py`): `fms_problems` lists, for every system or cell by cell for

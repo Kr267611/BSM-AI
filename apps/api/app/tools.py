@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_ask, fms_chat, fms_fix, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
+from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_ask, fms_chat, fms_fix, fms_shelf, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -399,6 +399,8 @@ FMS_TOOLS = {  # the FMS Bot's tools (Ask FMS): everyone with FMS, limited to th
                         plugin=None),
     "fms_sheet_tab": Tool(ToolSpec("fms_sheet_tab", fms_chat.TAB_DESCRIPTION, fms_chat.TAB_SCHEMA), None,
                           arun=fms_chat.fms_sheet_tab, plugin=None),
+    "fms_sheet_map": Tool(ToolSpec("fms_sheet_map", fms_shelf.DESCRIPTION, fms_shelf.SCHEMA_IN), None,
+                          arun=fms_shelf.fms_sheet_map, plugin=None),
     "fms_sheet_rows": Tool(ToolSpec("fms_sheet_rows", fms_chat.ROWS_DESCRIPTION, fms_chat.ROWS_SCHEMA), None,
                            arun=fms_chat.fms_sheet_rows, plugin=None),
     "fms_refresh": Tool(ToolSpec("fms_refresh", fms_chat.REFRESH_DESCRIPTION, fms_chat.REFRESH_SCHEMA), None,

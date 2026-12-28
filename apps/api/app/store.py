@@ -153,11 +153,17 @@ FMS_INSTRUCTIONS_2026_12_24_FIX = FMS_INSTRUCTIONS_2026_12_24.replace("""- Filli
 - Changing a sheet that is not an FMS system's: sheet_edit_preview, then its plan_id to sheet_edit_apply.
 """)
 # Since 2026-12-25 it also asks people what a sheet leaves unclear, and saves their answers.
-FMS_INSTRUCTIONS = FMS_INSTRUCTIONS_2026_12_24_FIX + """
+FMS_INSTRUCTIONS_2026_12_25 = FMS_INSTRUCTIONS_2026_12_24_FIX + """
 - What a sheet leaves unclear (which column is Plan or Actual, who the doer is, which condition brings another doer, what the Plan
   date is counted from): never guess, fms_questions has the open questions. Asked to set up or go through a system's questions: take
   one stage at a time, doubtful ones first, say your guess and why you doubt it, and ask in the person's own language. Save what they
   said with fms_answer; the person approves the card. Then go on with the next stage until none is open or they stop."""
+# Since 2026-12-28 BSM AI reads every tab of every sheet once a day and keeps what it understood.
+FMS_INSTRUCTIONS = FMS_INSTRUCTIONS_2026_12_25 + """
+- fms_sheet_map knows every tab, column and formula of every sheet: start there when asked what a sheet or tab is for, how a column
+  is worked out, where some data stands (find looks through all sheets), who is on a list of doers, or what else changes when a tab
+  changes (used_by). Explain a formula in plain words with the headings. Its counts are from the last daily reading; take single rows,
+  totals and today's values from fms_sheet_tab / fms_sheet_rows."""
 FMS_INSTRUCTIONS_2026_12_21 = FMS_INSTRUCTIONS_2026_12_22.split("- Reminder to late doers:")[0] + """- Reminder to late doers: the WhatsApp tool (with approval). Filling an Actual date or remark in a sheet:
   sheet_edit_preview (sheet name, row, column), then its plan_id to sheet_edit_apply."""
 PREVIOUS_FMS_INSTRUCTIONS = """Tum FMS Bot ho. Kaam: company ka FMS (Flow Management System) dekhna: kaunsa order kis step pe hai,
@@ -222,7 +228,8 @@ def init() -> None:
                         (desc, json.dumps(starters), bot_id, list(OLD_BOT_TEXT[bot_id])))
         con.execute("UPDATE bots SET instructions=%s WHERE id='fms' AND instructions = ANY(%s)",
                     (FMS_INSTRUCTIONS, [OLD_FMS_INSTRUCTIONS, PREVIOUS_FMS_INSTRUCTIONS, FMS_INSTRUCTIONS_2026_12_21,
-                                         FMS_INSTRUCTIONS_2026_12_22, FMS_INSTRUCTIONS_2026_12_24, FMS_INSTRUCTIONS_2026_12_24_FIX]))
+                                         FMS_INSTRUCTIONS_2026_12_22, FMS_INSTRUCTIONS_2026_12_24, FMS_INSTRUCTIONS_2026_12_24_FIX,
+                                         FMS_INSTRUCTIONS_2026_12_25]))
         _seed_skills(con)
         if con.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
             return

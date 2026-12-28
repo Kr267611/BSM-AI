@@ -21,6 +21,7 @@ const TOOL_LABEL: Record<string, { label: (i: Record<string, unknown>) => string
   fms_weak_spots: { label: () => "Looked for weak spots in FMS", icon: Sheet },
   fms_scoring: { label: () => "Looked up how FMS scores work", icon: Sheet },
   fms_sheet_tab: { label: (i) => `Read the FMS sheet: ${String(i.system ?? "")}${i.tab ? ` › ${String(i.tab)}` : ""}`, icon: Sheet },
+  fms_sheet_map: { label: (i) => (i.find ? `Looked through all FMS sheets: “${String(i.find).slice(0, 60)}”` : `Looked at the tabs and formulas of ${String(i.system ?? "")}`), icon: Sheet },
   fms_sheet_rows: { label: (i) => `Read rows of the FMS sheet: ${String(i.system ?? "")}`, icon: Sheet },
   fms_refresh: { label: (i) => `Counted again: ${String(i.system ?? "")}`, icon: Sheet },
   fms_problems: { label: (i) => (i.system ? `Checked the FMS sheet: ${String(i.system)}` : "Checked all FMS sheets"), icon: Sheet },

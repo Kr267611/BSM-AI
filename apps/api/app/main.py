@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 import psycopg
 from pydantic import BaseModel
 
-from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_answers, fms_dashboard, fms_doers, fms_import, fms_remind, fms_report, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_answers, fms_dashboard, fms_doers, fms_import, fms_remind, fms_report, fms_shelf, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -1345,6 +1345,26 @@ class FmsAnswersIn(BaseModel):
 def fms_questions_open(request: Request):
     """The connected systems this person sees, with how many questions about their sheet are open."""
     return fms_answers.overview(_only(request))
+
+
+@app.get("/api/fms/systems/{sid}/book")
+def fms_system_book(sid: str, request: Request):
+    """Every tab of the system's sheets as BSM AI understood it: what it is for, its columns and their logic."""
+    _system_access(request, sid)
+    return _dept_call(fms_shelf.of_system, sid, _person(request))
+
+
+@app.post("/api/fms/systems/{sid}/book")
+async def fms_system_book_again(sid: str, request: Request):
+    """Read all tabs of the system's sheets again now. Nothing is written to them."""
+    _system_access(request, sid)
+    try:
+        await fms_shelf.read(sid)
+        return await asyncio.to_thread(fms_shelf.of_system, sid, _person(request))
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @app.get("/api/fms/systems/{sid}/questions")

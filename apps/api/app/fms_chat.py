@@ -6,10 +6,9 @@ numbers as the FMS panel, never other departments. (The dept_ SQL tables stay fo
 """
 
 import json
-import re
 from datetime import date
 
-from . import access, departments, dept_score as ds, drive_edit, fms_layout, fms_lock, fms_tabs, fms_weak, mydrive, sheet_edit, store
+from . import access, departments, dept_score as ds, drive_edit, fms_book, fms_layout, fms_lock, fms_weak, mydrive, sheet_edit, store
 from .errors import ToolInputError
 
 MAX_JOBS = 100
@@ -332,8 +331,6 @@ MAX_TAB_ROWS = 40
 MAX_CHARS = 9_000        # rows of one answer; the rest is reached with find, column or totals
 MAX_CELL = 200
 MAX_HEADINGS = 20
-# What formulas and checkboxes filled down to the last row leave in rows nobody has used yet.
-UNUSED = {"", "false", "0", "0.0", "0.00", "-", "–", "#n/a", "#ref!", "#value!", "#name?", "#div/0!", "#error!"}
 
 TAB_DESCRIPTION = (
     "Any tab of a system's Google Sheet, read live; also of a system that is not scored or not set up. Without 'tab': every tab with "
@@ -371,9 +368,7 @@ def _sheet_of(s: dict, args: dict) -> dict:
     if departments.sheet_closed_to(access.CURRENT.get(), sheet):
         raise ToolInputError("That sheet belongs to another department, which this person may not see.")
     which = f"{linked.index(sheet) + 1} of {len(linked)}" if len(linked) > 1 and sheet in linked else ""
-    if sheet == s["spreadsheet_id"]:
-        return {**s, "which": which, "own": True}
-    return {**s, "which": which, "own": False, "spreadsheet_id": sheet, "source": "shared", "tab": "", "layout": ""}
+    return {**departments.as_sheet(s, sheet), "which": which}
 
 
 async def _open(s: dict) -> tuple[dict, list[str]]:
@@ -391,48 +386,8 @@ def _find_tab(tabs: list[str], want: str) -> str:
         raise ToolInputError(str(e)) from e
 
 
-def _text(v) -> str:
-    return " ".join(str("" if v is None else v).split())
-
-
-def _is_word(cell: str) -> bool:
-    return bool(cell) and mydrive._number(cell) is None and fms_layout.parse_date(cell) is None
-
-
-def _header(grid: list[list]) -> int:
-    """The sheet row of a tab's headings: the stage headings, else the first well-filled row of words near the top.
-    0 when the tab is not a table (notes, instructions)."""
-    try:
-        return fms_layout.detect(grid)["header_row"]
-    except ValueError:
-        pass
-    top = [[_text(c) for c in r] for r in grid[:departments.HEAD_ROWS]]
-    widest = max((sum(1 for c in r if c) for r in top), default=0)
-    for i, r in enumerate(top[:15]):
-        filled = sum(1 for c in r if c)
-        if filled >= max(2, 0.6 * widest) and sum(1 for c in r if _is_word(c)) > filled / 2:
-            return i + 1
-    return 0
-
-
-def _columns(grid: list[list], header: int) -> list[str]:
-    """One name per column, never the same twice: the heading; a repeated one ("Plan") with its stage or column letter."""
-    head = [_text(c) for c in grid[header - 1]] if 0 < header <= len(grid) else []
-    width = max([len(head), *(len(r) for r in grid[header:])])
-    head += [""] * (width - len(head))
-    try:
-        layout = fms_layout.detect(grid)
-        stages = layout["stages"] if layout["header_row"] == header else []
-    except ValueError:
-        stages = []
-    out: list[str] = []
-    for c, h in enumerate(head):
-        name = h or f"Column {_col(c)}"
-        if h and head.count(h) > 1:
-            stage = next((s["name"] for s in reversed(stages) if s["plan_col"] <= c), "")
-            name = f"{stage}: {h}" if stage else f"{h} ({_col(c)})"
-        out.append(name if name not in out else f"{name} ({_col(c)})")
-    return out
+# The chat, the corrections and the daily reading (fms_shelf) see the same headings.
+_text, _header, _columns = fms_book.text, fms_book.table_header, fms_book.column_names
 
 
 async def fms_sheet_tab(args: dict) -> dict:
@@ -469,8 +424,8 @@ def _tab_view(tab: str, grid: list[list], args: dict) -> dict:
     header = int(args.get("header_row") or 0) or _header(grid)
     names = _columns(grid, header)
     rows = [(i, [_text(c) for c in r] + [""] * (len(names) - len(r))) for i, r in enumerate(grid[header:], header + 1)]
-    serial = {c for c, n in enumerate(names) if re.sub(r"[^a-z]", "", n.lower()) in fms_tabs.SERIAL}  # a serial number alone does not fill a row
-    rows = [(i, r) for i, r in rows if any(v.casefold() not in UNUSED for c, v in enumerate(r) if c not in serial)]
+    used = {i for i, _ in fms_book.used_rows(grid, header, names)}
+    rows = [(i, r) for i, r in rows if i in used]
     out = {"header_row": header, "rows_filled": len(rows)}
     if fms_layout.month_first(c for _, r in rows for c in r):
         out["dates"] = "This tab writes the month first: 12/24/2026 is 24 December. Give dates day first in the answer."

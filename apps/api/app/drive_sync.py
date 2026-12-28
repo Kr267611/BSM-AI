@@ -323,6 +323,15 @@ async def _after_write(server_id: str, tool: str, args: dict) -> None:
 mcp_hub.AFTER_WRITE.append(_after_write)
 
 
+async def _read_books() -> None:
+    """Every tab, column and formula of the FMS sheets, a few sheets per cycle."""
+    from . import fms_shelf
+    try:
+        await fms_shelf.read_due()
+    except Exception as e:  # noqa: BLE001 - the next cycle tries again
+        log.warning("FMS sheets not read through: %s", e)
+
+
 async def loop() -> None:
     """Background sync every SYNC_MINUTES while the server runs."""
     await asyncio.sleep(3)
@@ -344,7 +353,7 @@ async def loop() -> None:
             await departments.match_scores()  # the sheets' own scores against BSM AI's, a few per cycle
         except Exception as e:
             log.warning("Department refresh fail: %s", e)
-        await asyncio.sleep(max(1.0, SYNC_MINUTES) * 60)
+        await asyncio.gather(asyncio.sleep(max(1.0, SYNC_MINUTES) * 60), _read_books())  # in the pause: the scores never wait for it
 
 
 # ---- what the agent is told -----------------------------------------------

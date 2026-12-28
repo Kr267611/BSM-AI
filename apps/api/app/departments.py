@@ -107,8 +107,8 @@ def init() -> None:
         # Until 2026-12-24 a missing Google login was saved like a sheet that does not open: look at those once more.
         con.execute("""UPDATE dept_systems SET proposal='' WHERE proposal LIKE '%in with Google again%'
                        AND proposal NOT LIKE '%"login"%' AND layout=''""")
-    from . import fms_answers, fms_doers, fms_remind, fms_report  # they use this module
-    for part in (fms_answers, fms_doers, fms_remind, fms_report):
+    from . import fms_answers, fms_doers, fms_remind, fms_report, fms_shelf  # they use this module
+    for part in (fms_answers, fms_doers, fms_remind, fms_report, fms_shelf):
         part.init()
 
 
@@ -1367,6 +1367,13 @@ async def accept(system_id: str, tabs: list[str] | None = None) -> dict:
     first, *more = [{"tab": t, "layout": layouts[t]} for t in tabs]
     return await setup_system(system_id, source=p["source"], spreadsheet_id=s["spreadsheet_id"], tab=first["tab"],
                               layout=first["layout"], more=more if "parts" in p else None)
+
+
+def as_sheet(s: dict, sheet: str) -> dict:
+    """The system as the reader of one of its sheets: its own, or one that is only linked to it."""
+    if sheet == s["spreadsheet_id"]:
+        return {**s, "own": True}
+    return {**s, "own": False, "spreadsheet_id": sheet, "source": "shared", "tab": "", "layout": ""}
 
 
 def linked_sheets(s: dict) -> list[str]:

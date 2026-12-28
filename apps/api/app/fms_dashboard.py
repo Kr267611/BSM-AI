@@ -109,7 +109,7 @@ def _pooled(rows: list[dict]) -> dict:
 
 
 def _lowest(r: dict) -> tuple:
-    return (r["score_pct"] is None, r["score_pct"] or 0, -r["planned"], -r["late_now"])
+    return (r["score_pct"] is None, r["score_pct"] or 0, -r["planned"], -r["late_now"], r.get("doer", r["name"]).casefold())
 
 
 def build(weeks: int = 1, department: str = "", system: str = "", doer: str = "", only: set[str] | None = None,

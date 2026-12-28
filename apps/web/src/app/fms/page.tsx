@@ -16,6 +16,7 @@ import FmsDashboard from "@/components/FmsDashboard";
 import FmsDoers from "@/components/FmsDoers";
 import FmsReport from "@/components/FmsReport";
 import FmsQuestions from "@/components/FmsQuestions";
+import SheetBook from "@/components/SheetBook";
 import { Chat } from "@/components/Chat";
 import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
@@ -648,6 +649,8 @@ function SystemDrawer({ dept, system, onClose, onChanged, onNext }: { dept: Dept
         </Section>
 
         {system.health && <Health system={system} />}
+
+        {(sheetBased || linked) && system.state !== "band" && <SheetBook systemId={system.id} edit={edit} />}
 
         {system.skill_id && <SkillBox key={answers} id={system.skill_id} systemId={system.id} />}
 
