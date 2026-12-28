@@ -2,12 +2,14 @@
 
 export type Tone = "ok" | "bad" | "muted";
 
-/** What the numbers cover: so many full weeks, or the days picked by hand (both included, YYYY-MM-DD). */
-export type Period = number | { start: string; end: string };
+/** What the numbers cover: so many full weeks, or some days (both included, YYYY-MM-DD). */
+export type Days = number | { start: string; end: string };
+/** What can be chosen: also "month", the days the company scores: the 1st of this month to yesterday, as the server says it. */
+export type Period = Days | "month";
 
 const DAY = 86_400_000; // ms
 
-function lengthBefore(period: Period) {
+function lengthBefore(period: Days) {
   if (typeof period === "number") return period === 1 ? "the week before" : `the ${period} weeks before`;
   const n = Math.round((Date.parse(period.end) - Date.parse(period.start)) / DAY) + 1;
   return n === 1 ? "the day before" : `the ${n} days before`;
@@ -25,7 +27,7 @@ export function datesFault(start: string, end: string, today: string) {
 }
 
 /** The score's change in points against as much time before. Scores are 0 or less, so up is better. */
-export function change(points: number | null, period: Period): { tone: Tone; text: string } {
+export function change(points: number | null, period: Days): { tone: Tone; text: string } {
   const before = lengthBefore(period);
   if (points === null) return { tone: "muted", text: `Nothing to compare with in ${before}` };
   const size = Math.abs(points).toFixed(1);
@@ -80,7 +82,10 @@ function placeQuery(q: URLSearchParams, place: Place) {
   return q;
 }
 
-const periodQuery = (period: Period): Record<string, string> => (typeof period === "number" ? { weeks: String(period) } : { start: period.start, end: period.end });
+function periodQuery(period: Period): Record<string, string> {
+  if (period === "month") return { weeks: "0" };
+  return typeof period === "number" ? { weeks: String(period) } : { start: period.start, end: period.end };
+}
 
 export function boardUrl(period: Period, place: Place) {
   return `/api/fms/dashboard?${placeQuery(new URLSearchParams(periodQuery(period)), place)}`;
@@ -147,6 +152,28 @@ export function minusText(t: { planned: number; late: number; pending: number; m
 /** Several key columns are stored joined with "|". */
 export function jobKey(job: { row_key: string; row_no: number }) {
   return job.row_key.split("|").filter(Boolean).join(", ") || `row ${job.row_no}`;
+}
+
+// ---- the sheets' own scores (the "match" of GET /api/fms/dashboard) -------------------------
+
+export type Side = { planned: number; done: number; on_time: number; score_pct: number | null };
+/** One sheet's own score tab against BSM AI's counts for the same days. together: how many systems are in that sheet;
+ *  until_end: work done after the last day is not counted. */
+export type Match = { state: "same" | "differs" | "none"; tab: string; at: number; start?: string | null; end?: string | null;
+  sheet?: Side | null; ours?: Side | null; reasons?: string[]; together?: number; until_end?: boolean };
+export type Matches = { same: number; none: number; waiting: number; differs: (Match & { system: string; system_id: string; department: string; department_id: string })[] };
+
+export function matchText(m: Pick<Match, "state"> | null): { tone: "ok" | "warn" | "muted"; text: string } {
+  if (!m) return { tone: "muted", text: "Not compared yet" };
+  if (m.state === "same") return { tone: "ok", text: "Counts the same" };
+  if (m.state === "none") return { tone: "muted", text: "The sheet has no score tab of its own" };
+  return { tone: "warn", text: "Does not count the same" };
+}
+
+export function matchSum({ same, none, waiting, differs }: Matches) {
+  const all = same + differs.length;
+  const rest = [none && `${none} ${none === 1 ? "has" : "have"} no score tab`, waiting && `${waiting} ${waiting === 1 ? "is" : "are"} not compared yet`].filter(Boolean);
+  return [all && `${same} of ${plural(all, "sheet")} ${same === 1 ? "counts" : "count"} the same as BSM AI.`, rest.length && `${rest.join(", ")}.`].filter(Boolean).join(" ");
 }
 
 // ---- how a system works (the "how" of GET /api/fms/dashboard) ------------------------------

@@ -7,6 +7,7 @@ Read only: nothing here writes to a sheet. Who may see it is checked by the API,
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -22,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
-from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_method, fms_questions, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
+from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_match, fms_method, fms_questions, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -68,6 +69,9 @@ ALTER TABLE dept_systems ADD COLUMN IF NOT EXISTS pc TEXT NOT NULL DEFAULT '',
 CREATE TABLE IF NOT EXISTS dept_methods (system_id TEXT PRIMARY KEY, about TEXT NOT NULL DEFAULT '', sheet TEXT NOT NULL DEFAULT '',
     extra TEXT NOT NULL DEFAULT '', extra_at DOUBLE PRECISION);
 ALTER TABLE dept_methods ADD COLUMN IF NOT EXISTS cols TEXT NOT NULL DEFAULT '';
+ALTER TABLE dept_methods ADD COLUMN IF NOT EXISTS match TEXT NOT NULL DEFAULT '';
+ALTER TABLE dept_methods ADD COLUMN IF NOT EXISTS match_of TEXT NOT NULL DEFAULT '';
+ALTER TABLE dept_methods ADD COLUMN IF NOT EXISTS match_at DOUBLE PRECISION;
 CREATE TABLE IF NOT EXISTS dept_checks (id TEXT PRIMARY KEY, system_id TEXT, doer TEXT, sheet_id TEXT, tab TEXT,
     date_from DATE, date_to DATE, sheet TEXT, ours TEXT, match INTEGER, checked_by TEXT, checked_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer TEXT,
@@ -430,6 +434,91 @@ async def learn_methods(limit: int = METHODS_PER_SYNC) -> int:
                 break
             _keep_method(s, extra_at=time.time())
     return told
+
+
+def _layout_mark(s: dict) -> str:
+    return hashlib.md5(s["layout"].encode()).hexdigest()
+
+
+def _compared(s: dict, own: dict, company: dict[str, list[tuple[int, int]]]) -> dict:
+    """The sheet's own score against the jobs of every scored system of that sheet: its score tab counts the whole sheet."""
+    same = db.rows("SELECT * FROM dept_systems WHERE spreadsheet_id=%s AND kind='fms' AND layout<>'' AND status=%s", (s["spreadsheet_id"], ROLL_OUT))
+    rows = db.rows("SELECT COALESCE(NULLIF(j.tab, ''), x.tab) AS tab, j.stage, j.plan_date, j.actual_date FROM warehouse.dept_stage_jobs j "
+                   "JOIN dept_systems x ON x.id = j.system_id WHERE j.system_id = ANY(%s) AND j.plan_date BETWEEN %s AND %s",
+                   ([x["id"] for x in same], own["start"], own["end"])) if own["start"] else []
+    stages = [(tab, st["name"], st["plan_col"], st["actual_col"]) for x in same for tab, layout in counted(x) for st in layout["stages"]]
+    out = fms_match.compare(own, [(r["tab"], r["stage"], r["plan_date"], r["actual_date"]) for r in rows], company, stages)
+    return {**out, "together": len(same)}
+
+
+async def match_score(s: dict) -> dict:
+    """Compare the sheet's own score tab ("Data Feeder") with BSM AI's counts for the days at its top, and keep the answer for
+    the dashboard. The sheet is only read."""
+    tabs = await TABS(s)
+    score = [t for t in tabs if fms_feeder.is_score_name(t)]
+    if not score:
+        heads = await HEADS(s, tabs)
+        score = [t for t in tabs if fms_feeder.is_score(t, heads.get(t) or [])]
+    grids = {t: await READER({**s, "tab": t}) for t in score}
+    tab = fms_match.best(grids)
+    out = {"state": "none"}
+    if tab:
+        own = fms_match.read(grids[tab])
+        try:
+            company = fms_feeder.counted((await FORMULAS(s, [tab]))[tab], tabs)
+        except Exception as e:  # noqa: BLE001 - the counts are compared without them, only the reasons are fewer
+            if _too_fast({"error": str(e)}):
+                raise
+            company = {}
+        out = await asyncio.to_thread(_compared, s, own, company)
+        if not out["explained"] and (await refresh_system(s["id"])).get("ok"):  # work done since BSM AI last read the sheet
+            s = _system(s["id"])
+            out = await asyncio.to_thread(_compared, s, own, company)
+    _keep_method(s, match=json.dumps({**out, "tab": tab}), match_of=_layout_mark(s), match_at=time.time())
+    return out
+
+
+async def match_scores(limit: int = METHODS_PER_SYNC) -> int:
+    """match_score for the systems where that is longest ago, each at most once a day, and again when its stages changed. The
+    answer: how many were compared. When Google says it is too much, the rest waits for the next sync."""
+    due = db.rows("SELECT s.*, COALESCE(m.match_of, '') AS known FROM dept_systems s LEFT JOIN dept_methods m ON m.system_id = s.id "
+                  "WHERE s.kind='fms' AND s.layout<>'' AND s.status=%s AND s.last_error='' "
+                  "AND (COALESCE(m.match_at, 0) < %s OR m.match_of <> md5(s.layout)) ORDER BY m.match_at NULLS FIRST, s.added_at LIMIT %s",
+                  (ROLL_OUT, time.time() - METHOD_AGE, limit))
+    done = 0
+    for s in due:
+        try:
+            await match_score(s)
+            done += 1
+        except Exception as e:  # noqa: BLE001 - what is known stays; the others are still compared
+            log.info("Score tab of system %s not compared: %s", s["id"], e)
+            if _too_fast({"error": str(e)}):
+                break
+            mark = _layout_mark(s)
+            _keep_method(s, match_at=time.time(), match_of=mark, **({} if s["known"] == mark else {"match": ""}))
+    return done
+
+
+async def match_now(system_id: str) -> dict:
+    """Read the sheet and compare its own score at once. ValueError says why that is not possible."""
+    s = _system(system_id)
+    if s["kind"] != "fms" or not s["layout"] or s["status"] != ROLL_OUT:
+        raise ValueError("This system is not connected yet, so there is nothing to compare")
+    if not (read := await refresh_system(system_id)).get("ok"):
+        raise ValueError(read["error"])
+    try:
+        return await match_score(_system(system_id))
+    except (ValueError, LookupError):
+        raise
+    except Exception as e:  # noqa: BLE001 - told to the person who asked
+        raise ValueError(LOGIN_LOST if _login_lost(e) else f"Could not read the sheet's score tab: {e}") from e
+
+
+def matches(systems: list[dict]) -> dict[str, dict]:
+    """What match_score said last, per system id; not when it was said about other stages than the system has now."""
+    rows = db.rows("SELECT m.system_id, m.match, m.match_at FROM dept_methods m JOIN dept_systems s ON s.id = m.system_id "
+                   "WHERE m.system_id = ANY(%s) AND m.match<>'' AND m.match_of = md5(s.layout)", ([s["id"] for s in systems],))
+    return {r["system_id"]: {**json.loads(r["match"]), "at": r["match_at"]} for r in rows}
 
 
 async def first_read(system_id: str) -> dict:
@@ -850,7 +939,13 @@ async def run_check(*, sheet_id: str, source: str, tab: str, doer: str, email: s
     """Compare a doer's scoring tab, system by system, with BSM AI's counts for the same doer and dates.
     A row matches only when Planned, Actual, Late, On time and Pending are all equal."""
     values = await READER({"spreadsheet_id": sheet_id, "tab": tab, "source": source, "added_by": email})
-    sc = fms_check.read_scoring(values)
+    try:
+        sc = fms_check.read_scoring(values)
+    except ValueError as e:
+        if not fms_feeder.is_score(tab or "", values):
+            raise
+        raise ValueError("This is a system's own score tab, not a doer's. BSM AI compares it by itself: open the system on the Dashboard "
+                         "and look at \"Checked against its own score\".") from e
     doer = _resolve_doer(sheet_id, doer)
     by_name: dict[str, list[dict]] = {}
     for x in db.rows("SELECT * FROM dept_systems"):

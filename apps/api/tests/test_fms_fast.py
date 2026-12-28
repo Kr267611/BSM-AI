@@ -4,7 +4,7 @@ import asyncio
 import random
 import threading
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from test_departments import ADMIN, TODAY, WEEK, add_fms, roll, run, sheets  # noqa: F401 - sheets: fixture
@@ -120,6 +120,7 @@ def test_a_department_is_scored_once_after_its_last_sheet(sheets, monkeypatch): 
     add_fms(a["id"], "SB", "Extra FMS")
     scored, real = [], dp.recompute
     monkeypatch.setattr(dp, "recompute", lambda dept_id: (scored.append(dept_id), real(dept_id)))
+    monkeypatch.setattr(dp, "_now", lambda: datetime(2026, 12, 10, 11, 0))  # Thursday: early in a week last week is locked too, with one more scoring
     run(dp.refresh_all())
     assert sorted(scored) == sorted([a["id"], b["id"]])
     assert (roll(a["id"])["planned"], roll(b["id"])["planned"]) == (6, 2)

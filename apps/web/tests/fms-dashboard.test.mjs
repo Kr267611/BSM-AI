@@ -1,7 +1,7 @@
 // The FMS dashboard's words and its line of weekly scores. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardUrl, byName, change, countJobsUrl, crumbs, datesFault, doersOf, fillText, jobKey, leads, minusText, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
+import { boardUrl, byName, change, countJobsUrl, crumbs, datesFault, doersOf, fillText, jobKey, leads, matchSum, matchText, minusText, pageUrl, placeOf, planText, sortLines, trendShape } from "../src/lib/fmsDashboard.ts";
 import { STATE_TEXT } from "../src/lib/fmsStates.ts";
 
 const week = (score_pct, i) => ({ week: `2026-11-0${i + 1}`, score_pct });
@@ -149,4 +149,24 @@ test("a doer is found by any part of the name", () => {
   const rows = [{ name: "Asha Rao" }, { name: "Ramesh" }];
   assert.deepEqual(byName(rows, " asha  r"), [rows[0]]);
   assert.deepEqual(byName(rows, ""), rows);
+});
+
+test("this month is asked for as the company counts it, also for the jobs behind a number", () => {
+  assert.equal(boardUrl("month", { dept: "d1" }), "/api/fms/dashboard?weeks=0&department=d1");
+  assert.equal(countJobsUrl("late", "month", {}), "/api/fms/jobs?what=late&weeks=0");
+});
+
+test("the check against the sheet's own score says in words how it came out", () => {
+  assert.deepEqual(matchText(null), { tone: "muted", text: "Not compared yet" });
+  assert.deepEqual(matchText({ state: "same" }), { tone: "ok", text: "Counts the same" });
+  assert.deepEqual(matchText({ state: "none" }), { tone: "muted", text: "The sheet has no score tab of its own" });
+  assert.deepEqual(matchText({ state: "differs" }), { tone: "warn", text: "Does not count the same" });
+});
+
+test("how many sheets agree, in one line", () => {
+  const sum = (o) => matchSum({ same: 0, none: 0, waiting: 0, differs: [], ...o });
+  assert.equal(sum({ same: 9, differs: [{}, {}], none: 1, waiting: 3 }), "9 of 11 sheets count the same as BSM AI. 1 has no score tab, 3 are not compared yet.");
+  assert.equal(sum({ same: 1 }), "1 of 1 sheet counts the same as BSM AI.");
+  assert.equal(sum({ waiting: 1 }), "1 is not compared yet.");
+  assert.equal(sum({ none: 2 }), "2 have no score tab.");
 });

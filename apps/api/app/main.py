@@ -1320,6 +1320,18 @@ async def fms_skill_redraft(sid: str, request: Request):
         raise HTTPException(400, str(e)) from e
 
 
+@app.post("/api/fms/systems/{sid}/match")
+async def fms_system_match(sid: str, request: Request):
+    """Read the sheet now and compare its own score tab with BSM AI's counts. Nothing is written to the sheet."""
+    _system_access(request, sid)
+    try:
+        return await departments.match_now(sid)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'\"")) from e
+    except (ValueError, LookupError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
 class FmsAnswerIn(BaseModel):
     key: str
     value: dict

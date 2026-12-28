@@ -7,6 +7,7 @@ import { ArrowDown, ArrowUp, ArrowUpRight, ChevronRight, RefreshCw, Send } from 
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
 import { GradeChip, JobsPanel, addDays, day, errText, pct, weekLabel, type Grade, type JobFilter, type Score } from "@/components/DepartmentScore";
 import HowItWorks from "@/components/HowItWorks";
+import { SheetsMatch, SystemMatch } from "@/components/OwnScore";
 import { Num, card } from "@/components/Num";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { DepartmentSelect } from "@/components/SideTable";
@@ -14,7 +15,7 @@ import { Waiting } from "@/components/Waiting";
 import { can, seesAllDepartments, useMe } from "@/lib/access";
 import { post, timeAgo } from "@/lib/api";
 import { days } from "@/lib/bySystem";
-import { boardUrl, byName, change, countJobsUrl, crumbs, datesFault, jobKey, minusText, pageUrl, placeOf, plural, sortLines, trendShape, type Go, type How, type JobsOf, type OnCount, type Period, type Place, type Tone } from "@/lib/fmsDashboard";
+import { boardUrl, byName, change, countJobsUrl, crumbs, datesFault, jobKey, minusText, pageUrl, placeOf, plural, sortLines, trendShape, type Days, type Go, type How, type JobsOf, type Match, type Matches, type OnCount, type Period, type Place, type Tone } from "@/lib/fmsDashboard";
 import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { useKept } from "@/lib/useKept";
 
@@ -34,7 +35,8 @@ type Level = "all" | "department" | "system" | "doer";
 type Data = {
   week: string; weeks: number; start: string; end: string; today: string; departments: { id: string; name: string }[];
   level: Level; department: string; system: string; doer: string; names: { department: string; system: string; doer: string };
-  settings: { yellow: number; red: number }; total: Line; trend: Week[];
+  settings: { yellow: number; red: number }; total: Line & { not_done_pct: number | null; not_on_time_pct: number | null }; trend: Week[];
+  match: Match | Matches | null;
   sheet: { link: string; last_read_at: number | null; last_error: string } | null; how: How | null;
   tables: { departments?: Row[]; systems?: Row[]; doers?: Row[]; stages?: Row[] };
   now: { due_today: { planned: number; open: number }; done_today: number; this_week: { start: string; planned: number; done: number };
@@ -50,7 +52,7 @@ type Data = {
 const AGAIN = 5 * 60_000; // ms; sheets are read every 15 minutes
 const TONE: Record<Tone, string> = { ok: "text-ok", bad: "text-bad", muted: "text-ink-3" };
 /** The period the numbers are of, as the server says it. */
-const periodOf = (data: Data): Period => data.weeks || { start: data.start, end: data.end };
+const periodOf = (data: Data): Days => data.weeks || { start: data.start, end: data.end };
 const share = (part: number, whole: number) => `${whole ? (part / whole) * 100 : 0}%`;
 
 /** The Dashboard tab of the FMS panel. All departments are on top. A department opens a box below it with its systems, and a
@@ -59,7 +61,7 @@ const share = (part: number, whole: number) => `${whole ? (part / whole) * 100 :
  *  onAsk: sends a question to Ask FMS; missing for people without Chat. */
 export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => void }) {
   const place = placeOf(useSearchParams());
-  const [period, setPeriod] = useState<Period>(1);
+  const [period, setPeriod] = useState<Period>("month"); // the days the company scores
   const { data: now, fresh, error, load } = useKept<Data>(boardUrl(period, place));
   const [turn, setTurn] = useState(0); // the open boxes ask again when it changes
   const [shown, setShown] = useState<Data | null>(null); // stays, dimmed, while the numbers of the next place come
@@ -123,7 +125,7 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
       <Path data={data} go={go} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <PeriodPicker weeks={typeof period === "number" ? period : 0} onChange={setPeriod} range="" />
+          <PeriodPicker weeks={typeof period === "number" ? period : 0} onChange={setPeriod} month={{ on: period === "month", onPick: () => setPeriod("month") }} range="" />
           <Dates key={`${data.start}|${data.end}`} data={data} onChange={setPeriod} />
           <DepartmentSelect departments={data.departments} value={data.department} onChange={(dept) => go(dept ? { dept } : {})} className={inputCls.replace("w-full", "w-auto")} />
         </div>
@@ -149,6 +151,7 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
                   inside={(r) => <DepartmentBox {...box} place={{ dept: r.department_id }} />}
                   note="Lowest score first. Press a department to open its systems below it, and a system to open its doers, stage by stage." />
               : <ScoreCard data={data} here={here} count={count} />}
+            {level === "system" && <SystemMatch key={data.system} match={data.match as Match | null} system={data.system} edit={edit} onChecked={load} />}
             {data.how && <HowItWorks how={data.how} here={here} count={count} go={go} />}
             {level === "all" && <DoersTable {...table} box={box} />}
             {level !== "all" && tables.systems && (
@@ -167,6 +170,7 @@ export default function FmsDashboard({ onAsk }: { onAsk?: (question: string) => 
             {(level === "all" || level === "department") && <StuckPart data={data} count={count} edit={edit} />}
           </>
         )}
+        {(level === "all" || level === "department") && <SheetsMatch match={data.match as Matches | null} go={go} />}
         {(level === "all" || level === "department") && <Running health={data.health} />}
       </div>
       {jobs && <JobsPanel filter={jobs} onClose={() => setJobs(null)} />}
@@ -541,6 +545,9 @@ function ScoreCard({ data, here, count }: { data: Data; here: Place; count: OnCo
             </div>
           ))}
         </dl>
+        {t.not_done_pct !== null && (
+          <p className="mt-3 text-[13px] text-ink-3">As the sheets&apos; own score tabs say it: work not done <b className="font-semibold text-ink-2">{pct(t.not_done_pct)}</b>, not done on time <b className="font-semibold text-ink-2">{pct(t.not_on_time_pct)}</b>.</p>
+        )}
         {t.avg_delay !== null && <p className="mt-3 text-[13px] text-ink-3">Jobs behind their plan: {days(t.avg_delay)} late on average.</p>}
       </div>
       <Trend data={data} />

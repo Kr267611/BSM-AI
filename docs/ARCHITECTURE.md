@@ -213,6 +213,7 @@ lines only); nobody else can.
 | | `gsheets.py` | Creates new Google Sheets / CSV for reports in the person's Drive (`drive.file` scope only) |
 | Departments | `fms_layout.py` | Finds the stage blocks in an FMS sheet or checklist, in every heading style used at BSM, and turns rows into stage-jobs |
 | | `fms_feeder.py` | Which tabs and columns the company's own score counts, from the formulas of its "Data Feeder" tab; pure |
+| | `fms_match.py` | A sheet's own score tab against BSM AI's counts for the same days, and why they differ; pure |
 | | `fms_faults.py`, `fms_fix.py` | What is wrong in an FMS sheet (pure), and the FMS Bot's tools that list it and correct cells after a card |
 | | `dept_score.py` | MIS score maths, pure (section 8) |
 | | `departments.py` | Departments, systems, setup, refresh, weekly scores, FMS panel, accuracy check |
@@ -322,13 +323,14 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 
 **FMS panel** (`/fms`, people with the FMS module, only their departments), eleven tabs:
 
-- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=1|4|8&department=&system=&doer=`, or `start=&end=` in place of `weeks`, `fms_dashboard.build`, spec
+- **Dashboard** (what `/fms` opens on; `GET /api/fms/dashboard?weeks=0|1|4|8&department=&system=&doer=`, or `start=&end=` in place of `weeks`, `fms_dashboard.build`, spec
   `docs/superpowers/specs/2026-12-24-fms-dashboard-design.md`): from all departments down to one doer. The departments are on top;
   a pressed department opens a box below its line with its systems, and a system one with its stages in the order of the sheet and
   each stage's doers (`DepartmentBox`, `SystemBox`), so nobody leaves the page. The doers of all departments are a
   list of their own under them, with a search: a doer opens their systems (`DoerBox`), each with its Minus tasks (pending or done
   late, `what=minus`) and Minus points (its part of the doer's score: pending costs full, late half; together they are the score), and a
-  system their stages. A name in two departments is two lines. The From and To dates take any days up to today, at
+  system their stages. A name in two departments is two lines. It opens with "This month" (`weeks=0`, `fms_match.month_to_date`): the 1st
+  to yesterday, the days the company's own score covers; the other tabs keep full weeks. The From and To dates take any days up to today, at
   most 366 (`fms_dashboard._period`), compared with as many days before. A link in each box opens the page of that department or
   system, and a doer's page has everything about them in that department (`fms_dashboard.Scope`). Every step has the same numbers (score, planned, actual, on time, delayed, pending, overdue), the ten tasks
   stuck longest and the ten done latest, the score week by week and today's work, and its own address (`&dept=&system=&doer=`), so
@@ -345,6 +347,14 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   `learn_methods` after each background sync for ten systems, each at most once a day. Both are kept in `dept_methods` and put together
   by `fms_method.page`. The system's skill is drafted from the same `read`, so the chat says the same, and is drafted again when the
   rules changed (an edited one stays).
+- **Checked against its own score** (dashboard, `components/OwnScore.tsx`): a sheet's "Data Feeder" tab has its own days and counts
+  (F4 planned, G4 done, then on time and late). `fms_match.read` takes them, `fms_match.compare` counts BSM AI's jobs of the same days
+  (of all systems in that sheet) and says why the two differ: helper columns J:K that stop before the last rows, stages or tabs the
+  formula leaves out, columns next to the right ones, an Actual that is not a date, a count cell with a wrong formula, wrong days at
+  the top. "That does not explain all of it" stands there when the reasons do not make up the whole difference.
+  `departments.match_scores` does it after each background sync for ten systems, each at most once a day and again when its stages
+  changed; before a difference without a full reason is kept, the sheet is read once more. `POST /api/fms/systems/{sid}/match` does it now.
+  The answer is in `dept_methods.match`. Nothing is written to the sheet, and the score does not change by it.
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
@@ -438,7 +448,8 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   score and late jobs. The FMS module is not needed.
 - **Accuracy check**: pick a doer's scoring sheet (tab "Task Count"). `fms_check.read_scoring` reads its
   From/To dates and per-system counts; BSM AI recounts the same jobs; ✓ only when all five counts match. A
-  mismatch opens BSM AI's job list with row numbers so a person can find the difference.
+  mismatch opens BSM AI's job list with row numbers so a person can find the difference. A system's own "Data Feeder" tab is not
+  for this check: the dashboard compares it by itself.
 
 ---
 

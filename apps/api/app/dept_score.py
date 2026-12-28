@@ -42,6 +42,13 @@ def company_score(planned: int, done: int, on_time: int) -> float | None:
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
+def two_scores(planned: int, done: int, on_time: int) -> tuple[float | None, float | None]:
+    """The two percentages of a sheet's own score tab: work not done (of the planned), and not done on time (of the done)."""
+    def share(part: int, whole: int) -> float | None:
+        return company_score(whole, part, part)
+    return share(done, planned), share(on_time, done)
+
+
 def score_range(jobs: Iterable[StageJob], start: date, end: date) -> dict:
     """Score for stage-jobs whose Plan is between start and end, both days included (like a sheet's From/To)."""
     planned = done = on_time = 0

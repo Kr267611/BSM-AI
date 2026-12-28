@@ -339,6 +339,7 @@ async def loop() -> None:
                 await departments.autodetect_all(only_new=True, limit=departments.AUTODETECT_PER_SYNC)
             await departments.refresh_all()
             await departments.learn_methods()  # rules and formulas, a few systems per cycle
+            await departments.match_scores()  # the sheets' own scores against BSM AI's, a few per cycle
         except Exception as e:
             log.warning("Department refresh fail: %s", e)
         await asyncio.sleep(max(1.0, SYNC_MINUTES) * 60)

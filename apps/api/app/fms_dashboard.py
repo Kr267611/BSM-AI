@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import date, timedelta
 
-from . import db, departments as dp, dept_score as ds, fms_method, fms_weak
+from . import db, departments as dp, dept_score as ds, fms_match, fms_method, fms_weak
 from .dept_score import StageJob
 
 TREND_WEEKS = 8
@@ -78,9 +78,12 @@ class Scope:
 
 
 def _period(weeks: int, first: date | None, last: date | None, today: date) -> tuple[date, date, date]:
-    """(last full week, first day, last day) of `weeks` full weeks, or of the days picked by hand."""
+    """(last full week, first day, last day) of `weeks` full weeks, or of the days picked by hand. weeks 0: the days the company
+    scores, this month to yesterday."""
     if not first and not last:
-        return dp.period(weeks, None, today)
+        if weeks:
+            return dp.period(weeks, None, today)
+        first, last = fms_match.month_to_date(today)
     if not first or not last:
         raise ValueError("Pick both a first and a last day")
     if first > last:
@@ -186,16 +189,18 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
             order.setdefault(st["name"], len(order) + 1)
     trend = [head - timedelta(days=7 * i) for i in range(TREND_WEEKS - 1, -1, -1)]
     one = scope.system
+    total = line([j for _, j in pairs], earlier)
+    total["not_done_pct"], total["not_on_time_pct"] = ds.two_scores(total["planned"], total["done"], total["done_on_time"])
     return {
         "week": head.isoformat(), "weeks": 0 if first else weeks, "start": start.isoformat(), "end": end.isoformat(), "today": today.isoformat(),
         "level": scope.level, "department": scope.department, "system": one["id"] if one else "", "doer": scope.doer,
         "names": {"department": scope.names.get(scope.department, ""), "system": one["name"] if one else "", "doer": scope.doer},
         "departments": [{"id": d, "name": n} for d, n in scope.names.items()], "settings": settings,
         "sheet": {"link": _sheet(one), "last_read_at": one["last_read_at"], "last_error": one["last_error"]} if one else None,
-        "how": _how(scope, today) if scope.level == "system" else None,
+        "how": _how(scope, today) if scope.level == "system" else None, "match": _match(scope, scored),
         "tables": {k: sorted(rows(), key=_lowest) if k in ("departments", "systems") else seen(rows())
                    for k, rows in tables.items()},
-        "total": line([j for _, j in pairs], earlier),
+        "total": total,
         "trend": [{"week": w.isoformat(), **_pooled([r for r in weekly if r["week"] == i])} for i, w in enumerate(trend)],
         **_waiting(scope, pairs, start, end, today),
         "people": _people(scope, pairs, systems, start, end, today, settings),
@@ -229,6 +234,19 @@ def _how(scope: Scope, today: date) -> dict:
     page = fms_method.page(json.loads(m["sheet"]), json.loads(m["extra"]) if m["extra"] else None,
                            {"stages": now, "items": {r.pop("tab"): r for r in items}}, json.loads(s["health"] or "{}"))
     return {**people, **page, "looked": True}
+
+
+def _match(scope: Scope, scored: list[dict]) -> dict | None:
+    """Whether the sheets' own score tabs count the same as BSM AI (fms_match): of the open system, or how many do and which do
+    not. None: not compared yet, or the page of a doer."""
+    said = dp.matches(scored)
+    if scope.level == "system":
+        return said.get(scope.system["id"])
+    if scope.level == "doer":
+        return None
+    states = Counter(m["state"] for m in said.values())
+    return {"same": states["same"], "none": states["none"], "waiting": len(scored) - len(said),
+            "differs": [{**scope.named(s["id"]), **m} for s in scored if (m := said.get(s["id"])) and m["state"] == "differs"]}
 
 
 def _sheet(s: dict) -> str:
