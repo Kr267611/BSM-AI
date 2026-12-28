@@ -3,6 +3,9 @@
 BSM AI guesses a sheet's stages, Plan and Actual columns and doers from its headings. Where the guess is wrong, the score is wrong and nobody
 is told. So it asks, for every connected FMS, checklist and task list, and keeps the answers.
 
+**Changed again on 2026-12-28: only what the score needs and the sheet does not say is asked.** Even the 72 questions left after the change below
+were no use to anybody. "Asked and not asked" is the first version of that day; `2026-12-28-fms-by-itself-design.md` says what holds now.
+
 **Changed on 2026-12-28: only what the sheet leaves unclear is asked.** Asking everything gave 10 to 140 questions per sheet, and in a count
 over 14 sheets nine of ten were guesses with nothing against them or an employee ID, which no score needs. Now a question is open only when
 BSM AI has a reason to doubt ("Why"). See "Asked and not asked" below.

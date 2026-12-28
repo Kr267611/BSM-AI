@@ -2,6 +2,7 @@
 Made-up sheets and names only; nothing here talks to Google."""
 import asyncio
 import json
+from datetime import date
 
 import pytest
 from test_fms_many_tabs import (ADMIN, CALLS, H, JOINING, LAST_YEAR, NAMES, SHORTLIST, counts, env, hiring,  # noqa: F401
@@ -17,7 +18,7 @@ def feeds(*wanted):
 
 def judged(company, **tabs):
     parts = [fms_tabs.part(t.replace("_", " "), v, "Hiring") for t, v in tabs.items()]
-    return {p["tab"]: p for p in fms_tabs.judge(parts, company)}
+    return {p["tab"]: p for p in fms_tabs.judge(parts, company, today=date(2026, 12, 10))}
 
 
 # ---- which tabs count, with the company's formulas at hand ------------------------------------------
@@ -36,21 +37,22 @@ def test_the_first_tab_is_not_counted_when_the_company_counts_another():
     assert [(t, p["pick"]) for t, p in out.items()] == [("FMS", False), ("Joining", True)]
 
 
-def test_a_tab_the_company_counts_and_that_has_no_stages_is_asked_about():
-    out = judged({"FMS": [(2, 3)], "Visits": [(4, 5)]}, FMS=SHORTLIST)
-    assert out["FMS"]["pick"] and out["FMS"]["ask"] == "the company's own score counts the tab Visits, but BSM AI finds no stages in it"
+def test_a_tab_the_company_counts_and_that_has_no_stages_is_said_beside_the_others():
+    p = judged({"FMS": [(2, 3)], "Visits": [(4, 5)]}, FMS=SHORTLIST)["FMS"]
+    assert (p["pick"], p["ask"]) == (True, "")
+    assert p["note"] == "counted in the company's own score; it also counts the tab Visits, where BSM AI finds no stages"
 
 
 def test_formulas_that_name_no_tab_with_stages_say_nothing():
     out = judged({"Visits": [(4, 5)]}, FMS=SHORTLIST)
-    assert out["FMS"]["pick"] and "Visits" in out["FMS"]["ask"]
+    assert out["FMS"]["pick"] and out["FMS"]["ask"] == "" and "Visits" in out["FMS"]["note"]
 
 
-def test_a_column_pair_without_a_stage_is_asked_about_and_a_wrong_pair_is_not():
+def test_a_column_pair_without_a_stage_is_said_and_a_wrong_pair_is_not():
     out = judged({"FMS": [(2, 3), (4, 5), (8, 9)]}, FMS=SHORTLIST)
-    assert out["FMS"]["ask"] == "the company's own score counts a stage in columns I:J of the tab FMS, which BSM AI does not find"
+    assert out["FMS"]["note"] == "counted in the company's own score, also columns I:J, where BSM AI finds no stage" and out["FMS"]["ask"] == ""
     # D:E is the Actual of one stage and the Plan of the next: a slip in the formula, the headings are right
-    assert judged({"FMS": [(2, 3), (3, 4)]}, FMS=SHORTLIST)["FMS"]["ask"] == ""
+    assert judged({"FMS": [(2, 3), (3, 4)]}, FMS=SHORTLIST)["FMS"]["note"] == "counted in the company's own score"
 
 
 def test_an_empty_template_with_unnamed_stages_is_not_counted():

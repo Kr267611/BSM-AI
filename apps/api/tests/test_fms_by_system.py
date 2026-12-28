@@ -68,18 +68,17 @@ def why(*all_systems, sid="A"):
 
 
 def test_a_clear_sheet_has_nothing_to_check():
-    assert why(system()) == [] and why(system(unparsed=2)) == []
-    assert why(system(also=["Copy of FMS", "FMS old"])) == []
+    assert why(system()) == [] and why(system(unparsed=40)) == []  # the dashboard names the cells that are not dates
+    assert why(system(left_out=["S2 - Dispatch"])) == []  # it can't be scored without an Actual column; the rest can
 
 
 @pytest.mark.parametrize("found, text", [
-    ({"jobs": 0}, "no job with a date"), ({"unparsed": 3}, "3 Plan / Actual cells are not dates"),
-    ({"left_out": ["S2 - Dispatch"]}, "S2 - Dispatch has no Actual column"),
-    ({"also": ["FMS 2025", "Copy of FMS"]}, "stages are also in the tab FMS 2025"),
+    ({"jobs": 0}, "nothing is planned in it yet"), ({"unparsed": 41}, "41 Plan / Actual cells are not dates"),
+    ({"ask": ["the only tab with stages is Score"]}, "the only tab with stages is Score"),
 ])
 def test_what_a_person_should_look_at(found, text):
     reasons = why(system(**found))
-    assert len(reasons) == 1 and text in reasons[0] and "Copy" not in reasons[0]
+    assert len(reasons) == 1 and text in reasons[0]
 
 
 def test_the_same_tab_never_counts_for_two_systems():
@@ -99,17 +98,17 @@ def test_only_systems_with_stages_found_are_judged():
 
 @pytest.fixture
 def many(env, monkeypatch):  # noqa: F811
-    """A clear FMS, one with a second stage tab, one without stages, one that does not open, and two that are no FMS."""
+    """A clear FMS, one where nothing is planned yet, one without stages, one that does not open, and two that are no FMS."""
     env.grid["rows"] = [HEAD,
         row("Order FMS", "Production", "Roll out", "FMS", "sheet-order-01"),
-        row("Two Tab FMS", "Production", "Roll out", "FMS", "sheet-two-0001"),
+        row("New FMS", "Production", "Roll out", "FMS", "sheet-new-0001"),
         row("Plain Sheet FMS", "Production", "Roll out", "FMS", "sheet-plain-01"),
         row("Closed FMS", "Store", "Roll out", "FMS", "sheet-closed-01"),
         row("Old FMS", "Store", "Hold", "FMS", "sheet-old-0001"),
         row("Score File", "Production", "Roll out", "Other", "sheet-score-01",
             extra=["https://lookerstudio.google.com/reporting/x", SHEET.format("sheet-score-02")]),
         row("Visit Log", "Store", "Roll out", "Other", extra=["https://www.appsheet.com/start/x"])]
-    books = {"sheet-order-01": {"FMS": LAYOUT_A}, "sheet-two-0001": {"FMS": LAYOUT_A, "FMS 2025": LAST_YEAR},
+    books = {"sheet-order-01": {"FMS": LAYOUT_A}, "sheet-new-0001": {"FMS": LAYOUT_A[:6]},
              "sheet-plain-01": {"Sheet1": [["Lot", "Party"], ["L1", "Party A"]]},
              "sheet-score-01": {"Summary": [["Doer", "Marks"], ["Asha", "12"]]},
              "sheet-score-02": {"Rules": [["Stage", "Marks"], ["S1", "3"]]}}
@@ -140,23 +139,23 @@ def test_connect_all_takes_the_sure_ones_and_leaves_the_rest_with_a_reason(many)
     assert asyncio.run(dp.connect_all()) == {"total": 1, "connected": 1, "failed": 0}
     data, s = systems(many)
     assert {n: x["state"] for n, x in s.items()} == {
-        "Order FMS": "juda", "Two Tab FMS": "setup_baaki", "Plain Sheet FMS": "setup_baaki", "Closed FMS": "setup_baaki",
+        "Order FMS": "juda", "New FMS": "setup_baaki", "Plain Sheet FMS": "setup_baaki", "Closed FMS": "setup_baaki",
         "Old FMS": "band", "Score File": "sirf_link", "Visit Log": "sirf_link"}
-    assert "FMS 2025" in s["Two Tab FMS"]["proposal"]["to_check"][0]
+    assert "nothing is planned" in s["New FMS"]["proposal"]["to_check"][0]
     assert s["Order FMS"]["skill_id"] and data["autodetect"]["running"] is False and data["autodetect"]["connected"] == 1
     assert asyncio.run(dp.connect_sure())["total"] == 0  # nothing sure is left
 
 
 @pytest.mark.db
 def test_a_sheet_that_stops_opening_does_not_stop_the_others(many, monkeypatch):
-    many.books["sheet-two-0001"].pop("FMS 2025")
+    many.books["sheet-new-0001"]["FMS"] = LAYOUT_A
     asyncio.run(dp.autodetect_all())
-    db.execute("UPDATE dept_systems SET proposal=replace(proposal, '\"FMS\"', '\"FMS b\"') WHERE name='Two Tab FMS'")
+    db.execute("UPDATE dept_systems SET proposal=replace(proposal, '\"FMS\"', '\"FMS b\"') WHERE name='New FMS'")
     many.books.pop("sheet-order-01")
-    many.books["sheet-two-0001"]["FMS b"] = LAYOUT_A
+    many.books["sheet-new-0001"]["FMS b"] = LAYOUT_A
     assert asyncio.run(dp.connect_sure()) == {"total": 2, "connected": 1, "failed": 1}
     _, s = systems(many)
-    assert (s["Order FMS"]["state"], s["Two Tab FMS"]["state"]) == ("sheet_nahi_khuli", "juda")
+    assert (s["Order FMS"]["state"], s["New FMS"]["state"]) == ("sheet_nahi_khuli", "juda")
 
 
 @pytest.mark.db
@@ -232,8 +231,8 @@ def test_by_system_gives_numbers_and_names_those_without(many):
     assert out["total"]["planned"] == 4 and out["total"]["score_pct"] == -62.5 and out["total"]["worst"]["system"] == "Order FMS"
     assert [(d["name"], d["total"]["planned"]) for d in out["departments"]] == [("Production", 4), ("Store", 0)]
     left = {w["system"]: w["why"] for w in out["without"]}
-    assert set(left) == {"Two Tab FMS", "Plain Sheet FMS", "Closed FMS", "Score File", "Visit Log"}  # not the one on hold
-    assert "needs a look" in left["Two Tab FMS"] and "FMS 2025" in left["Two Tab FMS"]
+    assert set(left) == {"New FMS", "Plain Sheet FMS", "Closed FMS", "Score File", "Visit Log"}  # not the one on hold
+    assert left["New FMS"] == "Stages found, but not connected yet: nothing is planned in it yet: BSM AI looks again every day."
     assert "No stages" in left["Plain Sheet FMS"] and "does not open" in left["Closed FMS"]
     assert "Other" in left["Score File"] and "no Google Sheet" in left["Visit Log"]
 
@@ -285,7 +284,7 @@ def test_the_bot_knows_the_same_table(bot):
     o, = out["systems"]
     assert (o["system"], o["planned"], o["done"], o["score_pct"], o["avg_delay"], o["worst"]["days"]) == ("Order FMS", 4, 2, -62.5, 4.0, 6)
     assert out["total"]["planned"] == 4 and out["most_delayed"][0]["system"] == "Order FMS"
-    assert {w["system"] for w in out["without_numbers"]} == {"Two Tab FMS", "Plain Sheet FMS", "Score File"}
+    assert {w["system"] for w in out["without_numbers"]} == {"New FMS", "Plain Sheet FMS", "Score File"}
     assert "Closed FMS" not in json.dumps(out) and "department_id" not in json.dumps(out)
     with pytest.raises(ToolInputError):
         fms_chat.fms_scores({"show": "systems", "department": "Store"})

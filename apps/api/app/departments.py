@@ -47,7 +47,7 @@ GOOGLE_WAIT = 20      # seconds to wait when Google says BSM AI reads too fast (
 GOOGLE_TRIES = 4      # how often to wait for one system
 METHODS_PER_SYNC = 10                # systems whose rules and formulas are looked at after each background sync
 METHOD_AGE = 24 * 3600               # seconds until they are looked at again
-AUTODETECT_PER_SYNC = 10             # new systems whose stages are looked for after each background sync
+AUTODETECT_PER_SYNC = 10             # sheets looked through for stages, connected, and gone over for tabs in each background sync
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS departments (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);
@@ -338,7 +338,7 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
                        more: list[dict] | None = None) -> dict:
     """Confirm a sheet's layout for a system (imported or re-checked) and read it now. `by`: who confirmed it; a sheet
     from their own Drive is read with their Google login from now on, never with someone else's. `more`: the other tabs
-    that count, [] for none; None when nobody was asked (an old page): then the panel goes on naming them."""
+    that count, [] for none; None when nobody was asked (an old page): then `settle_tabs` decides."""
     s = _system(system_id)
     if source not in ("shared", "mine"):
         raise ValueError("source must be 'shared' or 'mine'")
@@ -346,7 +346,7 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
     link = s["link"] if s["link"] and spreadsheet_id == s["spreadsheet_id"] else SHEET_URL.format(spreadsheet_id)
     who = by if source == "mine" and by else s["added_by"]
     db.execute("UPDATE dept_systems SET kind='fms', source=%s, spreadsheet_id=%s, tab=%s, link=%s, layout=%s, added_by=%s, "
-               "last_error='', proposal=CASE WHEN %s THEN '' ELSE proposal END WHERE id=%s",
+               "last_error='', tabs='', proposal=CASE WHEN %s THEN '' ELSE proposal END WHERE id=%s",
                (source, spreadsheet_id, tab or "", link, json.dumps(layout), who, more is not None, system_id))
     await asyncio.to_thread(refresh_grants)
     return await first_read(system_id)
@@ -354,9 +354,12 @@ async def setup_system(system_id: str, *, source: str, spreadsheet_id: str, tab:
 
 async def learn_method(s: dict) -> tuple[dict, list[list[list]]]:
     """What the sheet says beside its jobs, kept for the dashboard: its Rules tab, its tabs in plain words, and where its Plan
-    dates come from; also its list of tabs, for the panel. With it, the top rows of each counted tab ([]: not read)."""
+    dates come from; also its list of tabs, for the panel and to notice new ones. With it, the top rows of each counted tab ([]: not read)."""
     tabs = await TABS(s)
-    db.execute("UPDATE dept_systems SET tabs=%s WHERE id=%s", (json.dumps(tabs), s["id"]))
+    before = json.loads(s["tabs"]) if s["tabs"] else tabs
+    new = [t for t in tabs if t not in before and not fms_tabs.by_name(t)]
+    db.execute("UPDATE dept_systems SET tabs=%s, proposal=CASE WHEN %s AND proposal='' THEN %s ELSE proposal END WHERE id=%s",
+               (json.dumps(tabs), bool(new), json.dumps({"new": new}), s["id"]))  # settle_tabs looks whether they count
     rules, texts = [], []
     for tab in (t for t in tabs if fms_method.NOTES.match(t)):
         values = await READER({**s, "tab": tab})
@@ -725,7 +728,7 @@ async def preview(spreadsheet_id: str, tab: str, source: str, email: str, system
     if tab.strip():
         tab = find_tab(tabs, tab)
         try:
-            parts = await asyncio.to_thread(fms_tabs.judge, [await _stages_in(probe, tab, "")])
+            parts = await asyncio.to_thread(fms_tabs.judge, [await _stages_in(probe, tab, "")], today=_today())
         except ValueError as e:
             raise ValueError(f"Tab '{tab}': {e}") from e
     else:
@@ -772,7 +775,8 @@ def _by_person(jobs: list[ds.StageJob], layout: dict) -> list[ds.StageJob]:
     return [replace(j, doer=people.get(ds.normal_doer(j.doer), j.doer)) for j in jobs] if people else jobs
 
 
-def _tab_read(values: list[list], tab: str, layout: dict, system: str) -> dict:
+def _tab_read(values: list[list], tab: str, layout: dict, system: str, once: bool = False) -> dict:
+    """What one counted tab holds. `once`: this system has tabs with the same jobs, so what tells its rows apart is kept too."""
     jobs, unparsed = fms_layout.extract(values, layout, system, tab)
     fits, method = fms_layout.check(values, layout), None
     try:
@@ -780,7 +784,8 @@ def _tab_read(values: list[list], tab: str, layout: dict, system: str) -> dict:
     except Exception:  # noqa: BLE001 - only the dashboard's "How this system works" needs it; the score must not wait for it
         log.exception("Method of tab %s (%s) not understood", tab, system)
     return {"tab": tab, "fits": fits, "columns": fms_questions.columns(values, layout) if fits else [], "work": fms_questions.work(jobs), "jobs": _by_person(jobs, layout), "top": values[:HEAD_ROWS], "method": method,
-            "health": {**fms_layout.health(values, layout), "unparsed": unparsed}}
+            "health": {**fms_layout.health(values, layout), "unparsed": unparsed},
+            **({"marks": fms_tabs.marks(values, layout)} if once and fits else {})}
 
 
 async def _relearn(s: dict) -> dict:
@@ -799,7 +804,7 @@ async def _relearn(s: dict) -> dict:
             if fms_layout.check(heads[tab], old) and fms_layout.pairs(old) <= fms_layout.pairs(new):
                 told = {(x["plan_col"], x["actual_col"]): x for x in old["stages"] if x.get("answered")}  # a person's word stays
                 new = {**new, "stages": [told.get((x["plan_col"], x["actual_col"]), x) for x in new["stages"]],
-                       "signature": {**new["signature"], **(old["signature"] if told else {})}, **({"people": old["people"]} if old.get("people") else {})}
+                       "signature": {**new["signature"], **(old["signature"] if told else {})}, **{k: old[k] for k in ("people", "once") if old.get(k)}}
                 layout, better = new, better or new["stages"] != old["stages"]
         parts.append({"tab": tab, "layout": layout})
     out = json.dumps(fms_tabs.layout_of(parts))
@@ -812,9 +817,14 @@ async def _relearn(s: dict) -> dict:
 
 
 async def _read_tabs(s: dict) -> list[dict]:
-    """Every counted tab of a system, read one after the other; the cells themselves are not kept."""
-    return [await asyncio.to_thread(_tab_read, await READER({**s, "tab": tab}), tab, layout, s["name"])
-            for tab, layout in counted(s)]
+    """Every counted tab of a system, read one after the other; the cells themselves are not kept. A job that two of them have
+    is there once."""
+    tabs = counted(s)
+    once = any(layout.get("once") for _, layout in tabs)
+    read = [await asyncio.to_thread(_tab_read, await READER({**s, "tab": tab}), tab, layout, s["name"], once) for tab, layout in tabs]
+    if once and all("marks" in r for r in read):
+        await asyncio.to_thread(fms_tabs.count_once, read)
+    return read
 
 
 async def _read_settled(s: dict) -> tuple[dict, list[dict]]:
@@ -1137,6 +1147,8 @@ async def sync_master() -> dict:
 
 _SKIP_TABS = re.compile(r"^(rules?|how to use|how-to|instructions?|master|data|dashboard|summary|mis|score|scoring)\b", re.I)
 # step: "find" (looking for stages) or "connect" (connecting the sure ones)
+LOOK_AGAIN = 24 * 3600  # seconds until a sheet without stages or without jobs is looked at once more
+BAD_CELLS = 5  # one in so many Plan / Actual cells is not a date: the columns may be the wrong ones
 AUTODETECT = {"running": False, "step": "find", "done": 0, "total": 0, "found": 0, "failed": 0, "connected": 0}
 
 
@@ -1222,14 +1234,16 @@ async def _stages_in(probe: dict, tab: str, name: str) -> dict:
     return await asyncio.to_thread(fms_tabs.part, tab, await READER({**probe, "tab": tab}), name)
 
 
-async def _find_stages(probe: dict, tabs: list[str], name: str) -> list[dict]:
+async def _find_stages(probe: dict, tabs: list[str], name: str, first: Iterable[str] = ()) -> list[dict]:
     """Look at the top of every tab, then read those with work in full and judge which count: one part per tab with
-    stages, the best one first. ValueError when no tab has them."""
+    stages, the best one first. `first`: the tabs that count now, so that the others are judged against them. ValueError when no
+    tab has stages."""
     heads = await HEADS(probe, tabs, raw=True) if tabs else {}
     company = await _company_counts(probe, tabs, heads)
     good, close = await asyncio.to_thread(stage_tabs, tabs, heads, company)
     if not good:
         raise ValueError(_nothing_found(tabs, close))
+    good.sort(key=lambda g: g["tab"] not in first or bool(fms_tabs.by_name(g["tab"])))
     parts, read = [], 0
     for i, g in enumerate(good):
         if i and g["tab"] not in company and (fms_tabs.by_name(g["tab"]) or read == fms_tabs.MAX_READ):
@@ -1237,7 +1251,7 @@ async def _find_stages(probe: dict, tabs: list[str], name: str) -> list[dict]:
         else:
             parts.append(await _stages_in(probe, g["tab"], name))
             read += 1
-    return await asyncio.to_thread(fms_tabs.judge, parts, company)
+    return await asyncio.to_thread(fms_tabs.judge, parts, company, today=_today())
 
 
 def _stages_out(layout: dict) -> list[dict]:
@@ -1300,16 +1314,12 @@ async def propose(system_id: str) -> dict:
     return p
 
 
-def _other_tabs(p: dict) -> list[str]:
-    """Tabs a saved look found stages in besides its own one, when it was made before a system could count several tabs."""
-    return [] if "parts" in p else [t for t in p.get("also") or [] if not fms_tabs.by_name(t)]
-
-
 def _looked_at(s: dict) -> bool:
-    """BSM AI has looked for this system's stages. A look by an older reader is done once more, and so is one that waited
-    for Google or for a Google login."""
+    """BSM AI has looked for this system's stages. A look by an older reader is done once more, one that waited for Google or for
+    a Google login too, and one that found no stages or no jobs every day: people may have begun to use the sheet."""
     p = json.loads(s["proposal"]) if s["proposal"] else {}
-    return p.get("reader") == fms_layout.READER and not _too_fast(p) and not p.get("login")
+    done = p.get("reader") == fms_layout.READER and not _too_fast(p) and not p.get("login")
+    return done and (bool(p.get("jobs")) or time.time() - p.get("at", 0) < LOOK_AGAIN)
 
 
 def _too_fast(answer: dict) -> bool:
@@ -1369,15 +1379,9 @@ def _taken(systems: list[dict]) -> dict[tuple[str, str], dict]:
     return {(s["spreadsheet_id"], t): s for s in systems if s["kind"] == "fms" and s["status"] == ROLL_OUT for t in counted_tabs(s)}
 
 
-def uncounted_tabs(s: dict, taken: dict[tuple[str, str], dict]) -> list[str]:
-    """Tabs with stages of a connected system that count nowhere, when nobody has decided about them yet."""
-    p = json.loads(s["proposal"]) if s["proposal"] and s["layout"] else {}
-    return [t for t in _other_tabs(p) if (s["spreadsheet_id"], t) not in taken and t not in counted_tabs(s)]
-
-
 def to_check(systems: list[dict]) -> dict[str, list[str]]:
-    """What a person should look at before a system is connected, for every system whose stages were found. An empty
-    list: nothing, it can be connected as it is. `systems`: all of them, so that no tab is counted for two."""
+    """Why a system whose stages were found is not connected by itself. An empty list: it can be connected as it is. `systems`: all
+    of them, so that no tab is counted for two."""
     systems = [s for s in systems if s["status"] == ROLL_OUT]
     taken = _taken(systems)
     out: dict[str, list[str]] = {}
@@ -1387,12 +1391,9 @@ def to_check(systems: list[dict]) -> dict[str, list[str]]:
             continue
         why = []
         if not p["jobs"]:
-            why.append("no job with a date was found in it")
-        if p["unparsed"] * 100 > p["jobs"]:
+            why.append("nothing is planned in it yet: BSM AI looks again every day")
+        elif p["unparsed"] * BAD_CELLS > p["jobs"]:
             why.append(f"{p['unparsed']} Plan / Actual cells are not dates")
-        why += [f"{name} has no Actual column" for name in p.get("left_out") or []]
-        if also := _other_tabs(p):
-            why.append(f"stages are also in the tab {', '.join(also[:5])}")
         why += p.get("ask") or []
         mine = fms_tabs.tabs_of(p["tab"], p["layout"])
         if len(mine) > 1 and (others := [_named(x, s) for x in systems if x is not s and x["spreadsheet_id"] == s["spreadsheet_id"]
@@ -1412,9 +1413,9 @@ def _named(other: dict, s: dict) -> str:
     return other["name"] if other.get("department_id") == s.get("department_id") else "a system of another department"
 
 
-async def connect_sure() -> dict:
+async def connect_sure(limit: int | None = None) -> dict:
     """Connect every system whose stages were found and that leaves nothing to check, like "Looks right" on each."""
-    sure = [sid for sid, why in to_check(db.rows("SELECT * FROM dept_systems ORDER BY added_at")).items() if not why]
+    sure = [sid for sid, why in to_check(db.rows("SELECT * FROM dept_systems ORDER BY added_at")).items() if not why][:limit]
     AUTODETECT.update(running=True, step="connect", done=0, total=len(sure), connected=0, failed=0)
     try:
         for sid in sure:
@@ -1434,6 +1435,56 @@ async def connect_all() -> dict:
     """Look in every sheet that needs setup, then connect the sure ones: never on an old look."""
     await autodetect_all()
     return await connect_sure()
+
+
+async def _settle(s: dict) -> bool:
+    """Decide which tabs of a connected system count, and read them. What counts now is what the others are judged against, and
+    keeps people's answers. When only tabs that came in since are to be decided, nothing else changes: a person may have left the
+    others out."""
+    new = json.loads(s["proposal"]).get("new")
+    saved = json.loads(s["layout"])
+    now = {s["tab"]: {k: v for k, v in saved.items() if k != "more"}, **{m["tab"]: m["layout"] for m in saved.get("more", [])}}
+    parts = await _find_stages(s, await TABS(s), s["name"], first=now)
+    await asyncio.to_thread(_mark_taken, parts, s["spreadsheet_id"], s["id"])
+    found = {p["tab"]: p["layout"] for p in parts if p["pick"] and (new is None or p["tab"] in new)}
+    tabs = list(found or now) if new is None else [*now, *(t for t in found if t not in now)]
+    if set(tabs) == set(now):
+        db.execute("UPDATE dept_systems SET proposal='' WHERE id=%s AND layout=%s", (s["id"], s["layout"]))
+        return False
+    fresh = _system(s["id"])
+    if (fresh["layout"], fresh["proposal"]) != (s["layout"], s["proposal"]):  # a person decided meanwhile
+        return False
+    first, *more = [{"tab": t, "layout": {**now.get(t, found.get(t)), **({"once": True} if found.get(t, {}).get("once") else {})}} for t in tabs]
+    await setup_system(s["id"], source=s["source"], spreadsheet_id=s["spreadsheet_id"], tab=first["tab"], layout=first["layout"], more=more)
+    return True
+
+
+async def settle_tabs(limit: int = AUTODETECT_PER_SYNC) -> int:
+    """Look through the connected sheets where nobody has decided yet which tabs count: they were connected before a system could
+    count several, or a tab came in since. The answer: how many count other tabs now."""
+    waiting = [s for s in db.rows("SELECT * FROM dept_systems WHERE status=%s AND kind='fms' AND layout<>'' AND proposal<>'' AND spreadsheet_id<>'' "
+                                  "AND last_error='' ORDER BY added_at", (ROLL_OUT,))
+               if time.time() - json.loads(s["proposal"]).get("tried", 0) > LOOK_AGAIN]
+    changed = 0
+    for s in waiting[:limit]:
+        try:
+            changed += await _settle(s)
+        except Exception as e:  # noqa: BLE001 - what counts now goes on counting; the others are still looked at
+            log.info("Tabs of system %s not looked through: %s", s["id"], e)
+            if _too_fast({"error": str(e)}):
+                break
+            db.execute("UPDATE dept_systems SET proposal=%s WHERE id=%s AND proposal=%s",
+                       (json.dumps({**json.loads(s["proposal"]), "tried": time.time()}), s["id"], s["proposal"]))
+    return changed
+
+
+async def by_itself() -> None:
+    """Part of the background sync: find the stages of new systems, connect those that leave nothing open, and decide about tabs."""
+    if AUTODETECT["running"]:  # "Connect all sheets" was pressed
+        return
+    await autodetect_all(only_new=True, limit=AUTODETECT_PER_SYNC)
+    await connect_sure(limit=AUTODETECT_PER_SYNC)
+    await settle_tabs()
 
 
 # ---- the FMS panel's list -----------------------------------------------------------------
@@ -1480,14 +1531,14 @@ def panel(only: set[str] | None = None, me: str = "") -> dict:
     checks = last_checks()
     skills = {r["id"] for r in db.rows("SELECT id FROM skills WHERE id LIKE 'sys-%%'")}
     systems = db.rows("SELECT * FROM dept_systems ORDER BY added_at")
-    look, taken = to_check(systems), _taken(systems)
+    look = to_check(systems)
     out = []
     for d in (d for d in list_departments() if only is None or d["id"] in only):
         mine = []
         for x in (x for x in systems if x["department_id"] == d["id"]):
             mine.append({"id": x["id"], "name": x["name"], "format": x["format"], "status": x["status"],
                          "state": _state(x), "kind": x["kind"], "link": x["link"], "tab": x["tab"],
-                         "counted": counted_tabs(x), "uncounted": uncounted_tabs(x, taken),
+                         "counted": counted_tabs(x),
                          "source": x["source"], "spreadsheet_id": x["spreadsheet_id"],
                          "last_read_at": x["last_read_at"], "last_error": x["last_error"],
                          "skill_id": skill_id(x["id"]) if skill_id(x["id"]) in skills else None,
@@ -1527,14 +1578,14 @@ def _no_numbers(s: dict, look: list[str] | None) -> str:
         return "It has no Google Sheet, only a link."
     p = json.loads(s["proposal"]) if s["proposal"] else {}
     if _too_fast(p):
-        return "Google was busy when BSM AI looked in its sheet. Press 'Connect all sheets' again."
+        return "Google was busy when BSM AI looked in its sheet. It looks again by itself."
     if p.get("login"):
         return "Its sheet waits for the Google login of the person who connected it."
     if p.get("error"):
         return "Its sheet does not open for BSM AI." if p.get("opened") is False else "No stages (Plan / Actual) found in its sheet."
     if not p:
         return "BSM AI has not looked in its sheet yet."
-    return f"Stages found, but it needs a look: {'; '.join(look)}." if look else "Stages found, ready to connect."
+    return f"Stages found, but not connected yet: {'; '.join(look)}." if look else "Stages found, ready to connect."
 
 
 # ---- scores ------------------------------------------------------------------------------

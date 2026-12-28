@@ -335,8 +335,10 @@ async def loop() -> None:
         try:  # department scores read their own sheets (shared folder or the admin's own Drive)
             from . import departments
             await departments.sync_master()  # the company's system list, when one is connected
-            if not departments.AUTODETECT["running"]:  # new systems: look for their stages, a few per cycle
-                await departments.autodetect_all(only_new=True, limit=departments.AUTODETECT_PER_SYNC)
+            try:
+                await departments.by_itself()  # new systems and tabs: found and connected, a few per cycle
+            except Exception as e:  # the scores of the connected ones must not wait for it
+                log.warning("New FMS sheets not looked through: %s", e)
             await departments.refresh_all()
             await departments.learn_methods()  # rules and formulas, a few systems per cycle
             await departments.match_scores()  # the sheets' own scores against BSM AI's, a few per cycle

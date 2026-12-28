@@ -1,5 +1,8 @@
 # FMS panel: one system, several tabs
 
+**Changed on 2026-12-28:** BSM AI decides about the tabs, asks nothing about them, and adds them to connected systems by itself. The table below
+and "Nothing is added to a connected system by itself" are the first version; see `2026-12-28-fms-by-itself-design.md`.
+
 **Why:** in some sheets one system's work is spread over several tabs (a hiring system: shortlisting in one tab, joining in
 the next). BSM AI counted one tab per system, so the score covered only a part of the work, and every such system waited for
 a person: "stages are also in the tab ...". Three more systems waited only because of the tab "Data Feeder", which is the

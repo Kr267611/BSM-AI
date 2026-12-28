@@ -296,7 +296,7 @@ def _people(scope: Scope, pairs, systems: list[dict], start: date, end: date, to
 
 def _health(scope: Scope, scored: list[dict], today: date) -> dict:
     """How many rolled-out systems stand where, which of them need a person and why, and the connected ones nobody fills in."""
-    look, taken = dp.to_check(scope.every), dp._taken(scope.every)  # all systems: a tab may be counted by another department's
+    look = dp.to_check(scope.every)  # all systems: a tab may be counted by another department's
     out = [s for s in scope.systems if s["status"] == dp.ROLL_OUT]
     states = {s["id"]: dp._state(s) for s in out}
     count = Counter(states.values())
@@ -308,9 +308,7 @@ def _health(scope: Scope, scored: list[dict], today: date) -> dict:
         elif state == "juda" and s["unparsed"]:
             n = s["unparsed"]
             problems.append(("dates", s, f"{n} {'date' if n == 1 else 'dates'} in its sheet can't be read, so those jobs are not in the score."))
-        elif state == "juda" and (tabs := dp.uncounted_tabs(s, taken)):
-            problems.append(("tabs", s, f"Nobody has decided whether the {'tab' if len(tabs) == 1 else 'tabs'} {', '.join(tabs[:5])} count too."))
-    order = {k: i for i, k in enumerate(("login_gaya", "sheet_nahi_khuli", "layout_badla", "setup_baaki", "dates", "tabs"))}
+    order = {k: i for i, k in enumerate(("login_gaya", "sheet_nahi_khuli", "layout_badla", "setup_baaki", "dates"))}
 
     active = {r["system_id"] for r in db.rows(f"SELECT DISTINCT j.system_id FROM {JOBS} WHERE j.department_id = ANY(%s) "
                                               "AND j.actual_date > %s AND j.actual_date <= %s", (scope.ids, today - timedelta(days=QUIET_DAYS), today))}

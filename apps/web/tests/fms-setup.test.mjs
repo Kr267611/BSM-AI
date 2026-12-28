@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstTicks, foundNote, lookNote, lostNote, notFound, partNote, signInNote, uncountedNote, unreadNote } from "../src/lib/fmsSetup.ts";
+import { firstTicks, foundNote, lookNote, lostNote, notFound, partNote, signInNote, unreadNote } from "../src/lib/fmsSetup.ts";
 
 test("a sheet that did not open is not called a sheet without stages", () => {
   assert.equal(notFound({ error: "The sheet did not open. ...", opened: false }).short, "sheet won't open");
@@ -39,12 +39,6 @@ test("a tab that counted until now does not drop out without a word", () => {
   assert.equal(lostNote(["Joining", "Data Feeder"], ["Joining"]), "Counted until now, but not ticked: Data Feeder.");
 });
 
-test("a connected system names the tabs it does not count yet", () => {
-  assert.equal(uncountedNote([]), "");
-  assert.equal(uncountedNote(["Shortlisting"]), "1 more tab of this sheet has stages and is not counted: Shortlisting.");
-  assert.equal(uncountedNote(["Shortlisting", "Selection"]), "2 more tabs of this sheet have stages and are not counted: Shortlisting, Selection.");
-});
-
 test("cells that are not dates are named", () => {
   assert.equal(unreadNote([{ cell: "C2", text: "#N/A" }, { cell: "B3", text: "Not needed" }]),
     "Not dates, for example: C2 \"#N/A\", B3 \"Not needed\".");
@@ -71,10 +65,10 @@ test("it says whose Google login the sheets wait for", () => {
 test("the systems list says why a system is not connected yet, not only that it needs a look", () => {
   assert.deepEqual(lookNote(3, []), { found: "3 stages found · ready to connect", why: [] });
   assert.deepEqual(lookNote(5, [], 2), { found: "5 stages found in 2 tabs · ready to connect", why: [] });
-  assert.deepEqual(lookNote(1, ["no job with a date was found in it"]),
-    { found: "1 stage found", why: ["No job with a date was found in it"] });
-  assert.deepEqual(lookNote(6, ["27 Plan / Actual cells are not dates", "stages are also in the tab Old"]),
-    { found: "6 stages found", why: ["27 Plan / Actual cells are not dates", "Stages are also in the tab Old"] });
+  assert.deepEqual(lookNote(1, ["nothing is planned in it yet: BSM AI looks again every day"]),
+    { found: "1 stage found", why: ["Nothing is planned in it yet: BSM AI looks again every day"] });
+  assert.deepEqual(lookNote(6, ["27 Plan / Actual cells are not dates", "the tab Joining is already counted in Order FMS"]),
+    { found: "6 stages found", why: ["27 Plan / Actual cells are not dates", "The tab Joining is already counted in Order FMS"] });
 });
 
 test("many reasons do not fill the list: two are shown, the rest are counted", () => {

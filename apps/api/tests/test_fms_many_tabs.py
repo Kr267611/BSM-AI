@@ -9,7 +9,7 @@ import pytest
 import fms_fakes
 from test_fms_master_sync import ADMIN, H, HEAD, c, connect, env, row, systems  # noqa: F401 - env: fixture
 
-from app import access, db, departments as dp, fms_chat, fms_tabs, store
+from app import access, db, departments as dp, fms_chat, fms_layout, fms_tabs, store
 from app.access import Person
 from app.errors import ToolInputError
 
@@ -39,9 +39,12 @@ LAST_YEAR = sheet(CALLS, [([i + 1, n], [(i - 400, i - 399), (i - 398, None)]) fo
 HELP = [["How to use this sheet"], ["1", "Fill the Actual date"]]
 
 
+TODAY = date(2026, 12, 10)
+
+
 def judged(**tabs):
     """The answer for each tab; the first one is the best one, `_` in a name is a space."""
-    parts = fms_tabs.judge([fms_tabs.part(t.replace("_", " "), v, "Hiring") for t, v in tabs.items()])
+    parts = fms_tabs.judge([fms_tabs.part(t.replace("_", " "), v, "Hiring") for t, v in tabs.items()], today=TODAY)
     return {p["tab"]: p for p in parts}
 
 
@@ -55,7 +58,7 @@ def test_a_tab_with_other_stages_and_other_jobs_counts_too():
 @pytest.mark.parametrize("name", ["Data Feeder", "DATA FEEDER 2", "Datafeeder"])
 def test_the_companys_score_tab_is_never_counted_and_nobody_is_asked(name):
     for grid in (SHORTLIST, LAST_YEAR):
-        p = fms_tabs.judge([fms_tabs.part("Joining", JOINING, ""), fms_tabs.part(name, grid, "")])[1]
+        p = fms_tabs.judge([fms_tabs.part("Joining", JOINING, ""), fms_tabs.part(name, grid, "")], today=TODAY)[1]
         assert (p["pick"], p["ask"]) == (False, "") and "score tab" in p["note"]
 
 
@@ -77,21 +80,45 @@ def test_jobs_done_since_the_copy_was_made_are_still_the_same_jobs():
     assert (p["pick"], p["ask"]) == (False, "")
 
 
-def test_a_tab_with_some_of_the_jobs_is_asked_about_from_either_side():
-    more = sheet(CALLS + [("S3 - Test", "HR Team")],
-                 [([i + 1, n], [(i % 3, i % 3), (i % 3 + 1, None), (i % 3 + 5, None)]) for i, n in enumerate(NAMES)]
-                 + [([i + 11, f"{n} {i}"], [(9, None), (12, None), (14, None)]) for i, n in enumerate(OTHERS * 9)])
-    p = judged(Shortlisting=SHORTLIST, Recruitment=more)["Recruitment"]  # 20 of its 300 jobs, but all jobs of Shortlisting
-    assert p["pick"] is False and p["ask"] == "20 of the 300 jobs in the tab Recruitment are also in Shortlisting"
+MORE = sheet(CALLS + [("S3 - Test", "HR Team")],
+             [([i + 1, n], [(i % 3, i % 3), (i % 3 + 1, None), (i % 3 + 5, None)]) for i, n in enumerate(NAMES)]
+             + [([i + 11, f"{n} {i}"], [(9, None), (12, None), (14, None)]) for i, n in enumerate(OTHERS * 9)])
 
 
-def test_one_stage_that_is_in_both_tabs_is_asked_about():
+def read_once(**tabs):
+    """How many jobs of each tab count, read as a connected system is."""
+    parts = [p for p in judged(**tabs).values() if p["pick"]]
+    read = [{"tab": t, "jobs": fms_layout.extract(tabs[t], x, "Hiring", t)[0], "marks": fms_tabs.marks(tabs[t], x)}
+            for t, x in fms_tabs.together(parts[0]["tab"], fms_tabs.layout_of(parts))]
+    fms_tabs.count_once(read)
+    return {r["tab"]: len(r["jobs"]) for r in read}, read
+
+
+def test_a_tab_with_some_of_the_jobs_counts_and_those_jobs_count_once():
+    p = judged(Shortlisting=SHORTLIST, Recruitment=MORE)["Recruitment"]  # 20 of its 300 jobs, but all jobs of Shortlisting
+    assert (p["pick"], p["ask"], p["note"]) == (True, "", "20 of its jobs are also in Shortlisting: they count once")
+    assert read_once(Shortlisting=SHORTLIST, Recruitment=MORE)[0] == {"Shortlisting": 20, "Recruitment": 280}
+
+
+def test_of_two_copies_of_a_job_the_done_one_counts():
+    done = [r[:] for r in MORE]
+    done[2][5] = day(3)  # Asha's interview, still open in Shortlisting
+    got, read = read_once(Shortlisting=SHORTLIST, Recruitment=done)
+    assert sum(got.values()) == 300 and got["Shortlisting"] == 19
+    asha = [j for r in read for j in r["jobs"] if j.row_no == 3 and "Interview" in j.stage]
+    assert [(j.tab, j.actual) for j in asha] == [("Recruitment", date(2026, 12, 4))]
+
+
+def test_one_stage_that_is_in_both_tabs_counts_once():
     def tab(shared, own, first):
         stages = [(shared, "HR"), *((f"{own} {k}", "Trainer") for k in range(7))]
         return sheet(stages, [([i + 1, n], [(i % 3 + 1, i % 3 + 2), *((first + k, None) for k in range(7))]) for i, n in enumerate(NAMES)])
     # 1 of 8 stages, with another name: 10 of 80 jobs, seen from either side
-    p = judged(Shortlisting=tab("Interview", "Test", 20), Joining=tab("Step 1: interviewed", "Training", 40))["Joining"]
-    assert p["pick"] is False and p["ask"] == "10 of the 80 jobs in the tab Joining are also in Shortlisting"
+    both = {"Shortlisting": tab("Interview", "Test", 20), "Joining": tab("Step 1: interviewed", "Training", 40)}
+    p = judged(**both)["Joining"]
+    assert (p["pick"], p["ask"]) == (True, "") and p["note"].startswith("10 of its jobs are also in Shortlisting")
+    got, read = read_once(**both)
+    assert got == {"Shortlisting": 80, "Joining": 70} and not any("interviewed" in j.stage for j in read[1]["jobs"])
 
 
 def test_big_tabs_are_judged_fast():
@@ -100,14 +127,27 @@ def test_big_tabs_are_judged_fast():
         return fms_tabs.part(tab, sheet([(f"{tab} {k}", "Asha") for k in range(5)], rows, left=("S.No", "Lot", "Party")), "")
     parts = [big(t, 1) for t in "ABCD"]
     began = time.perf_counter()
-    assert [p["pick"] for p in fms_tabs.judge(parts)] == [True] * 4
+    assert [p["pick"] for p in fms_tabs.judge(parts, today=TODAY)] == [True] * 4
     assert time.perf_counter() - began < 3 and "marks" not in parts[0]  # nothing big is kept
 
 
-def test_the_same_stages_with_other_jobs_are_asked_about():
-    p = judged(FMS=SHORTLIST, FMS_2025=LAST_YEAR)["FMS 2025"]
-    assert p["pick"] is False and p["ask"] == "the tab FMS 2025 has the same stages as FMS, but other jobs"
-    assert (p["from"], p["to"]) == ("2025-10-27", "2025-11-07")
+def test_an_older_list_of_the_same_work_is_left_out_also_when_it_comes_first():
+    for tabs in ({"FMS": SHORTLIST, "FMS_2025": LAST_YEAR}, {"FMS": LAST_YEAR, "FMS_2026": SHORTLIST}):
+        out = judged(**tabs)
+        old, = (p for p in out.values() if not p["pick"])
+        assert old["to"] == "2025-11-07" and old["ask"] == "" and len(out) == 2
+        assert old["note"] == "an older list of the same work: its last job was planned for 7 Nov 2025"
+
+
+def test_lists_of_the_same_work_that_are_both_in_use_count_together():
+    november = sheet(CALLS, [([i + 1, n], [(i - 30, i - 29), (i - 28, None)]) for i, n in enumerate(OTHERS)])
+    p = judged(December=SHORTLIST, November=november)["November"]
+    assert (p["pick"], p["ask"], p["note"]) == (True, "", "the same stages as December, with other jobs")
+
+
+def test_plan_dates_far_ahead_do_not_make_the_present_list_an_old_one():
+    ahead = sheet(CALLS, [([i + 1, n], [(i, None), (400, None)]) for i, n in enumerate(OTHERS)])
+    assert all(p["pick"] for p in judged(FMS=SHORTLIST, FMS_2=ahead).values())
 
 
 def test_equal_serial_numbers_and_dates_do_not_make_two_jobs_the_same():
@@ -115,10 +155,12 @@ def test_equal_serial_numbers_and_dates_do_not_make_two_jobs_the_same():
     assert judged(Shortlisting=SHORTLIST, Joining=other)["Joining"]["pick"] is True
 
 
-def test_a_tab_that_cannot_be_compared_is_asked_about():
-    bare = sheet(JOINS[:1], [([i + 1, "Yes"], [(i, None)]) for i in range(10)])
-    p = judged(Shortlisting=SHORTLIST, Joining=bare)["Joining"]
-    assert p["pick"] is False and p["ask"].startswith("BSM AI can't tell whether the jobs in the tab Joining")
+def test_rows_without_a_name_are_compared_by_stage_and_dates():
+    def bare(stages, first):
+        return sheet(stages, [([i + 1, "Yes"], [(first + i, first + i + 1)]) for i in range(10)])
+    out = judged(FMS=bare(CALLS[:1], 0), Joining=bare(JOINS[:1], 0), Again=bare(CALLS[:1], 0))
+    assert [(p["pick"], p["ask"]) for p in out.values()] == [(True, ""), (True, ""), (False, "")]
+    assert out["Again"]["note"] == "the same jobs as in FMS"
 
 
 def test_a_tab_still_empty_counts_only_with_stages_of_its_own():
@@ -194,7 +236,7 @@ def test_all_work_tabs_are_counted_together_by_itself(hiring):
     assert asyncio.run(dp.connect_all()) == {"total": 2, "connected": 2, "failed": 0}
     assert counts() == {"Joining": 30, "Shortlisting": 20}
     s = seen(hiring)
-    assert s["state"] == "juda" and s["counted"] == ["Joining", "Shortlisting"] and s["uncounted"] == []
+    assert s["state"] == "juda" and s["counted"] == ["Joining", "Shortlisting"]
     assert "Data Feeder" not in hiring.full  # its name is enough
     line = next(x for x in dp.by_system(1, "2026-11-30")["systems"] if x["system"] == "Hiring FMS")
     assert line["planned"] == 50 and line["worst"]["tab"] in ("Joining", "Shortlisting")
@@ -216,13 +258,27 @@ def test_a_simple_system_stays_as_it_was(hiring):
 @pytest.mark.db
 def test_the_panel_shows_every_tab_with_stages_and_why(hiring):
     hiring.books["sheet-hiring-01"]["Shortlisting 2025"] = LAST_YEAR
-    asyncio.run(dp.connect_all())
+    asyncio.run(dp.autodetect_all())
     p = seen(hiring)["proposal"]
     assert {x["tab"]: (x["pick"], x["jobs"]) for x in p["parts"]} == {
         "Joining": (True, 30), "Shortlisting": (True, 20), "Shortlisting 2025": (False, 20), "Data Feeder": (False, None)}
-    assert p["to_check"] == ["the tab Shortlisting 2025 has the same stages as Shortlisting, but other jobs"]
+    assert p["to_check"] == [] and "older list" in next(x["note"] for x in p["parts"] if x["tab"] == "Shortlisting 2025")
     assert p["jobs"] == 50 and "layout" not in p["parts"][0] and p["also"] == ["Shortlisting 2025", "Data Feeder"]
     assert [x["name"] for x in p["parts"][0]["stages"]] == ["S1 - Offer", "S2 - Induction", "S3 - ID card"]
+
+
+@pytest.mark.db
+def test_jobs_that_two_tabs_share_are_scored_once(hiring):
+    own = [([i + 101, f"{n} own"], [(i % 3, None), (i % 3 + 1, None)]) for i, n in enumerate(NAMES * 3)]
+    hiring.books["sheet-hiring-01"] = {"Shortlisting": SHORTLIST + sheet(CALLS, own)[2:], "Recruitment": MORE}
+    asyncio.run(dp.connect_all())
+    s = saved()
+    assert counts() == {"Recruitment": 300, "Shortlisting": 60}  # its other 20 are in Recruitment
+    layout = json.loads(s["layout"])
+    assert [m["layout"].get("once") for m in layout["more"]] == [True]
+    old = {**layout, "reader": 1, "more": [{**m, "layout": {**m["layout"], "reader": 1}} for m in layout["more"]]}
+    db.execute("UPDATE dept_systems SET layout=%s WHERE id=%s", (json.dumps(old), s["id"]))
+    assert asyncio.run(dp.refresh_system(s["id"]))["ok"] and sum(counts().values()) == 360  # also after a newer reader looked
 
 
 @pytest.mark.db
@@ -234,7 +290,7 @@ def test_a_person_changes_the_ticks_before_connecting(hiring):
         assert hiring.post(url, json={"tabs": tabs}, headers=H(ADMIN)).status_code == 400
     r = hiring.post(url, json={"tabs": ["Shortlisting", "Shortlisting 2025"]}, headers=H(ADMIN))
     assert r.status_code == 200 and r.json()["refresh"]["ok"], r.text
-    assert counts() == {"Shortlisting": 20, "Shortlisting 2025": 20} and seen(hiring)["uncounted"] == []
+    assert counts() == {"Shortlisting": 20, "Shortlisting 2025": 20}
     assert {j["stage"] for j in dp.jobs(saved()["department_id"], saved()["id"])} == {"S1 - Call", "S2 - Interview"}  # one process, two lists
 
 
@@ -267,10 +323,10 @@ def test_a_tab_counted_in_another_system_is_named(hiring):
 
 @pytest.mark.db
 def test_many_tabs_with_stages_are_not_all_read(hiring):
-    book = {f"Party {i}": sheet([(f"S1 - Work {i}", "Asha")], [([1, f"{n} {i}"], [(i, None)]) for n in NAMES]) for i in range(12)}
+    book = {f"Party {i}": sheet([(f"S1 - Work {i}", "Asha")], [([1, f"{n} {i}"], [(i, None)]) for n in NAMES]) for i in range(24)}
     hiring.books["sheet-hiring-01"] = book
     p = asyncio.run(dp.propose(saved()["id"]))
-    assert len(hiring.full) == fms_tabs.MAX_READ == 8 and len(p["parts"]) == 12
+    assert len(hiring.full) == fms_tabs.MAX_READ == 20 and len(p["parts"]) == 24
     asked = seen(hiring)["proposal"]["to_check"]
     assert len(asked) == 1 and asked[0].startswith("4 more tabs have stages and were not read: Party ")
 
@@ -317,7 +373,6 @@ def test_a_sheet_looked_at_before_is_looked_at_again_once(hiring):
     asyncio.run(dp.autodetect_all())
     look_before("Hiring FMS", also=["Shortlisting", "Data Feeder"])
     look_before("Order FMS", also=["Copy of FMS"])
-    assert seen(hiring)["proposal"]["to_check"] == ["stages are also in the tab Shortlisting"]
     assert asyncio.run(dp.autodetect_all(only_new=True))["total"] == 2
     assert seen(hiring)["proposal"]["to_check"] == [] and len(seen(hiring)["proposal"]["parts"]) == 3
     assert asyncio.run(dp.autodetect_all(only_new=True))["total"] == 0
@@ -326,11 +381,23 @@ def test_a_sheet_looked_at_before_is_looked_at_again_once(hiring):
 
 
 @pytest.mark.db
-def test_a_connected_system_names_the_tabs_it_does_not_count_until_a_person_decides(hiring):
+def test_a_system_connected_with_one_tab_gets_the_others_by_itself(hiring):
     asyncio.run(dp.autodetect_all())
     look_before("Hiring FMS", also=["Shortlisting", "Copy of Joining", "Data Feeder"])
     asyncio.run(dp.accept(saved()["id"]))
-    assert counts() == {"Joining": 30} and seen(hiring)["uncounted"] == ["Shortlisting"]
+    layout = json.loads(saved()["layout"])
+    layout["stages"][0].update(doer="Meena", answered=True)  # what a person said stays
+    db.execute("UPDATE dept_systems SET layout=%s WHERE id=%s", (json.dumps(layout), saved()["id"]))
+    assert counts() == {"Joining": 30} and asyncio.run(dp.settle_tabs()) == 1
+    assert counts() == {"Joining": 30, "Shortlisting": 20} and seen(hiring)["counted"] == ["Joining", "Shortlisting"]
+    assert "Meena" in {j["doer"] for j in dp.jobs(saved()["department_id"], saved()["id"])}
+    hiring.full.clear()
+    assert asyncio.run(dp.settle_tabs()) == 0 and hiring.full == []  # decided once
+
+
+@pytest.mark.db
+def test_a_person_s_choice_of_tabs_is_not_changed_by_itself(hiring):
+    asyncio.run(dp.autodetect_all())
     found = asyncio.run(dp.preview("sheet-hiring-01", "", "shared", ADMIN, saved()["id"]))
     parts = {p["tab"]: p for p in found["parts"]}
     assert [t for t, p in parts.items() if p["pick"]] == ["Joining", "Shortlisting"] and "more" not in found["layout"]
@@ -340,11 +407,83 @@ def test_a_connected_system_names_the_tabs_it_does_not_count_until_a_person_deci
         return hiring.put(f"/api/fms/systems/{saved()['id']}/setup", headers=H(ADMIN), json={
             "source": "shared", "spreadsheet_id": "sheet-hiring-01", "tab": "Joining", "layout": parts["Joining"]["layout"],
             "more": [{"tab": t, "layout": parts[t]["layout"]} for t in more]})
+
+    def a_day_later():
+        db.execute("UPDATE dept_methods SET extra_at=0")
+        asyncio.run(dp.learn_methods())
+        return asyncio.run(dp.settle_tabs())
     assert put(["Joining"]).status_code == 400  # the same tab twice
-    assert put(["Shortlisting"]).json()["refresh"]["ok"]
-    assert counts() == {"Joining": 30, "Shortlisting": 20} and seen(hiring)["uncounted"] == []
+    assert put(["Shortlisting"]).json()["refresh"]["ok"] and counts() == {"Joining": 30, "Shortlisting": 20}
     assert put([]).json()["refresh"]["ok"]  # only one tab, on purpose
-    assert counts() == {"Joining": 30} and seen(hiring)["uncounted"] == []
+    assert a_day_later() == 0 and counts() == {"Joining": 30}
+    # a tab that came in since is looked at; the one that was left out stays out
+    hiring.books["sheet-hiring-01"].update({"Exit": sheet([("S1 - Exit talk", "HR Head")], [([1, n], [(3, None)]) for n in NAMES]), "Notes": HELP})
+    assert a_day_later() == 1 and counts() == {"Joining": 30, "Exit": 10}
+    assert a_day_later() == 0
+
+
+@pytest.mark.db
+def test_the_score_tab_counted_by_mistake_makes_way_for_the_work(hiring):
+    asyncio.run(dp.autodetect_all())
+    feeder = json.loads(saved()["proposal"])["layouts"]["Data Feeder"]
+    look_before("Hiring FMS", also=["Joining"], tab="Data Feeder", layout=feeder)
+    asyncio.run(dp.accept(saved()["id"]))
+    assert counts() == {"Data Feeder": 20}
+    assert asyncio.run(dp.settle_tabs()) == 1 and counts() == {"Joining": 30, "Shortlisting": 20}
+
+
+@pytest.mark.db
+def test_a_sheet_that_can_t_be_looked_through_now_waits_a_day(hiring, monkeypatch):
+    asyncio.run(dp.autodetect_all())
+    look_before("Hiring FMS", also=["Shortlisting"])
+    asyncio.run(dp.accept(saved()["id"]))
+    tries, works = [], dp.HEADS
+
+    async def broken(s, names, raw=False):
+        tries.append(1)
+        raise ToolInputError(monkey)
+    monkeypatch.setattr(dp, "HEADS", broken)
+    monkey = "Google API error (429): Quota exceeded"
+    assert [asyncio.run(dp.settle_tabs()) for _ in range(2)] == [0, 0] and len(tries) == 2  # busy: next time
+    monkey = "no access"
+    assert [asyncio.run(dp.settle_tabs()) for _ in range(2)] == [0, 0] and len(tries) == 3
+    monkeypatch.setattr(dp, "HEADS", works)
+    now = time.time()
+    monkeypatch.setattr(dp.time, "time", lambda: now + 25 * 3600)
+    assert asyncio.run(dp.settle_tabs()) == 1 and counts() == {"Joining": 30, "Shortlisting": 20}
+
+
+@pytest.mark.db
+def test_tabs_a_person_chooses_meanwhile_stay(hiring, monkeypatch):
+    asyncio.run(dp.autodetect_all())
+    look_before("Hiring FMS", also=["Shortlisting"])
+    asyncio.run(dp.accept(saved()["id"]))
+    judge = fms_tabs.judge
+
+    def slow(*a, **kw):  # the form is saved while BSM AI still reads the tabs
+        db.execute("UPDATE dept_systems SET proposal='' WHERE id=%s", (saved()["id"],))
+        return judge(*a, **kw)
+    monkeypatch.setattr(fms_tabs, "judge", slow)
+    assert asyncio.run(dp.settle_tabs()) == 0 and counts() == {"Joining": 30}
+
+
+@pytest.mark.db
+def test_new_systems_are_found_and_connected_without_a_button(hiring):
+    asyncio.run(dp.by_itself())
+    assert {n: s["state"] for n, s in systems(hiring)[1].items()} == {"Hiring FMS": "juda", "Order FMS": "juda"}
+    hiring.grid["rows"].append(row("Empty FMS", "HR", "Roll out", "FMS", "sheet-empty-01"))
+    hiring.books["sheet-empty-01"] = {"FMS": sheet(CALLS, [])}
+    asyncio.run(dp.sync_master())
+    asyncio.run(dp.by_itself())
+    s = seen(hiring, "Empty FMS")
+    assert s["state"] == "setup_baaki" and s["proposal"]["to_check"] == ["nothing is planned in it yet: BSM AI looks again every day"]
+    hiring.books["sheet-empty-01"]["FMS"] = SHORTLIST  # people began to use it
+    asyncio.run(dp.by_itself())
+    assert seen(hiring, "Empty FMS")["state"] == "setup_baaki"
+    p = json.loads(saved("Empty FMS")["proposal"])
+    db.execute("UPDATE dept_systems SET proposal=%s WHERE name='Empty FMS'", (json.dumps({**p, "at": p["at"] - 25 * 3600}),))
+    asyncio.run(dp.by_itself())
+    assert seen(hiring, "Empty FMS")["state"] == "juda" and counts("Empty FMS") == {"FMS": 20}
 
 
 @pytest.mark.db

@@ -8,15 +8,16 @@ export type Question = {
   key: string; tab: string; stage: string; topic: string; kind: "column" | "doer" | "rule" | "text" | "choice" | "person"; ask: string; why: string;
   optional: boolean; guess: Value | null; guess_text: string; value: Value | null; answer: string; by: string; at: number | null;
   choices?: { id: string; label: string }[]; word?: string; name?: string;
-  /** open: the sheet leaves it unclear, a person has to answer. show: to put before them, also the doer beside "who does it when". */
-  open: boolean; show: boolean;
+  /** The score needs it and the sheet does not say it: a person has to answer. */
+  open: boolean;
 };
 export type Asked = {
   system_id: string; system: string; ready: boolean; note: string; open: number; answered: number; sure: number;
   questions: Question[]; columns: Record<string, Column[]>;
 };
 export type Waiting = {
-  systems: { system_id: string; system: string; department: string; open: number; answered: number; sure: number }[];
+  /** is: what the system is, as BSM AI understood it, "FMS, 8 stages, 3 tabs". */
+  systems: { system_id: string; system: string; department: string; is?: string; open: number; answered: number; sure: number }[];
   open: number; waiting: number; not_connected: number;
 };
 /** What stands in the form for one question. `mode`: a doer is one name, or the name in a column. */
@@ -39,7 +40,7 @@ export function groups(asked: Pick<Asked, "questions">): Group[] {
 /** The page's three parts: what needs a person, what BSM AI took by itself or people answered, and the free question. */
 export function parts({ questions }: Pick<Asked, "questions">): { needed: Group[]; known: Group[]; more: Group[] } {
   const only = (keep: (q: Question) => boolean) => groups({ questions: questions.filter(keep) });
-  return { needed: only((q) => q.show), known: only((q) => !q.show && !q.optional), more: only((q) => !q.show && q.optional) };
+  return { needed: only((q) => q.open), known: only((q) => !q.open && !q.optional), more: only((q) => q.optional) };
 }
 
 /** Questions of a group that need a person. */
@@ -95,9 +96,8 @@ export function columnLabel(c: Column): string {
 
 /** The line above the systems list. */
 export function waitingNote(w: Waiting): string {
-  const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const rest = w.not_connected ? ` ${s(w.not_connected, "more system")} will be asked about once connected.` : "";
-  return `BSM AI has ${s(w.open, "question")} about ${s(w.waiting, "connected system")}, where the sheet itself is not clear.${rest}`;
+  const s = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+  return `BSM AI needs ${s(w.open, "answer")} about ${s(w.waiting, "connected system")}: the sheet does not say it, and the score needs it.`;
 }
 
 /** The system to go on with after `now`: the next one in the list with open questions. */

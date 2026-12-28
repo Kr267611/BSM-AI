@@ -30,7 +30,7 @@ type Task = Named & { stage: string; doer: string; row_no: number; row_key: stri
 type Week = { week: string; planned: number; done: number; late: number; pending: number; score_pct: number | null };
 type Age = "late_week" | "late_month" | "late_old";
 type Doer = { doer: string; department: string; department_id: string; planned: number; done: number; score_pct: number; grade: Grade };
-type Problem = Named & { state: State | "dates" | "tabs"; why: string };
+type Problem = Named & { state: State | "dates"; why: string };
 type Level = "all" | "department" | "system" | "doer";
 type Data = {
   week: string; weeks: number; start: string; end: string; today: string; departments: { id: string; name: string }[];
@@ -818,7 +818,7 @@ function ScoreList({ title, rows, tab, all }: {
 // ---- are the systems running ---------------------------------------------------------------------------
 
 const PROBLEM: Record<string, [string, string]> = {
-  dates: ["Dates to fix", "bg-attn-soft text-attn"], tabs: ["Tabs to decide", "bg-attn-soft text-attn"],
+  dates: ["Dates to fix", "bg-attn-soft text-attn"],
 };
 const BARS: { states: Exclude<State, "band">[]; name: string; cls: string }[] = [
   { states: ["juda"], name: "Connected and read", cls: "bg-ok" }, { states: ["setup_baaki"], name: "Setup pending", cls: "bg-attn" },

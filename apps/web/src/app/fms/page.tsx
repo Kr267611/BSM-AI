@@ -20,7 +20,7 @@ import { Chat } from "@/components/Chat";
 import { Waiting } from "@/components/Waiting";
 import { isSheet, sheetNote } from "@/lib/bySystem";
 import { TabTicks } from "@/components/TabTicks";
-import { firstTicks, lookNote, notFound, signInNote, uncountedNote, unreadNote, type Part, type SignIn } from "@/lib/fmsSetup";
+import { firstTicks, lookNote, notFound, signInNote, unreadNote, type Part, type SignIn } from "@/lib/fmsSetup";
 import { STATE_CLS, STATE_TEXT, type State } from "@/lib/fmsStates";
 import { fmsTabs } from "@/lib/fmsTabs";
 import { nextSystem, waitingNote, type Waiting as Questions } from "@/lib/fmsQuestions";
@@ -33,7 +33,7 @@ type System = {
   source: string; spreadsheet_id: string; last_read_at: number | null; last_error: string; skill_id: string | null;
   check: LastCheck | null; pc: string; hod: string; owner: string; links: { kind: string; url: string }[];
   in_sheet: boolean; from_sheet: boolean; tabs: string[] | null;
-  counted?: string[]; uncounted?: string[]; // the tabs that count, and those with stages nobody has decided about
+  counted?: string[]; // the tabs that count
   proposal: { error?: string; opened?: boolean; login?: boolean; to_check: string[]; tab?: string; source?: string; jobs?: number; unparsed?: number; unread?: { cell: string; text: string }[]; tabs?: string[];
     stages?: Part["stages"]; parts?: Part[] } | null;
   health: { check_status: number; duplicate: number; rows: number; unparsed: number } | null;
@@ -234,7 +234,7 @@ function SystemsTab() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-ink-2">
                 {data.autodetect.connected > 0 && <b className="text-ok">{data.autodetect.connected} connected now. </b>}
-                {needSetup} {needSetup === 1 ? "system needs" : "systems need"} setup{found.length > 0 && <>: {ready} ready to connect, {found.length - ready} to look at first</>}.
+                {needSetup} {needSetup === 1 ? "system is" : "systems are"} not connected yet{ready > 0 && <>, {ready} of them ready to connect</>}.
               </span>
               {companyWide && needSetup > 0 && (
                 <button className={btnPrimary} disabled={!!busy} onClick={() => act("connect", () => post("/api/fms/connect-all"))}>
@@ -246,9 +246,9 @@ function SystemsTab() {
               </button>}
               {companyWide && needSetup > 0 && (
                 <p className="w-full text-[12.5px] text-ink-3">
-                  Connect all sheets opens each one and connects it if nothing is unclear: its dates can be read, it is
-                  clear which tabs hold its work, and no job is counted twice. The others stay in this list with the reason.
-                  Nothing is written to the sheets.
+                  BSM AI opens the sheets by itself, a few at a time: it finds out whether each is an FMS or a checklist and
+                  which tabs hold its work, then connects it. Connect all sheets does it now. A sheet that can&apos;t be connected
+                  stays in this list with the reason. Nothing is written to the sheets.
                 </p>
               )}
             </div>
@@ -342,10 +342,10 @@ function SystemsTab() {
                               {look.why.map((x) => <span key={x} className="block break-words text-attn">{x}</span>)}
                             </button>
                           )}
-                          {(s.uncounted?.length ?? 0) > 0 && (
-                            <button className="max-w-[260px] text-left text-[12.5px] text-attn hover:underline" title={uncountedNote(s.uncounted!)}
+                          {openOf.get(s.id)?.is && (
+                            <button className="max-w-[260px] text-left text-[12.5px] text-ink-3 hover:underline" title="What BSM AI understood from the sheet"
                               onClick={() => setOpen({ dept: d, system: s })}>
-                              {s.uncounted!.length} more {s.uncounted!.length === 1 ? "tab has" : "tabs have"} stages
+                              {openOf.get(s.id)!.is}
                             </button>
                           )}
                           {s.state === "setup_baaki" && s.proposal?.error && (
@@ -630,9 +630,8 @@ function SystemDrawer({ dept, system, onClose, onChanged, onNext }: { dept: Dept
             <div className="text-[14px]">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ink-2">{system.state === "juda" ? `Connected${counted.length ? `, ${counted.length === 1 ? "tab" : "tabs counted together"}: ${counted.join(", ")}` : ""}.` : STATE_TEXT[system.state]}</span>
-                {edit && <button className={btnGhost} onClick={() => setSetting(true)}>{system.uncounted?.length ? "Choose tabs" : system.state === "juda" ? "Confirm again" : "Set up"}</button>}
+                {edit && <button className={btnGhost} onClick={() => setSetting(true)}>{system.state === "juda" ? "Check or change" : "Set up"}</button>}
               </div>
-              {(system.uncounted?.length ?? 0) > 0 && <p className="mt-2 break-words text-[13px] text-attn">{uncountedNote(system.uncounted!)}</p>}
             </div>
           )}
           {edit && setting && (
@@ -722,7 +721,7 @@ function Proposal({ system, onDone, onManual }: { system: System; onDone: () => 
         </div>
       ))}
       {p.to_check.length > 0 && (
-        <p className="mt-2 text-[13px] text-attn">Look at this first: {p.to_check.join("; ")}. {parts.length > 1 ? "Change the ticks if they are wrong; to change the stages, press Edit manually." : "To change the tab or the stages, press Edit manually."}</p>
+        <p className="mt-2 text-[13px] text-attn">Not connected yet: {p.to_check.join("; ")}. {parts.length > 1 ? "Change the ticks if they are wrong; to change the stages, press Edit manually." : "To change the tab or the stages, press Edit manually."}</p>
       )}
       {p.tabs && <p className="mt-2 text-[12.5px] text-ink-3">Tabs: {p.tabs.join(", ")}</p>}
       <div className="mt-3 flex flex-wrap gap-2">

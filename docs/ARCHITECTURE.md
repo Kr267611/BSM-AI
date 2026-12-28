@@ -368,15 +368,18 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   is on its way, `components/Waiting.tsx` a placeholder until the first.
 - **Finding the stages** (`departments.propose` for the system list, `preview` for the form): BSM AI reads the top 40
   rows of every tab in batches of 25 (`HEADS`), ranks the tabs with stage blocks (`stage_tabs`: copies last, tabs with
-  real Plan dates first, then the name "FMS") and reads those with work in full (at most 8). A tab with numbers under "Planned" is
+  real Plan dates first, then the name "FMS") and reads those with work in full (at most 20). A tab with numbers under "Planned" is
   a summary, not jobs. When nothing is found the reason names the tab that came close; `opened: false` means the sheet
   itself did not open. A stage without an Actual column is left out and shown in the review (`left_out`).
-- **Several tabs, one system** (`fms_tabs.py`, `docs/superpowers/specs/2026-12-24-fms-many-tabs-design.md`): tabs with other
-  stages and other jobs count together. `judge` leaves out the company's score tab "Data Feeder", copies, and a tab with the
-  same jobs once more; a partly equal tab or last year's list is asked about (`ask`), never guessed. The first tab is in
+- **Several tabs, one system** (`fms_tabs.py`, `docs/superpowers/specs/2026-12-28-fms-by-itself-design.md`): tabs with other
+  stages or other jobs count together. `judge` leaves out the company's score tab "Data Feeder", copies, a tab with the same jobs
+  once more, and last year's list of the same work, and notes why. When two tabs share some jobs both count, their layout says
+  `once`, and `count_once` drops the second copy of each shared job at every read. The first tab is in
   `dept_systems.tab` / `layout`, the others in the layout's `more`: always go through `departments.counted(system)`. Each job
-  keeps its `tab`; a read takes all counted tabs or none. A system connected before this names its other tabs (`uncounted`)
-  until a person decides.
+  keeps its `tab`; a read takes all counted tabs or none.
+- **Tabs that are not decided yet**: `proposal` of a connected system is not empty when nobody has decided about its tabs: it was
+  connected before a system could count several, or `learn_method` saw a new tab (`{"new": [...]}`). `departments.settle_tabs`
+  decides in the background. Tabs that a person chose stay; only a tab that came in since can be added to them.
 - **The company's own score decides** (`fms_feeder.py`, `docs/superpowers/specs/2026-12-24-fms-real-sheets-design.md`): the
   formulas of a sheet's "Data Feeder" tab name the tabs and columns that the company counts. When they name tabs with stages,
   those tabs count and no others. The headings still say which columns are a stage's Plan and Actual: a score formula that
@@ -388,10 +391,11 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   12 March in another. Only dates typed as text are read from their look: day first, or month first when the Plan and
   Actual cells show that (`fms_layout.month_first`). Cells that hold something else are counted (`unparsed`) and a few
   are named in the setup (`unread`), because their jobs are missing from the score.
-- **Connect all sheets** (`POST /api/fms/connect-all`, people who edit every department): looks in every sheet that needs
-  setup, then connects those with nothing left to check (`departments.to_check`: no dated jobs, more than 1 in 100
-  cells not a date, a stage without Actual, stages in a second tab, or a tab already counted for another system). The
-  others keep their reason in the list. The background sync only looks; it never connects a system by itself.
+- **Connected by itself** (`departments.by_itself`, part of the background sync, 10 sheets each time): looks in the sheets that need
+  setup and connects those that nothing speaks against (`departments.to_check`: no dated job yet, more than 1 in 5 cells not a date,
+  only the company's score tab has stages, or a tab already counted for another system). The others keep their reason in the list; a
+  sheet without stages or jobs is looked at again every day. **Connect all sheets** (`POST /api/fms/connect-all`, people who edit
+  every department) does the same for all sheets now.
 - **Not scored** (Format is not FMS or Checklist): the list's Google Sheets stay links. "Score it too" sets one up by hand.
 - **Per-system skill**: on setup, `fms_skill.draft` writes the system's work method (stages, doers, columns,
   score rule) into a skill `sys-<system id>`. Admins can edit it; an edited skill is never overwritten unless
@@ -401,8 +405,9 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   `docs/superpowers/specs/2026-12-25-fms-questions-design.md`): for every connected system BSM AI has a guess of what it is (FMS, checklist,
   task list), whether all stages get their Actual date together at the end, and per stage which columns are Plan and Actual, who the doer is,
   which condition brings another doer and what the Plan date is counted from; also which person each doer is, statuses the Rules tab does not
-  have, and stages without Actual. **It asks only where it has a reason to doubt** (`why`, `fms_questions.mark`: "HOD" is a role, a stage names
-  two doers, a column has no heading). The rest it goes by as it is; the page shows it folded away under "What BSM AI goes by", to correct.
+  have, and stages without Actual. **It asks only what the score needs and the sheet does not say** (`open`, `fms_questions.mark`: a Plan or Actual
+  column that can't be told, a stage without a doer). The rest it goes by, with what is unusual about it (`why`) in grey; the page shows it folded
+  away under "What BSM AI goes by", to correct. `fms_questions.in_words` says what the system is: "FMS, 8 stages, 3 tabs".
   The employee ID is optional here and never asked for alone: its place is the Doers tab. Answers are in `dept_answers`.
   `fms_answers.settle` puts columns, doers, conditions (`doer_rules`) and persons (`people`) into the saved layout at every read, so they outlive
   a new setup and a newer reader; an answer about a column that is gone is dropped and asked again. All answers stand in the last section of the

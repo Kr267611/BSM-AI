@@ -25,6 +25,7 @@ builder's.
 
 ## How
 
+- **Changed on 2026-12-28:** the reasons below are fewer now, and the background connects too: see `2026-12-28-fms-by-itself-design.md`.
 - **When nothing is left to check (call).** `departments.to_check(systems)` gives the reasons a person should look first:
   - no job with a date was found;
   - more than 1 in 100 Plan / Actual cells per job found is not a date (their jobs would be missing from the score);

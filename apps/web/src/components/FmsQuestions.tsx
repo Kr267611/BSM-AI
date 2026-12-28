@@ -12,7 +12,7 @@ import { useKept } from "@/lib/useKept";
 type Saved = Asked & { refresh: { ok: boolean; error?: string } | null };
 type Set = (change: Partial<Draft>) => void;
 
-/** What BSM AI asks about one connected sheet: only what the sheet leaves unclear. What it understood by itself is folded away, to correct. */
+/** What BSM AI understood about one connected sheet, to correct, and the few things it has to ask: what the score needs and the sheet does not say. */
 export default function FmsQuestions({ systemId, edit, onSaved, onNext }: { systemId: string; edit: boolean; onSaved: () => void; onNext?: () => void }) {
   const { data, error, load } = useKept<Asked>(`/api/fms/systems/${systemId}/questions`);
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -24,8 +24,8 @@ export default function FmsQuestions({ systemId, edit, onSaved, onNext }: { syst
   ));
 
   return (
-    <Section title="Questions about this sheet"
-      note="BSM AI asks only what the sheet leaves unclear. The score, the doers and the skill follow your answers. The Google Sheet is not changed.">
+    <Section title="What BSM AI understood"
+      note="BSM AI works out by itself what each tab and stage is, and asks only what the score needs and the sheet does not say. The Google Sheet is not changed.">
       {!asked ? <Waiting what="questions" error={error} retry={load} /> : !asked.ready ? <p className="text-[14px] text-ink-2">{asked.note}</p> : (
         <>
           <p role="status" className="mb-3 flex flex-wrap items-center gap-3 text-[14px]">
@@ -42,7 +42,7 @@ export default function FmsQuestions({ systemId, edit, onSaved, onNext }: { syst
                   <ChevronDown size={15} aria-hidden className={`flex-none transition-transform motion-reduce:transition-none ${shown ? "" : "-rotate-90"}`} />
                   What BSM AI goes by ({[asked.sure && `${asked.sure} understood by itself`, asked.answered && `${asked.answered} answered`].filter(Boolean).join(", ")})
                 </button>
-                {shown && <p className="mb-3 text-[13px] text-ink-3">Nothing to do here. Is something wrong? Open the stage, correct it and save.</p>}
+                {shown && <p className="mb-3 text-[13px] text-ink-3">Nothing to do here. Is something wrong? Open the stage, correct it and save. The score, the doers and the skill follow it.</p>}
                 {shown && <div className="space-y-3">{boxes(known, false)}</div>}
               </div>
             )}
@@ -114,7 +114,7 @@ function Ask({ q, columns, draft, set }: { q: Question; columns: Column[]; draft
   return (
     <div role="group" aria-label={q.ask}>
       <p className="text-[14px] font-medium break-words">{q.ask}</p>
-      {q.open && <p className="text-[13px] break-words text-attn">{q.why}</p>}
+      {q.why && !q.answer && <p className={`text-[13px] break-words ${q.open ? "text-attn" : "text-ink-3"}`}>{q.why}</p>}
       <div className="mt-1.5"><Field q={q} columns={columns} draft={draft} set={set} /></div>
       {q.answer && <p className="mt-1 text-[12.5px] text-ink-3">Answered{q.by && ` by ${q.by}`}</p>}
     </div>

@@ -19,7 +19,7 @@ export function notFound(p: Looked | object): { short: string; title: string } |
     : { short: "no stages found", title: "BSM AI found no stages in this sheet" };
 }
 
-/** The systems list's words for a system whose stages were found: what a person has to look at before it is connected. */
+/** The systems list's words for a system whose stages were found: why BSM AI has not connected it by itself. */
 export function lookNote(stages: number, toCheck: string[], tabs = 1): { found: string; why: string[] } {
   const found = `${stages} ${stages === 1 ? "stage" : "stages"} found${tabs > 1 ? ` in ${tabs} tabs` : ""}`;
   if (!toCheck.length) return { found: `${found} · ready to connect`, why: [] };
@@ -73,11 +73,4 @@ export function firstTicks(parts: Part[], counted: string[] = []): string[] {
 export function lostNote(counted: string[], ticks: string[]): string {
   const lost = counted.filter((t) => !ticks.includes(t));
   return lost.length ? `Counted until now, but not ticked: ${lost.join(", ")}.` : "";
-}
-
-/** Tabs with stages of a connected system that nobody has decided about yet. "": none. */
-export function uncountedNote(tabs: string[]): string {
-  if (!tabs.length) return "";
-  const one = tabs.length === 1;
-  return `${tabs.length} more ${one ? "tab" : "tabs"} of this sheet ${one ? "has" : "have"} stages and ${one ? "is" : "are"} not counted: ${tabs.join(", ")}.`;
 }

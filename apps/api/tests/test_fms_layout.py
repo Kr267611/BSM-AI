@@ -211,3 +211,24 @@ def test_a_plain_title_above_the_block_is_its_name():
     assert [(s["name"], s["doer"]) for s in fl.detect(grid)["stages"]] == [("Call the party", "")]
     grid[1][2] = "12"
     assert fl.detect(grid)["stages"][0]["name"] == "Stage 1"
+
+
+def test_the_first_stage_is_named_from_the_start_of_its_block():
+    """The first stage's title and doer often stand above the first column of the row (merged up to its Plan column)."""
+    head = ["From", "Party", "Planned_Time_S1", "Actual_Time_S1", "Planned_Time_S2", "Actual_Time_S2", "Planned_Time_S3", "Actual_Time_S3"]
+    grid = [["Stage 1", "", "", "", "Stage 2", "", "Stage 3", ""], ["Prepare the summary", "", "", "", "Check and sign", "", "Send to the bank", ""],
+            ["Accounts Department", "", "", "", "Jay", "", "Chand", ""], ["5", "", "", "", "4", "", "2", ""], head]
+    first = fl.detect(grid)["stages"][0]
+    assert (first["name"], first["doer"]) == ("STAGE 1 - Prepare the summary", "Accounts Department")
+    # its doer stands above the Plan column already, only the title at the start
+    grid[0][0], grid[2][0], grid[2][2] = "x", "", "Accounts Department"
+    first = fl.detect(grid)["stages"][0]
+    assert (first["name"], first["doer"]) == ("S1 - Prepare the summary", "Accounts Department")
+
+
+def test_a_sheet_s_own_title_does_not_name_its_first_stage():
+    head = ["Date", "Party", "Planned", "Actual", "Planned", "Actual", "Planned", "Actual"]
+    grid = [["Payment FMS", "", "", "", "Call", "", "Visit", ""], ["Who", "", "", "", "Jay", "", "Chand", ""], head]
+    assert [(s["name"], s["doer"]) for s in fl.detect(grid)["stages"]][0] == ("Stage 1", "")
+    grid = [["Payment FMS", "", "", "", "", "", "", ""], ["", "", "Call", "", "Visit", "", "Close", ""], ["", "", "Jay", "", "Chand", "", "Asha", ""], head]
+    assert fl.detect(grid)["stages"][0]["name"] == "Call"

@@ -14,7 +14,7 @@ from datetime import date, timedelta
 
 from .dept_score import StageJob
 
-READER = 2  # one more whenever `detect` learns to find more: saved layouts of older readers are looked at once again
+READER = 3  # one more whenever `detect` learns to find more: saved layouts of older readers are looked at once again
 SERIAL_EPOCH = date(1899, 12, 30)  # Google Sheets day 0
 YEARS = (2000, 2079)  # a date outside these is a typing mistake
 SCAN_ROWS = 30  # the header row is looked for in this many top rows
@@ -248,6 +248,24 @@ def _labels(values: list[list], h: int, c0: int, c1: int, first_plan: int) -> tu
     return step, _short(what), _short(who)
 
 
+def _first_labels(values: list[list], h: int, c0: int, c1: int, others: list[tuple[str, str, str]]) -> tuple[str, str, str]:
+    """`_labels` of the first stage. When it names no doer and most `others` do, its title and doer may stand at the start of the
+    row, above the row's own columns: they are taken when a doer comes out of it."""
+    own = _labels(values, h, c0, c1, c0)
+    if own[2] or 2 * sum(1 for x in others if x[2]) <= len(others):
+        return own
+    grid = []
+    for row in values[:h]:
+        start = next((t for v in row[:c0] if (t := _text(v))), "")
+        word = " ".join(re.sub(r"[^a-z ]", " ", start.lower()).split())
+        if word in WHAT_ROW | WHO_ROW | OTHER_ROW and not STEP.match(start):
+            return own  # the rows are named there, so nothing else is
+        block = row[c0:c1]
+        grid.append(block if any(_text(v) for v in block) else [start])
+    found = _labels(grid, h, 0, c1 - c0, 0)
+    return found if found[2] else own
+
+
 def _own_name(plan: str, actual: str) -> tuple[str, str]:
     """(stage number, name) that the headings themselves carry: "S1_Planned" -> ("S1", ""), "Grey check PLANNED" -> ("", "Grey check")."""
     words = _words(plan) or _words(actual)
@@ -316,6 +334,7 @@ def detect(values: list[list], scan_rows: int = SCAN_ROWS, title: str = "") -> d
     def end(c: int) -> int:
         return next((x for x in starts if x > c), len(header))
     labels = {c: _labels(values, h, c, end(c), first) for c in starts}
+    labels[first] = _first_labels(values, h, first, end(first), [x for c, x in labels.items() if c > first])
     names = []
     for i, (p, a) in enumerate(pairs):
         step, what, _ = labels[p]

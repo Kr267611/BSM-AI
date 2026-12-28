@@ -59,16 +59,14 @@ def _asked(s: dict, known: dict | None, saved: dict[str, dict], people: set[str]
     looked, extra = json.loads(known.get("cols") or "{}"), json.loads(known.get("extra") or "{}")
     methods = {p["tab"]: p for p in json.loads(known.get("sheet") or "[]")}
     cols, asked, doers = {t: x["columns"] for t, x in looked.items()}, [], []
-    at_stage: set[str] = set()
     for tab, layout in _parts(s):
         if tab in cols:
             asked += fq.questions(tab, layout, cols[tab], plans=(extra.get("plans") or {}).get(tab), method=methods.get(tab), rules=extra.get("rules"),
                                   seen=looked[tab]["work"])
             doers += looked[tab]["work"]["doers"]
-            at_stage |= fq.asked_at_stage(layout)
     told = {ds.normal_doer(v["of"]) for v in _values(saved).values() if "of" in v}  # asked here: stays in the list with its answer
     if asked:
-        asked += fq.person_questions(doers, (people | at_stage) - told)
+        asked += fq.person_questions(doers, people - told)
         asked.append(fq.last_question())
     for q in asked:
         mine, there = saved.get(q["key"]), cols.get(q["tab"], [])
@@ -81,8 +79,8 @@ def _asked(s: dict, known: dict | None, saved: dict[str, dict], people: set[str]
 
 def _counts(asked: list[dict]) -> dict:
     """open: a person has to answer; sure: BSM AI goes by what it understood; answered: people said so."""
-    answered, opened = sum(1 for q in asked if q["answer"] and not q["optional"]), sum(1 for q in asked if q["open"])
-    return {"open": opened, "answered": answered, "sure": sum(1 for q in asked if not q["optional"]) - answered - opened}
+    return {"open": sum(1 for q in asked if q["open"]), "answered": sum(1 for q in asked if q["answer"] and not q["optional"]),
+            "sure": sum(1 for q in asked if q["guess"] and not q["answer"] and not q["open"])}
 
 
 def of_system(system_id: str) -> dict:
@@ -108,7 +106,8 @@ def overview(only: set[str] | None = None) -> dict:
     for s in systems:
         asked, _ = _asked(s, known.get(s["id"]), saved.get(s["id"], {}), people.get(s["department_id"], set()))
         if asked:
-            out.append({"system_id": s["id"], "system": s["name"], "department": names[s["department_id"]], **_counts(asked)})
+            out.append({"system_id": s["id"], "system": s["name"], "department": names[s["department_id"]],
+                        "is": fq.in_words(asked, len({x["name"] for _, p in _parts(s) for x in p["stages"]}), len(departments.counted_tabs(s))), **_counts(asked)})
     out.sort(key=lambda x: -x["open"])
     return {"systems": out, "open": sum(x["open"] for x in out), "waiting": sum(1 for x in out if x["open"]),
             "not_connected": sum(1 for s in mine if departments._state(s) == "setup_baaki")}

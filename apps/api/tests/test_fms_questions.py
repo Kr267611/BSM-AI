@@ -62,32 +62,37 @@ def marked(questions, answers=()):
     return asked
 
 
-def test_only_what_the_sheet_leaves_unclear_is_asked():
+def test_only_what_the_score_needs_and_the_sheet_does_not_say_is_asked():
     layout, _, asked = ask()
-    pack, send = (s["name"] for s in layout["stages"])
-    got = marked([*asked.values(), fq.last_question()])
-    assert {(q["stage"], q["topic"]) for q in got if q["open"]} == {("", "together"), (pack, "rule"), (send, "doer"), (pack, "from"), (send, "from")}
-    # The doer stands beside "who does it when": two names are cleared up with both.
-    assert {(q["stage"], q["topic"]) for q in got if q["show"] and not q["open"]} == {(pack, "doer")}
-    assert not any(q["show"] for q in marked(asked.values(), {(pack, "rule")}) if q["stage"] == pack and q["topic"] in ("rule", "doer"))
+    send = layout["stages"][1]["name"]
+    doers = [{"name": "HOD", "jobs": 9, "open": 4}, {"name": "Asha / Ramesh", "jobs": 2, "open": 0}]
+    got = marked([*asked.values(), *fq.person_questions(doers, set()), fq.last_question()])
+    # Two names, a role as the doer, typed Plan dates, dates that partly come together: BSM AI goes by what the sheet says.
+    assert {(q["stage"], q["topic"]) for q in got if q["open"]} == {(send, "doer")}
+    assert all(q["why"] for q in got if q["topic"] in ("rule", "together") and q["stage"] != send)  # said beside it, without asking
+    assert not any(q["open"] for q in marked(asked.values(), {(send, "doer")}))
 
 
-def test_two_names_of_a_stage_are_asked_about_once():
-    layout, cols, asked = ask()
-    pack = layout["stages"][0]["name"]
-    assert fq.asked_at_stage(layout) == {"asha / ramesh"}
-    ruled, _ = fq.apply("FMS", layout, cols, {asked[pack, "rule"]["key"]: fq.clean("rule", {"rules": [{"col": 1, "is": "Local", "doer": "Ramesh"}]}, cols)})
-    assert fq.asked_at_stage(ruled) == set()  # the rows without the condition still have two names
+@pytest.mark.parametrize("cells, why", [
+    (["2026-12-02", "2026-12-05"], ""), (["46358", "46360"], ""), (["ok", "2026-12-05", "done", "ok"], "Column E has no heading, and it holds no dates."),
+    ([], "Column E has no heading, and it holds no dates.")])
+def test_a_column_without_a_heading_is_known_by_its_dates(cells, why):
+    layout, cols, _ = ask()
+    cols = [{**c, "head": "", "values": cells} if c["col"] == 4 else c for c in cols]
+    q = next(q for q in fq.questions("FMS", layout, cols) if q["topic"] == "actual")
+    assert q["why"] == why and marked([q])[0]["open"] is bool(why)
 
 
-def test_a_doer_is_a_person_and_the_employee_id_may_wait():
+def test_a_doer_is_counted_as_the_sheet_names_him_and_can_be_corrected():
     doers = [{"name": "HOD", "jobs": 9, "open": 4}, {"name": "Asha", "jobs": 2, "open": 0}, {"name": "asha ", "jobs": 1, "open": 1}, {"name": "Ravi", "jobs": 1, "open": 1}]
     hod, asha = fq.person_questions(doers, {"ravi"})
-    assert hod["ask"] == 'Who is "HOD"? (9 jobs, 4 without an Actual date)' and "a role" in hod["why"] and hod["name"] == ""
+    assert hod["ask"] == 'Who is "HOD"? (9 jobs, 4 without an Actual date)' and "a role" in hod["why"] and hod["guess"] is None
     assert (asha["name"], asha["why"], asha["guess"]) == ("Asha", "", {"name": "Asha", "emp_id": ""}) and "3 jobs" in asha["ask"]
-    assert [q["open"] for q in marked([hod, asha])] == [True, False]
-    unclear_last = [{"name": "Asha", "jobs": 9, "open": 4}, {"name": "PC", "jobs": 1, "open": 0}]
-    assert [q["word"] for q in fq.person_questions(unclear_last, set())] == ["PC", "Asha"]
+    # a role beside a name does not hide the person
+    master, = fq.person_questions([{"name": "RAKESH MASTER_193", "jobs": 1, "open": 0}], set())
+    assert master["why"] == "" and master["guess"]["name"] == "RAKESH MASTER_193"
+    roles_first = [{"name": "Asha", "jobs": 9, "open": 4}, {"name": "HR Department", "jobs": 1, "open": 0}]
+    assert [q["word"] for q in fq.person_questions(roles_first, set())] == ["HR Department", "Asha"]
     assert fq.say("person", fq.clean("person", {"name": "Asha"}, []), []) == "Asha"
     assert fq.say("person", fq.clean("person", {"name": "Asha", "emp_id": "E7"}, []), []) == "Asha (employee ID E7)"
     assert fq.clean("person", {"name": "Rakesh Master"}, [])["name"] == "Rakesh Master"
@@ -184,8 +189,7 @@ def test_a_connected_system_has_questions_and_an_answer_changes_score_and_skill(
     assert get(sheet).json()["note"] == fms_answers.NOT_CONNECTED
     connect(sheet)
     first = get(sheet).json()
-    assert first["ready"] and 0 < first["open"] < 10 <= first["sure"] and first["answered"] == 0
-    assert all(q["why"] for q in first["questions"] if q["open"])
+    assert first["ready"] and first["open"] == 0 and first["sure"] >= 10 and first["answered"] == 0
     assert fq.SECTION not in skill(sheet)
     q = keys(sheet)
     assert q[1, "from"]["guess_text"] == "From S1 Next Stage and S1 Actual + 15 days, Sundays off"
@@ -196,7 +200,28 @@ def test_a_connected_system_has_questions_and_an_answer_changes_score_and_skill(
     assert {lot: d for (lot, _), d in names.items() if d != "Master"} == {"L1": "Asha", "L2": "Ramesh", "L3": "Asha", "L4": "Asha"}
     assert 'Ramesh when B "Lot No" is "L2"' in skill(sheet) and "Plan date: Order date + 1 day" in skill(sheet)
     row = sheet.get("/api/fms/questions", headers=H(ADMIN)).json()["systems"][0]
-    assert (row["system"], row["open"], row["department"]) == ("Order FMS", first["open"], "Store")
+    assert (row["system"], row["open"], row["department"], row["is"]) == ("Order FMS", 0, "Store", "FMS, 2 stages")
+
+
+@pytest.mark.db
+def test_a_stage_that_names_nobody_is_the_question_and_its_answer_ends_it(sheet):  # noqa: F811
+    sheet.tabs["FMS"] = [["" if c == "Asha" else c for c in r] for r in sheet.tabs["FMS"]]
+    connect(sheet)
+    asked = get(sheet).json()
+    assert asked["open"] == 1 and [q["why"] for q in asked["questions"] if q["open"]] == ["The sheet names nobody for it."]
+    assert sheet.get("/api/fms/questions", headers=H(ADMIN)).json()["open"] == 1
+    got = put(sheet, (keys(sheet)[0, "doer"]["key"], {"name": "Asha"})).json()
+    assert (got["open"], got["answered"]) == (0, 1) and "Asha" in doers(sheet).values()
+
+
+@pytest.mark.db
+def test_what_a_sheet_is_is_told_in_words_and_a_person_can_correct_it(sheet):  # noqa: F811
+    sheet.tabs["FMS"] = CHECKLIST
+    connect(sheet, title="FMS")
+    told = lambda: sheet.get("/api/fms/questions", headers=H(ADMIN)).json()["systems"][0]["is"]  # noqa: E731
+    assert told() == "Checklist"
+    put(sheet, (keys(sheet)[None, "kind"]["key"], {"choice": "tasks"}))
+    assert told() == "Task list"
 
 
 @pytest.mark.db
@@ -273,24 +298,22 @@ def test_a_role_becomes_a_person_and_an_id_is_asked_once(sheet):  # noqa: F811
 @pytest.mark.db
 def test_a_role_is_cleared_up_with_a_name_alone(sheet):  # noqa: F811
     connect(sheet)
-    before = get(sheet).json()
     fms_answers.fms_doers.save_id(sheet.dept, "Ramesh", "E12", ADMIN)
     got = put(sheet, (keys(sheet)["Master", "person"]["key"], {"name": "Ramesh"}))
-    assert got.status_code == 200 and got.json()["open"] == before["open"] - 1 and "Ramesh" in doers(sheet).values()
+    assert got.status_code == 200 and got.json()["answered"] == 1 and "Ramesh" in doers(sheet).values()
     assert fms_answers.fms_doers.contacts(sheet.dept)["ramesh"]["emp_id"] == "E12"  # not wiped, and no quarrel about it
     two = put(sheet, (keys(sheet)["Master", "person"]["key"], {"name": "Meena"}), (keys(sheet)["Asha", "person"]["key"], {"name": "Meena", "emp_id": "E9"}))
     assert two.status_code == 200 and fms_answers.fms_doers.contacts(sheet.dept)["meena"]["emp_id"] == "E9"
 
 
 @pytest.mark.db
-def test_a_stage_with_two_names_is_one_question_and_its_answer_ends_it(sheet):  # noqa: F811
+def test_two_names_count_as_they_stand_until_a_person_says_who_does_it_when(sheet):  # noqa: F811
     sheet.tabs["FMS"] = [[c.replace("Asha", "Asha / Ramesh") if isinstance(c, str) else c for c in r] for r in sheet.tabs["FMS"]]
     connect(sheet)
-    before, q = get(sheet).json(), keys(sheet)
-    assert "Asha / Ramesh" in doers(sheet).values() and ("Asha / Ramesh", "person") not in q
-    assert q[0, "rule"]["open"] and q[0, "doer"]["show"] and not q[0, "doer"]["open"]
-    got = put(sheet, (q[0, "doer"]["key"], {"name": "Asha"}), (q[0, "rule"]["key"], {"rules": [{"col": 1, "is": "L2", "doer": "Ramesh"}]})).json()
-    assert got["open"] == before["open"] - 1 and {"Asha", "Ramesh"} < set(doers(sheet).values())
+    q = keys(sheet)
+    assert get(sheet).json()["open"] == 0 and "Asha / Ramesh" in doers(sheet).values()
+    put(sheet, (q[0, "doer"]["key"], {"name": "Asha"}), (q[0, "rule"]["key"], {"rules": [{"col": 1, "is": "L2", "doer": "Ramesh"}]}))
+    assert {"Asha", "Ramesh"} < set(doers(sheet).values()) and "Asha / Ramesh" not in doers(sheet).values()
 
 
 @pytest.mark.db
@@ -303,26 +326,26 @@ def test_a_removed_system_leaves_no_answers(sheet):  # noqa: F811
 
 @pytest.mark.db
 def test_the_chat_asks_and_saves_after_a_card(sheet):  # noqa: F811
+    sheet.tabs["FMS"] = [["" if c == "Asha" else c for c in r] for r in sheet.tabs["FMS"]]
     connect(sheet)
     tool = tools.FMS_TOOLS["fms_answer"]
     assert tool.needs_approval and tool.auto is None and tools.module_for(tool) == ("fms", access.EDIT)
     assert fms_ask.fms_questions({})["systems"][0]["system"] == "Order FMS"
     got = fms_ask.fms_questions({"system": "Order FMS"})
-    assert next(q for q in got["questions"] if "Master" in q["ask"])["answer_with"] == "person"
-    assert all(q.get("why") for q in got["questions"][:got["open"]])
+    assert got["open"] == 1 and [q["ask"] for q in got["questions"]] == ["Who does this stage?", "What else should BSM AI know about this system?"]
     sure = fms_ask.fms_questions({"system": "Order FMS", "show": "sure"})
-    assert len(sure["questions"]) + sure["more"] == sure["sure"] == got["sure"] and not any(q.get("why") for q in sure["questions"])
+    assert sum(1 for q in sure["questions"] if q.get("guess")) == sure["sure"] == got["sure"] and sure["more"] == 0
+    assert next(q for q in sure["questions"] if "Master" in q["ask"])["answer_with"] == "person"
     stage = next(q["stage"] for q in sure["questions"] if q.get("stage"))
     assert {q["stage"] for q in fms_ask.fms_questions({"system": "Order FMS", "show": "sure", "about": stage.upper()})["questions"]} == {stage}
-    assert "Asha" in fms_ask.fms_questions({"system": "Order FMS", "show": "sure", "about": "asha"})["questions"][0]["ask"]
-    of = {(q.get("stage"), q["ask"]): q["id"] for q in sure["questions"]}
-    who = [i for (_, text), i in of.items() if text == "Who does this stage?"]
-    args = {"system": "Order FMS", "answers": [{"id": who[0], "agree": True}, {"id": who[1], "name": "Meena"}]}
+    assert "person" in [q["answer_with"] for q in fms_ask.fms_questions({"system": "Order FMS", "show": "sure", "about": "master"})["questions"]]
+    who = [got["questions"][0]["id"], next(q["id"] for q in sure["questions"] if q["ask"] == "Who does this stage?")]
+    args = {"system": "Order FMS", "answers": [{"id": who[1], "agree": True}, {"id": who[0], "name": "Meena"}]}
     assert tool.precheck(args) is None
-    assert [r["after"] for r in tool.card(args)["rows"]] == ["Asha", "Meena"]
+    assert [r["after"] for r in tool.card(args)["rows"]] == ["Master", "Meena"]
     assert "column letter" in tool.precheck({"system": "Order FMS", "answers": [{"id": who[0], "column": "?"}]})
-    assert asyncio.run(tool.call(args)) == {"system": "Order FMS", "saved": 2, "open": got["open"] - 1, "score_counted_again": True}
-    assert [a["answer"] for a in fms_ask.fms_questions({"system": "Order FMS", "show": "answered"})["answers"]] == ["Asha", "Meena"]
+    assert asyncio.run(tool.call(args)) == {"system": "Order FMS", "saved": 2, "open": 0, "score_counted_again": True}
+    assert [a["answer"] for a in fms_ask.fms_questions({"system": "Order FMS", "show": "answered"})["answers"]] == ["Meena", "Master"]
     with pytest.raises(ToolInputError):
         fms_ask._wanted({"system": "Order FMS", "answers": [{"id": "x"}]})
 

@@ -9,12 +9,13 @@ MAX_COLUMNS = 60   # columns named per tab
 MAX_SYSTEMS = 40
 
 QUESTIONS_DESCRIPTION = (
-    "What the connected FMS sheets, checklists and task lists leave unclear and only people can say, such as who \"HOD\" is or who of two "
-    "named doers does a stage when. Without 'system': the systems with open questions, those with the most first. With 'system': its open "
-    "questions (id, BSM AI's own guess, and 'why' it doubts) and the sheet's columns. 'show'='sure' lists what BSM AI understood by itself and "
+    "What the connected FMS sheets, checklists and task lists do not say and the score can't be counted right without: a stage that names "
+    "no doer, or a Plan / Actual column that can't be told. Without 'system': the systems with open questions, those with the most first. "
+    "With 'system': its open questions (id, 'why') and the sheet's columns. 'show'='sure' lists what BSM AI understood by itself and "
     "counts with: what kind of system it is, whether all stages get their Actual date together at the end, each stage's Plan and Actual "
-    "column, doer, condition for another doer and what the Plan date is counted from, and each doer. Never ask about those; use their ids "
-    "when the person says that one is wrong. 'show'='answered' lists the answers people gave. 'about' keeps one stage or doer.")
+    "column, doer, condition for another doer and what the Plan date is counted from, and each doer ('why': what is unusual there; no "
+    "'guess': the sheet does not say it, and the score does not need it). Never ask about those; use their ids "
+    "when the person says that one is wrong, or tells who a role such as \"HOD\" is. 'show'='answered' lists the answers people gave. 'about' keeps one stage or doer.")
 QUESTIONS_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "system": _SYSTEM, "show": {"type": "string", "enum": ["open", "sure", "answered"]},
     "about": {"type": "string", "description": "Only this stage or doer: part of its name"}}}
@@ -59,7 +60,7 @@ def fms_questions(args: dict) -> dict:
     if show == "sure":
         still = [q for q in asked if not (q["open"] or q["answer"] or q["optional"])]
     else:
-        still = sorted((q for q in asked if q["show"] or q["optional"] and not q["answer"]), key=lambda q: q["optional"])
+        still = sorted((q for q in asked if q["open"] or q["optional"] and not q["answer"]), key=lambda q: q["optional"])
     shown = still[:MAX_ASKED]
     tabs = {q["tab"] for q in shown if q["kind"] in (fq.COLUMN, fq.DOER, fq.RULE)}
     return {**out, "questions": [short(q) for q in shown], "more": len(still) - len(shown),

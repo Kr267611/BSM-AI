@@ -1,8 +1,8 @@
 """Which tabs of a sheet hold one system's work. Pure: no database, no Google.
 
 A system's work may be spread over several tabs (shortlisting in one, joining in the next): they count together. A tab with
-the same jobs once more, last year's list or the company's own score tab must not. What can't be told from the cells is
-asked, never guessed (docs/superpowers/specs/2026-12-24-fms-many-tabs-design.md).
+the same jobs once more, last year's list or the company's own score tab does not. BSM AI decides that from the cells and says
+why beside each tab; a person can change it (docs/superpowers/specs/2026-12-28-fms-by-itself-design.md).
 """
 
 import re
@@ -15,12 +15,13 @@ from .fms_feeder import SCORE_TAB
 COPY = re.compile(r"\b(?:copy|old|archive|blank|sample|test|bkp|backup\d*)\b|\bback[-\s.]*\d", re.I)  # also "Back-14.04.24"
 UNNAMED = re.compile(r"^Stage \d+$")  # what fms_layout calls a stage that has no name in the sheet
 SERIAL = {"sr", "srno", "sn", "sno", "sl", "slno", "serial", "serialno", "serialnumber", "no"}  # headings of a serial number
-MAX_READ = 8     # tabs with stages that are read in full
+MAX_READ = 20    # tabs with stages that are read in full
 NOT_READ = "not read: this sheet has many tabs with stages"
 RARE = 3         # a word in at most this many rows of a tab tells its rows apart
 MARKS = 6        # such words kept per row
 SAME, SOME = 0.9, 0.2  # shares of jobs that are also in a counted tab: "the same tab once more", "some of it"
 STAGE = 0.5      # a stage with this share of its jobs in the other tab is the same stage, whatever it is called there
+OLDER = 56       # days that a list ends before the newest one with the same stages, to be last year's: longer than the score looks back
 
 
 def by_name(tab: str) -> str:
@@ -30,7 +31,7 @@ def by_name(tab: str) -> str:
     return "a copy or an old tab, by its name" if COPY.search(tab) else ""
 
 
-def _marks(values: list[list], layout: dict) -> dict[int, tuple[str, ...]]:
+def marks(values: list[list], layout: dict) -> dict[int, tuple[str, ...]]:
     """Per sheet row, what tells it apart: the words and numbers left of the stages that few rows share. Serial numbers and
     dates say nothing, because every tab has the same ones."""
     head = values[layout["header_row"] - 1]
@@ -50,7 +51,7 @@ def part(tab: str, values: list[list], system: str) -> dict:
     layout = fms_layout.detect(values, title=tab)
     jobs, unparsed = fms_layout.extract(values, layout, system)
     return {"tab": tab, "layout": layout, "jobs": jobs, "unparsed": unparsed, "unread": fms_layout.unread(values, layout),
-            "rows": len(values), "header": [str(c) for c in values[layout["header_row"] - 1]], "marks": _marks(values, layout)}
+            "rows": len(values), "header": [str(c) for c in values[layout["header_row"] - 1]], "marks": marks(values, layout)}
 
 
 def _looks(p: dict, job) -> list[int]:
@@ -72,62 +73,104 @@ def _stage_names(layout: dict) -> list[str]:
     return [s["name"].casefold() for s in layout.get("stages", [])]
 
 
-def _verdict(p: dict, picked: list[dict]) -> tuple[bool, str, str]:
-    """(count it, the note beside it, what to ask a person) for one more tab, with the tabs counted so far."""
+def _older(parts: list[dict], today: date) -> dict[str, str]:
+    """The lists that a newer tab with the same stages has taken over from, each with the note beside it."""
+    lists = [(p["tab"], tuple(sorted(_stage_names(p["layout"]))), max(j.plan for j in p["jobs"])) for p in parts
+             if p["jobs"] and not by_name(p["tab"]) and not all(UNNAMED.match(s["name"]) for s in p["layout"]["stages"])]
+    newest: dict[tuple, date] = {}
+    for _, stages, last in lists:
+        newest[stages] = max(newest.get(stages, last), min(last, today))
+    return {tab: f"an older list of the same work: its last job was planned for {last.day} {last:%b %Y}"
+            for tab, stages, last in lists if (newest[stages] - last).days > OLDER}
+
+
+def _same_dates(p: dict, q: dict) -> bool:
+    """For rows with nothing to compare them by: nearly every job of p is in q too, by its stage and its dates."""
+    ours, theirs = (Counter((j.stage.casefold(), j.plan, j.actual) for j in x["jobs"] or []) for x in (p, q))
+    return (ours & theirs).total() >= SAME * ours.total()
+
+
+def _verdict(p: dict, picked: list[dict]) -> tuple[bool, str]:
+    """(count it, the note beside it) for one more tab, with the tabs counted so far. A tab with some of their jobs gets
+    "once" in its layout: `count_once`."""
     tab, jobs = p["tab"], p["jobs"]
     if why := by_name(tab):
-        return False, f"{why}: not counted", ""
+        return False, f"{why}: not counted"
     if jobs is None:
-        return False, NOT_READ, ""
+        return False, NOT_READ
     twin = next((q["tab"] for q in picked if sorted(_stage_names(q["layout"])) == sorted(_stage_names(p["layout"]))), "")
     if not jobs and len(p["layout"]["stages"]) > 1 and all(UNNAMED.match(s["name"]) for s in p["layout"]["stages"]):
-        return False, "no job with a date, and its stages have no names", ""
+        return False, "no job with a date, and its stages have no names"
     if not jobs:
-        return (False, f"no job with a date, and the same stages as {twin}", "") if twin else (True, "no job with a date yet", "")
+        return (False, f"no job with a date, and the same stages as {twin}") if twin else (True, "no job with a date yet")
     twice, compared, part_of_it = _also_in(p, picked)
     where = ", ".join(q["tab"] for q in picked if q["jobs"] and _also_in(p, [q])[0]) if twice else ""
     if compared * 2 < len(jobs):
-        every = ", ".join(q["tab"] for q in picked)
-        return (False, "its rows have no name or number to compare them by",
-                f"BSM AI can't tell whether the jobs in the tab {tab} are also in {every}")
+        where = next((q["tab"] for q in picked if _same_dates(p, q)), "")
+        twice, compared, part_of_it = int(bool(where)), 1, False
     if twice >= SAME * compared:
-        return False, f"the same jobs as in {where}", ""
+        return False, f"the same jobs as in {where}"
     if part_of_it or any(_also_in(q, [p])[2] for q in picked if q["jobs"]):
-        return (False, f"{twice} of its jobs are also in {where}: they would count twice",
-                f"{twice} of the {len(jobs)} jobs in the tab {tab} are also in {where}")
-    if twin:
-        return (False, f"the same stages as {twin}, but other jobs: tick it if it is part of this work, and not an older list",
-                f"the tab {tab} has the same stages as {twin}, but other jobs")
-    return True, "", ""
+        p["layout"] = {**p["layout"], "once": True}
+        return True, f"{twice} of its jobs are also in {where}: they count once"
+    return True, f"the same stages as {twin}, with other jobs" if twin else ""
 
 
-def _by_company(p: dict, company: dict[str, list[tuple[int, int]]]) -> tuple[bool, str, str]:
+def count_once(read: list[dict]) -> None:
+    """Drop the jobs that two of these tabs have: of the two the one that is done stays, else the earlier tab's. `read`: the
+    tabs of one system as read, each with "tab", "jobs" and `marks`."""
+    seen, stages, dropped = {}, set(), set()
+
+    def name(p: dict, j) -> str:
+        return j.stage.removesuffix(f" ({p['tab']})").casefold()  # `together` may have put the tab behind it
+    for p in read:
+        by_stage = {id(j): [(m, j.plan, name(p, j)) for m in p["marks"].get(j.row_no, ())] for j in p["jobs"]}
+        by_dates = {id(j): [(m, j.plan, j.actual) for m in p["marks"].get(j.row_no, ())] for j in p["jobs"]}
+        every = Counter(j.stage for j in p["jobs"])
+        same = Counter(j.stage for j in p["jobs"] if any(k in seen for k in by_dates[id(j)]))
+        for j in p["jobs"]:
+            renamed = name(p, j) not in stages and same[j.stage] >= STAGE * every[j.stage]  # the same stage under another name
+            other = next((seen[k] for k in by_stage[id(j)] + (by_dates[id(j)] if renamed else []) if k in seen), None)
+            if other:
+                dropped.add(id(other if j.actual and not other.actual else j))
+        for j in p["jobs"]:
+            for k in by_stage[id(j)] + by_dates[id(j)] if id(j) not in dropped else ():
+                if k not in seen or id(seen[k]) in dropped:
+                    seen[k] = j
+        stages |= {name(p, j) for j in p["jobs"]}
+    for p in read:
+        p["jobs"] = [j for j in p["jobs"] if id(j) not in dropped]
+
+
+def _by_company(p: dict, company: dict[str, list[tuple[int, int]]]) -> tuple[bool, str]:
     """_verdict for a sheet whose own score formulas say which tabs count (fms_feeder.company)."""
     tab = p["tab"]
     if tab not in company:
         why = by_name(tab)
-        return False, f"{why}: not counted" if why else "the company's own score does not count it", ""
+        return False, f"{why}: not counted" if why else "the company's own score does not count it"
     stages = p["layout"]["stages"]
     # A pair that begins or ends in a stage's own columns is a slip in the formula ("Actual, Status"): the headings are right.
     ours = {c for s in stages for c in (s["plan_col"], s["actual_col"])}
     unknown = [f"{fms_layout.column(a)}:{fms_layout.column(b)}" for a, b in company[tab] if not ours & {a, b}]
-    return True, "counted in the company's own score", \
-        (f"the company's own score counts a stage in columns {', '.join(unknown)} of the tab {tab}, which BSM AI does not find"
-         if unknown else "")
+    return True, "counted in the company's own score" + (f", also columns {', '.join(unknown)}, where BSM AI finds no stage" if unknown else "")
 
 
-def judge(parts: list[dict], company: dict[str, list[tuple[int, int]]] | None = None) -> list[dict]:
-    """The same parts, best tab first, each with "pick" (count it), "note" (why), "ask" (what a person must decide), and
-    the days its first and last job are planned for. `company`: the tabs that the company's own score counts, when its
-    formulas say so: then those count and no others."""
+def judge(parts: list[dict], company: dict[str, list[tuple[int, int]]] | None = None, *, today: date) -> list[dict]:
+    """The same parts, best tab first, each with "pick" (count it), "note" (why), "ask" (what a person must decide, hardly ever
+    anything), and the days its first and last job are planned for. `company`: the tabs that the company's own score counts, when
+    its formulas say so: then those count and no others."""
     picked: list[dict] = []
     company = company or {}
     said = any(p["tab"] in company for p in parts)
-    for i, p in enumerate(parts):
+    old = {} if said else _older(parts, today)
+    for p in parts:
+        ask = ""
         if said:
-            pick, note, ask = _by_company(p, company)
-        elif i:
-            pick, note, ask = _verdict(p, picked)
+            pick, note = _by_company(p, company)
+        elif p["tab"] in old:
+            pick, note = False, old[p["tab"]]
+        elif picked:
+            pick, note = _verdict(p, picked)
         else:
             alone = bool(SCORE_TAB.match(p["tab"]))
             pick, note = True, "the company's own score tab" if alone else ""
@@ -138,8 +181,9 @@ def judge(parts: list[dict], company: dict[str, list[tuple[int, int]]] | None = 
         if pick:
             picked.append(p)
     if lost := [t for t in company if all(p["tab"] != t for p in parts)]:
-        why = f"the company's own score counts the tab {', '.join(lost)}, but BSM AI finds no stages in it"
-        picked[0]["ask"] = "; ".join(x for x in (picked[0]["ask"], why) if x)
+        first = picked[0]
+        first["note"] = (f"{first['note']}; it also" if said else "the company's own score") + \
+            f" counts the tab {', '.join(lost)}, where BSM AI finds no stages"
     for p in parts:
         p.pop("marks", None)  # as big as the tab, and not needed any more
     return parts
