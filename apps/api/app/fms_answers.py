@@ -59,27 +59,30 @@ def _asked(s: dict, known: dict | None, saved: dict[str, dict], people: set[str]
     looked, extra = json.loads(known.get("cols") or "{}"), json.loads(known.get("extra") or "{}")
     methods = {p["tab"]: p for p in json.loads(known.get("sheet") or "[]")}
     cols, asked, doers = {t: x["columns"] for t, x in looked.items()}, [], []
+    at_stage: set[str] = set()
     for tab, layout in _parts(s):
         if tab in cols:
             asked += fq.questions(tab, layout, cols[tab], plans=(extra.get("plans") or {}).get(tab), method=methods.get(tab), rules=extra.get("rules"),
                                   seen=looked[tab]["work"])
             doers += looked[tab]["work"]["doers"]
+            at_stage |= fq.asked_at_stage(layout)
     told = {ds.normal_doer(v["of"]) for v in _values(saved).values() if "of" in v}  # asked here: stays in the list with its answer
     if asked:
-        asked += fq.person_questions(doers, people - told)
+        asked += fq.person_questions(doers, (people | at_stage) - told)
         asked.append(fq.last_question())
     for q in asked:
         mine, there = saved.get(q["key"]), cols.get(q["tab"], [])
         value = json.loads(mine["value"]) if mine else None
         q.update(value=value, answer=fq.say(q["kind"], value, there), guess_text=fq.say(q["kind"], q["guess"], there),
                  by=mine["answered_by"] if mine else "", at=mine["answered_at"] if mine else None)
+    fq.mark(asked)
     return asked, cols
 
 
 def _counts(asked: list[dict]) -> dict:
-    needed = [q for q in asked if not q["optional"]]
-    still = [q for q in needed if not q["answer"]]
-    return {"all": len(needed), "open": len(still), "doubts": sum(1 for q in still if q["why"])}
+    """open: a person has to answer; sure: BSM AI goes by what it understood; answered: people said so."""
+    answered, opened = sum(1 for q in asked if q["answer"] and not q["optional"]), sum(1 for q in asked if q["open"])
+    return {"open": opened, "answered": answered, "sure": sum(1 for q in asked if not q["optional"]) - answered - opened}
 
 
 def of_system(system_id: str) -> dict:
@@ -91,7 +94,7 @@ def of_system(system_id: str) -> dict:
 
 
 def overview(only: set[str] | None = None) -> dict:
-    """The connected systems with how many questions are open in each, the most doubtful first. `only`: departments, None = all."""
+    """The connected systems with how many questions are open in each, those with the most first. `only`: departments, None = all."""
     names = {d["id"]: d["name"] for d in departments.list_departments()}
     mine = [s for s in db.rows("SELECT * FROM dept_systems WHERE status=%s ORDER BY added_at", (departments.ROLL_OUT,))
             if only is None or s["department_id"] in only]
@@ -106,8 +109,8 @@ def overview(only: set[str] | None = None) -> dict:
         asked, _ = _asked(s, known.get(s["id"]), saved.get(s["id"], {}), people.get(s["department_id"], set()))
         if asked:
             out.append({"system_id": s["id"], "system": s["name"], "department": names[s["department_id"]], **_counts(asked)})
-    out.sort(key=lambda x: (-x["doubts"], -x["open"]))
-    return {"systems": out, "open": sum(x["open"] for x in out), "doubts": sum(x["doubts"] for x in out), "waiting": sum(1 for x in out if x["open"]),
+    out.sort(key=lambda x: -x["open"])
+    return {"systems": out, "open": sum(x["open"] for x in out), "waiting": sum(1 for x in out if x["open"]),
             "not_connected": sum(1 for s in mine if departments._state(s) == "setup_baaki")}
 
 
@@ -166,13 +169,14 @@ def checked(system_id: str, answers: list[dict]) -> list[dict]:
             value = fq.clean(q["kind"], a.get("value"), cols, q.get("choices"))
             if q["kind"] == fq.PERSON:
                 value["of"] = q["word"]
-                fms_doers.check_id(dept_id, value["name"], value["emp_id"])
+                if value["emp_id"]:
+                    fms_doers.check_id(dept_id, value["name"], value["emp_id"])
         except ValueError as e:
             raise ValueError(f"{q['stage'] or q.get('word') or 'The whole system'}, {fq.NAMES[q['topic']]}: {e}") from e
         out[q["key"]] = {**q, "new": value, "new_text": fq.say(q["kind"], value, cols)}
     ids: dict[str, str] = {}
     for q in out.values():
-        if q["kind"] == fq.PERSON and ids.setdefault(ds.normal_doer(q["new"]["name"]), q["new"]["emp_id"]).casefold() != q["new"]["emp_id"].casefold():
+        if q["kind"] == fq.PERSON and q["new"]["emp_id"] and ids.setdefault(ds.normal_doer(q["new"]["name"]), q["new"]["emp_id"]).casefold() != q["new"]["emp_id"].casefold():
             raise ValueError(f"{q['new']['name']} has two employee IDs here. If they are two people, write their names so that they differ.")
     values = {**{k: q["value"] for k, q in asked.items() if q["value"]}, **{k: q["new"] for k, q in out.items()}}
     for tab, layout in _parts(departments._system(system_id)):
@@ -191,7 +195,7 @@ def _save(system_id: str, answers: list[dict], by: str) -> tuple[dict, bool]:
                         (system_id, q["key"], q["tab"], q["stage"], q["topic"], json.dumps(q["new"]), by, time.time()))
     before = departments._system(system_id)
     for q in new:
-        if q["kind"] == fq.PERSON:
+        if q["kind"] == fq.PERSON and q["new"]["emp_id"]:
             fms_doers.save_id(before["department_id"], q["new"]["name"], q["new"]["emp_id"], by)
     looked = json.loads(_known([system_id])[system_id]["cols"] or "{}")
     after = settle(before, [{"tab": t, "fits": True, "columns": x["columns"]} for t, x in looked.items()])

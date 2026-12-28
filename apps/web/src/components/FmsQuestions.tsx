@@ -1,38 +1,52 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Plus, X } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { errText } from "@/components/DepartmentScore";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
 import { Waiting } from "@/components/Waiting";
 import { put } from "@/lib/api";
-import { columnLabel, draftOf, groups, halfFilled, openIn, toSave, type Asked, type Column, type Draft, type Group, type Question, type Rule } from "@/lib/fmsQuestions";
+import { columnLabel, draftOf, halfFilled, openIn, parts, toSave, type Asked, type Column, type Draft, type Group, type Question, type Rule } from "@/lib/fmsQuestions";
 import { useKept } from "@/lib/useKept";
 
 type Saved = Asked & { refresh: { ok: boolean; error?: string } | null };
 type Set = (change: Partial<Draft>) => void;
 
-/** What BSM AI asks about one connected sheet. Each stage is one box that starts with BSM AI's guesses: agree, or correct them. */
+/** What BSM AI asks about one connected sheet: only what the sheet leaves unclear. What it understood by itself is folded away, to correct. */
 export default function FmsQuestions({ systemId, edit, onSaved, onNext }: { systemId: string; edit: boolean; onSaved: () => void; onNext?: () => void }) {
   const { data, error, load } = useKept<Asked>(`/api/fms/systems/${systemId}/questions`);
   const [saved, setSaved] = useState<Saved | null>(null);
   const asked = saved ?? data;
+  const [shown, setShown] = useState(false);
+  const { needed, known, more } = parts(asked ?? { questions: [] });
+  const boxes = (list: Group[], start: boolean) => list.map((g) => (
+    <GroupBox key={g.id} group={g} start={start} columns={asked!.columns} edit={edit} systemId={systemId} onSaved={(s) => { setSaved(s); onSaved(); }} />
+  ));
 
   return (
     <Section title="Questions about this sheet"
-      note="BSM AI fills in what it understood. Agree or correct it: the score, the doers and the skill follow your answers. The Google Sheet is not changed.">
+      note="BSM AI asks only what the sheet leaves unclear. The score, the doers and the skill follow your answers. The Google Sheet is not changed.">
       {!asked ? <Waiting what="questions" error={error} retry={load} /> : !asked.ready ? <p className="text-[14px] text-ink-2">{asked.note}</p> : (
         <>
           <p role="status" className="mb-3 flex flex-wrap items-center gap-3 text-[14px]">
-            {asked.open ? <span><b>{asked.open} of {asked.all}</b> still open{asked.doubts > 0 && <span className="text-attn">, {asked.doubts} not clear from the sheet</span>}</span>
-              : <span className="inline-flex items-center gap-1.5 text-ok"><Check size={15} aria-hidden /> All {asked.all} questions are answered</span>}
+            {asked.open ? <span><b>{asked.open}</b> {asked.open === 1 ? "question needs" : "questions need"} your answer</span>
+              : <span className="inline-flex items-center gap-1.5 text-ok"><Check size={15} aria-hidden /> Nothing to answer</span>}
             {onNext && <button className={btnGhost} onClick={onNext}>Next system</button>}
           </p>
           {saved?.refresh && !saved.refresh.ok && <div className="mb-3"><ErrorNote text={`Your answers are saved, but the sheet could not be counted again: ${saved.refresh.error ?? ""}`} /></div>}
           <div className="space-y-3">
-            {groups(asked).map((g) => (
-              <GroupBox key={g.id} group={g} columns={asked.columns} edit={edit} systemId={systemId} onSaved={(s) => { setSaved(s); onSaved(); }} />
-            ))}
+            {boxes(needed, true)}
+            {known.length > 0 && (
+              <div>
+                <button aria-expanded={shown} className="flex w-full items-center gap-2 py-2 text-left text-[14px] font-medium text-accent" onClick={() => setShown(!shown)}>
+                  <ChevronDown size={15} aria-hidden className={`flex-none transition-transform motion-reduce:transition-none ${shown ? "" : "-rotate-90"}`} />
+                  What BSM AI goes by ({[asked.sure && `${asked.sure} understood by itself`, asked.answered && `${asked.answered} answered`].filter(Boolean).join(", ")})
+                </button>
+                {shown && <p className="mb-3 text-[13px] text-ink-3">Nothing to do here. Is something wrong? Open the stage, correct it and save.</p>}
+                {shown && <div className="space-y-3">{boxes(known, false)}</div>}
+              </div>
+            )}
+            {boxes(more, false)}
           </div>
         </>
       )}
@@ -40,16 +54,15 @@ export default function FmsQuestions({ systemId, edit, onSaved, onNext }: { syst
   );
 }
 
-function GroupBox({ group, columns, edit, systemId, onSaved }: {
-  group: Group; columns: Record<string, Column[]>; edit: boolean; systemId: string; onSaved: (s: Saved) => void;
+function GroupBox({ group, start, columns, edit, systemId, onSaved }: {
+  group: Group; start: boolean; columns: Record<string, Column[]>; edit: boolean; systemId: string; onSaved: (s: Saved) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { questions } = group;
   const open = openIn(questions);
-  const doubts = questions.some((q) => !q.answer && q.why);
-  const [shown, setShown] = useState(open > 0);
+  const [shown, setShown] = useState(start);
   const send = toSave(questions, drafts);
   const half = halfFilled(questions, drafts);
 
@@ -59,7 +72,7 @@ function GroupBox({ group, columns, edit, systemId, onSaved }: {
     try {
       const s = await put<Saved>(`/api/fms/systems/${systemId}/answers`, { answers: send });
       setDrafts({});
-      setShown(openIn(questions.filter((q) => !send.some((x) => x.key === q.key))) > 0);
+      setShown(start);
       onSaved(s);
     } catch (e) {
       setError(errText(e));
@@ -72,8 +85,8 @@ function GroupBox({ group, columns, edit, systemId, onSaved }: {
     <div className="rounded-xl border border-line bg-surface">
       <button aria-expanded={shown} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={() => setShown(!shown)}>
         <span className="min-w-0 text-[14.5px] font-semibold break-words">{group.title}{group.tab && <span className="font-normal text-ink-3"> · {group.tab}</span>}</span>
-        <span className={`flex-none text-[12.5px] ${open === 0 ? "text-ok" : doubts ? "text-attn" : "text-ink-3"}`}>
-          {open ? `${open} open` : questions.every((q) => q.optional && !q.answer) ? "Optional" : "Answered"}
+        <span className={`flex-none text-[12.5px] ${open ? "text-attn" : "text-ink-3"}`}>
+          {open ? `${open} open` : questions.every((q) => q.optional && !q.answer) ? "Optional" : questions.every((q) => q.answer) ? "Answered" : ""}
         </span>
       </button>
       {shown && (
@@ -101,7 +114,7 @@ function Ask({ q, columns, draft, set }: { q: Question; columns: Column[]; draft
   return (
     <div role="group" aria-label={q.ask}>
       <p className="text-[14px] font-medium break-words">{q.ask}</p>
-      {!q.answer && q.why && <p className="text-[13px] break-words text-attn">{q.why}</p>}
+      {q.open && <p className="text-[13px] break-words text-attn">{q.why}</p>}
       <div className="mt-1.5"><Field q={q} columns={columns} draft={draft} set={set} /></div>
       {q.answer && <p className="mt-1 text-[12.5px] text-ink-3">Answered{q.by && ` by ${q.by}`}</p>}
     </div>
@@ -131,7 +144,7 @@ function Field({ q, columns, draft, set }: { q: Question; columns: Column[]; dra
     return (
       <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <input aria-label={`Name of ${q.word}`} className={inputCls} value={draft.name} placeholder="Person's name" onChange={(e) => set({ name: e.target.value })} />
-        <input aria-label={`Employee ID of ${q.word}`} className={inputCls} value={draft.emp_id} placeholder="Employee ID" onChange={(e) => set({ emp_id: e.target.value })} />
+        <input aria-label={`Employee ID of ${q.word}`} className={inputCls} value={draft.emp_id} placeholder="Employee ID, if you know it" onChange={(e) => set({ emp_id: e.target.value })} />
       </div>
     );
   }

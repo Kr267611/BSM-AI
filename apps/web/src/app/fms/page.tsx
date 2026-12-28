@@ -140,6 +140,8 @@ function groupOf(status: string): Group {
   return "none";
 }
 
+/** Connected, but the sheet can't be read just now: its questions are still there to answer. */
+const CANT_READ = new Set<State>(["login_gaya", "sheet_nahi_khuli", "layout_badla"]);
 const filterCls = inputCls.replace("w-full", "w-auto");
 
 function SystemsTab() {
@@ -353,7 +355,7 @@ function SystemsTab() {
                             </button>
                           )}
                           {(openOf.get(s.id)?.open ?? 0) > 0 && (
-                            <button className={`whitespace-nowrap text-left text-[12.5px] hover:underline ${openOf.get(s.id)!.doubts ? "text-attn" : "text-accent"}`}
+                            <button className="whitespace-nowrap text-left text-[12.5px] text-attn hover:underline"
                               onClick={() => setOpen({ dept: d, system: s })}>
                               {openOf.get(s.id)!.open} {openOf.get(s.id)!.open === 1 ? "question" : "questions"}
                             </button>
@@ -618,7 +620,7 @@ function SystemDrawer({ dept, system, onClose, onChanged, onNext }: { dept: Dept
         {system.last_error && <div className="mt-3"><ErrorNote text={system.last_error} /></div>}
         {!system.in_sheet && <p className="mt-3 text-[13px] text-attn">This system is no longer in the company system list. It has not been removed here.</p>}
 
-        {system.state === "juda" && <div className="mt-6"><FmsQuestions systemId={system.id} edit={edit} onSaved={() => { setAnswers((n) => n + 1); onChanged(); }} onNext={onNext} /></div>}
+        {(system.state === "juda" || CANT_READ.has(system.state)) && <div className="mt-6"><FmsQuestions systemId={system.id} edit={edit} onSaved={() => { setAnswers((n) => n + 1); onChanged(); }} onNext={onNext} /></div>}
 
         <Section title="Setup" note={sheetBased ? "Which tabs, which stages, which doer. Once confirmed, the score and the skill are built." : sheetNote(system.format, system.links)}>
           {edit && sheetBased && !setting && system.state === "setup_baaki" && system.proposal && (

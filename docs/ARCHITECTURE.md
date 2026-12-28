@@ -398,10 +398,12 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   they press "Redraft from sheet". The chat lists these skills briefly and reads one before answering
   about that system.
 - **Questions about a sheet** (`fms_questions.py` pure, `fms_answers.py` saving, `components/FmsQuestions.tsx`, spec
-  `docs/superpowers/specs/2026-12-25-fms-questions-design.md`): once a system is connected, BSM AI asks what it is (FMS, checklist, task list),
-  whether all stages get their Actual date together at the end, and per stage which columns are Plan and Actual, who the doer is, which
-  condition brings another doer and what the Plan date is counted from; also which person (name, employee ID) each doer is, statuses the Rules
-  tab does not have, and stages without Actual. Each starts with BSM AI's own guess, and says why it doubts. Answers are in `dept_answers`.
+  `docs/superpowers/specs/2026-12-25-fms-questions-design.md`): for every connected system BSM AI has a guess of what it is (FMS, checklist,
+  task list), whether all stages get their Actual date together at the end, and per stage which columns are Plan and Actual, who the doer is,
+  which condition brings another doer and what the Plan date is counted from; also which person each doer is, statuses the Rules tab does not
+  have, and stages without Actual. **It asks only where it has a reason to doubt** (`why`, `fms_questions.mark`: "HOD" is a role, a stage names
+  two doers, a column has no heading). The rest it goes by as it is; the page shows it folded away under "What BSM AI goes by", to correct.
+  The employee ID is optional here and never asked for alone: its place is the Doers tab. Answers are in `dept_answers`.
   `fms_answers.settle` puts columns, doers, conditions (`doer_rules`) and persons (`people`) into the saved layout at every read, so they outlive
   a new setup and a newer reader; an answer about a column that is gone is dropped and asked again. All answers stand in the last section of the
   system's skill, also of an edited one. In the chat: `fms_questions` and `fms_answer` (FMS edit, always a card).

@@ -4,8 +4,9 @@ For every tab: which of the three it is, and whether its stages get their Actual
 For every stage: which column is its Plan and its Actual date, who does it, on which condition someone else does it, and what
 its Plan date is counted from. For the sheet: every status the Rules tab does not have, every stage without an Actual column. For every doer without an employee ID:
 which person that is; a doer is a person, never a role such as HOD.
-BSM AI's own reading of the sheet is the guess to agree with; "why" says what made it doubt. An answer about columns or doers
-changes the layout that the score is counted with (`apply`); every answer goes into the system's skill (`section`).
+BSM AI's own reading of the sheet is the guess; "why" says what made it doubt. Only a doubt needs a person (`mark`): the rest BSM AI goes by
+as it is, and shows it for correction. An answer about columns or doers changes the layout that the score is counted with (`apply`); every
+answer goes into the system's skill (`section`).
 """
 
 import hashlib
@@ -25,9 +26,10 @@ SECTION = "## Questions answered by people"
 SEVERAL = re.compile(r"\s(?:or|and|ya|aur)\s|[/&,+]", re.I)  # "Asha / Ramesh": who of them?
 ROLE = re.compile(r"\b(?:hod|pc|ea|md|ceo|owner|master|manager|head|incharge|in-charge|supervisor|team|dept|department|staff|store|accounts?|admin|"
                   r"accountant|operator|executive|coordinator|doer|office|party|vendor|all)\b", re.I)  # says what someone is, not who
+LETTER = re.compile(r"[^\W\d_]")
 FEW_ROWS = 5         # finished rows needed to tell whether the stages get their dates together
 TOGETHER, MIXED = 0.9, 0.2
-MAX_DOERS = 60       # asked per system, those with the most jobs first
+MAX_DOERS = 60       # listed per system, unclear names first, then those with the most jobs
 MAX_COLS = 400
 MAX_VALUES = 12    # a column with more different texts is not one to choose a doer by; three of them show what it holds
 MAX_STATUSES = 10  # asked per stage
@@ -149,15 +151,15 @@ def person_questions(doers: list[dict], known: set[str]) -> list[dict]:
         one = every.setdefault(ds.normal_doer(d["name"]), {**d, "jobs": 0, "open": 0})
         one.update(jobs=one["jobs"] + d["jobs"], open=one["open"] + d["open"])
     out = []
-    for k, d in sorted(every.items(), key=lambda x: -x[1]["jobs"]):
+    for k, d in sorted(every.items(), key=lambda x: (not (ROLE.search(x[1]["name"]) or SEVERAL.search(x[1]["name"])), -x[1]["jobs"])):
         if k in known:
             continue
         name = d["name"]
         role, several = bool(ROLE.search(name)), bool(SEVERAL.search(name))
         why = f"\"{name}\" names more than one." if several else f"\"{name}\" is a role, not a person." if role else ""
         jobs = f"{d['jobs']} {'job' if d['jobs'] == 1 else 'jobs'}, {d['open']} without an Actual date"
-        out.append({"key": key("", "", "person", k), "tab": "", "stage": "", "topic": "person", "word": name, "kind": PERSON, "optional": False, "guess": None,
-                    "name": "" if role or several else name, "ask": f"Who is \"{name}\"? ({jobs})", "why": why})
+        out.append({"key": key("", "", "person", k), "tab": "", "stage": "", "topic": "person", "word": name, "kind": PERSON, "optional": False,
+                    "guess": None if role or several else {"name": name, "emp_id": ""}, "name": "" if role or several else name, "ask": f"Who is \"{name}\"? ({jobs})", "why": why})
     return out[:MAX_DOERS]
 
 
@@ -179,6 +181,22 @@ def questions(tab: str, layout: dict, cols: list[dict], *, plans: list | None = 
                     "ask": "How can one see that this stage is done?", "why": "It has a Plan but no Actual column, so it is not scored.",
                     "optional": False})
     return out
+
+
+def asked_at_stage(layout: dict) -> set[str]:
+    """Doers (normal_doer) that are several names in the heading of a stage: "Who does it when?" clears them up there, so they are not
+    asked about once more as a person."""
+    return {ds.normal_doer(s["doer"]) for s in layout["stages"] if s["doer_col"] is None and SEVERAL.search(s["doer"]) and not s.get("doer_rules")}
+
+
+def mark(asked: list[dict]) -> None:
+    """Set "open" on the questions that need a person: the sheet leaves them unclear and nobody has answered. "show": what to put before
+    that person, which is those and, beside "who does it when", the stage's doer. BSM AI goes by its own guess in the others."""
+    for q in asked:
+        q["open"] = bool(q["why"]) and not q["answer"] and not q["optional"]
+    beside = {(q["tab"], q["stage"]) for q in asked if q["open"] and q["topic"] == "rule"}
+    for q in asked:
+        q["show"] = q["open"] or q["topic"] == "doer" and (q["tab"], q["stage"]) in beside
 
 
 def last_question() -> dict:
@@ -208,8 +226,8 @@ def clean(kind: str, value: dict, cols: list[dict], choices: list[dict] | None =
         return {"choice": value["choice"]}
     if kind == PERSON:
         name, emp_id = _line(value.get("name"), MAX_NAME), _line(value.get("emp_id"), 30)
-        if not name or not emp_id:
-            raise ValueError("Give the person's name and employee ID")
+        if not LETTER.search(ROLE.sub("", name)):
+            raise ValueError("Give the person's own name, not a role such as HOD")
         return {"name": name, "emp_id": emp_id}
     if kind == COLUMN or kind == DOER and value.get("col") is not None:
         c = column(value.get("col"))
@@ -245,7 +263,7 @@ def say(kind: str, value: dict | None, cols: list[dict]) -> str:
     if kind == CHOICE:
         return next(c[value["choice"]] for c in CHOICES.values() if value["choice"] in c)
     if kind == PERSON:
-        return f"{value['name']} (employee ID {value['emp_id']})"
+        return f"{value['name']} (employee ID {value['emp_id']})" if value["emp_id"] else value["name"]
     if kind == RULE:
         return "; ".join(f"{r['doer']} when {_name(r['col'], cols)} is \"{r['is']}\"" for r in value["rules"]) or "No, always the same"
     if value.get("col") is not None:
