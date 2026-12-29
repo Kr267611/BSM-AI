@@ -201,7 +201,7 @@ async def run_case(case: dict, model: str = "auto") -> dict:
         trace.crash(e)
     finally:
         mydrive.FAKE.reset(token)
-        orchestrator.HISTORY.pop(conv, None)
+        orchestrator.forget(conv)
     row = trace.finish()
     run = {"status": trace.status, "error": trace.error, "answer": trace.answer, "tools": trace.tools,
            "outputs": trace._outputs, "approvals": approvals}

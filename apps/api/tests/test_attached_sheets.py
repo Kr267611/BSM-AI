@@ -191,12 +191,11 @@ def test_picker_endpoint(client, monkeypatch):
 def test_agent_is_told_about_attached_sheets(monkeypatch):
     from tests.test_fallback import A, Fake, _ret, reply
     from app import router, tools
-    from app.llm.base import CHANGING
     seen = {}
 
     class Spy(Fake):
         async def complete(self, model, system, messages, tools_, effort="medium"):
-            seen["system"] = system
+            seen.update(system=system, question=dict(messages[-1]))
             return reply("ok")
 
     async def classify(text, conv_id, chosen=False):
@@ -219,5 +218,6 @@ def test_agent_is_told_about_attached_sheets(monkeypatch):
         return [ev async for ev in orchestrator.run("sheets-test", "total batao", sheets=[{"id": ID1, "name": "Sales"}])]
     events = asyncio.run(go())
     orchestrator.HISTORY.pop("sheets-test", None)
-    assert seen["system"] == "system" + CHANGING + "ATTACHED Sales"  # after the part Claude caches
+    assert seen["system"] == "system"  # the instructions stay the same, so Claude's cache of them holds
+    assert seen["question"]["note"] == "ATTACHED Sales" and seen["question"]["content"] == "total batao"
     assert events[0]["type"] == "route" and events[0]["intent"] == "data"  # a question with a sheet is about data

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, inr } from "@/lib/api";
+import { cacheNote, type Month, partRows, personName } from "@/lib/usage";
 import { ErrorNote, Page, Section } from "@/components/Page";
 
 type Usage = {
@@ -14,6 +15,7 @@ type Usage = {
   by_model: { model: string; label: string; provider: string; calls: number; cost_inr: number; input_tokens: number; output_tokens: number }[];
   by_purpose: { purpose: string; calls: number; cost_inr: number }[];
   days: { day: string; cost_inr: number; calls: number }[];
+  month?: Month; // missing while an older server still answers
 };
 
 export default function UsagePage() {
@@ -48,6 +50,30 @@ export default function UsagePage() {
           <Section title="Daily cost (30 days)">
             <DailyBars days={u.days} />
           </Section>
+
+          {u.month && u.month.parts.length > 0 && (
+            <Section
+              title="What this month's money went to"
+              note={`${cacheNote(u.month.from_cache_pct)} A new chat for each new topic keeps questions cheap, because every step sends the whole chat again.`.trim()}
+            >
+              <CostBars head="Paid for" rows={partRows(u.month.parts)} />
+            </Section>
+          )}
+
+          {u.month?.people && u.month.people.length > 0 && (
+            <Section title="Cost by person this month" note="Only admins see this list.">
+              <CostBars
+                head="Person"
+                endHead="Questions"
+                rows={u.month.people.map((p) => ({
+                  key: p.person || "none",
+                  label: personName(p.person),
+                  cost_inr: p.cost_inr,
+                  end: p.person ? p.questions.toLocaleString("en-IN") : "",
+                }))}
+              />
+            </Section>
+          )}
 
           <Section title="Cost by model" note="Includes both router and agent calls.">
             {u.by_model.length === 0 ? (
@@ -160,6 +186,43 @@ function ModelBars({ rows }: { rows: Usage["by_model"] }) {
               <td className="px-4 py-3 text-right text-ink-2">
                 {(r.input_tokens ?? 0).toLocaleString("en-IN")} / {(r.output_tokens ?? 0).toLocaleString("en-IN")}
               </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** One bar per row, all in one hue: only the length means something. */
+function CostBars({ head, endHead, rows }: { head: string; endHead?: string; rows: { key: string; label: string; hint?: string; cost_inr: number; end?: string }[] }) {
+  const max = Math.max(...rows.map((r) => r.cost_inr), 0.0001);
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+      <table className="w-full text-[14px]">
+        <thead>
+          <tr className="border-b border-line text-left text-[13px] text-ink-2">
+            <th className="px-4 py-2.5 font-semibold">{head}</th>
+            <th className="w-[45%] px-4 py-2.5 font-semibold">Cost</th>
+            {endHead && <th className="px-4 py-2.5 text-right font-semibold">{endHead}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-b border-line last:border-0">
+              <td className="px-4 py-3">
+                <span className="font-medium break-words">{r.label}</span>
+                {r.hint && <span className="mt-0.5 block text-[12.5px] text-ink-3">{r.hint}</span>}
+              </td>
+              <td className="px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <div className="h-2.5 min-w-10 flex-1 rounded-full bg-paper">
+                    <div className="h-2.5 rounded-r-[4px] rounded-l-full bg-accent" style={{ width: `${Math.max((r.cost_inr / max) * 100, r.cost_inr ? 2 : 0)}%` }} />
+                  </div>
+                  <span className="w-20 text-right">{inr(r.cost_inr)}</span>
+                </div>
+              </td>
+              {endHead && <td className="px-4 py-3 text-right">{r.end}</td>}
             </tr>
           ))}
         </tbody>

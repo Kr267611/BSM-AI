@@ -3,7 +3,8 @@
 Conversation history is kept in one neutral shape so the agent can switch
 models mid-conversation:
 
-  {"role": "user", "content": "...", "files": [{"name", "way", "claude_id", "expires_at"}]}   (files only if there are any)
+  {"role": "user", "content": "...", "files": [{"name", "way", "claude_id", "expires_at"}], "note": "...",
+   "effort": "medium", "slow": True}   (all but the first two only if there are any; see asked() and the Claude provider)
   {"role": "assistant", "text": "...", "tool_calls": [ToolCall...], "raw": {"provider": ..., "content": ...}}
   {"role": "tool", "results": [{"id": ..., "name": ..., "content": "...", "is_error": False}]}
 
@@ -18,9 +19,15 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 
-# In the system text: what comes after this can differ with each question (the page open in Chrome, attached sheets).
-# Claude caches the part before it, so a new chat pays for that part only once in a while; other models just read on.
-CHANGING = "\n\n[About this question]\n"
+# In the system text: what comes before this is the same for everyone with the same access, so Claude's cache of it serves
+# all their chats; what comes after is about one person and today. Other models just read on. Nothing in the system text
+# may differ between two questions of a chat (sync times, the open tab): Claude would read the whole chat again at full
+# price. Such things go with the question, as its "note".
+PERSONAL = "\n\n[About this person and today]\n"
+
+NOTE_START = "[Note from the BSM AI app, not typed by the person. It replaces earlier notes like this one.]"
+NOTE_NOTHING = "Google Sheets and the Chrome tab named in earlier notes are no longer attached or open."
+NOTE_END = "[The person's question. Answer in the language of these words, not of the note.]"
 
 
 @dataclass
@@ -51,12 +58,20 @@ def content_text(content) -> str:
     return "\n".join(parts)
 
 
+def asked(m: dict, words: str | None = None) -> str:
+    """A question's words, after the app's note about attached sheets and the open tab when it has one."""
+    words = m["content"] if words is None else words
+    if m.get("note") is None:
+        return words
+    return f"{NOTE_START}\n{m['note'] or NOTE_NOTHING}\n{NOTE_END}\n{words}"
+
+
 def user_text(m: dict) -> str:
     """A question as plain text, for models that can't open the files added to it (every model except Claude)."""
     names = ", ".join(f["name"] for f in m.get("files") or [])
     if not names:
-        return m["content"]
-    return (f"{m['content']}\n\n[The person attached: {names}. You can't see attached files; only Claude models can. "
+        return asked(m)
+    return (f"{asked(m)}\n\n[The person attached: {names}. You can't see attached files; only Claude models can. "
             "If the question needs them, say so and suggest choosing a Claude model.]").strip()
 
 
@@ -66,6 +81,7 @@ class Usage:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cache_write_1h_tokens: int = 0  # the part of cache_write_tokens kept for an hour, which costs more
     web_searches: int = 0  # Claude's web search tool, billed per search
 
 

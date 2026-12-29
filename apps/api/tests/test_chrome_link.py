@@ -406,10 +406,11 @@ def test_model_hears_about_the_panel_tab(agent):
     claude = Fake([reply("Theek hai.")])
     agent["providers"] = {"anthropic": claude}
     run(agent, tab=TAB)
-    assert "seller.indiamart.com/leads" in claude.seen[0]["system"]
+    assert "seller.indiamart.com/leads" in claude.seen[0]["messages"][-1]["note"]
     claude = Fake([reply("Theek hai.")])
     agent["providers"] = {"anthropic": claude}
     run(agent)
+    assert claude.seen[0]["messages"][-1]["note"] == ""  # asked without the panel: the page is no longer open
     assert "seller.indiamart.com" not in claude.seen[0]["system"]
 
 
@@ -505,11 +506,11 @@ def test_panel_without_chrome_tools_tells_the_model_why(agent, monkeypatch):
     claude = Fake([reply("Chrome control is off.")])
     agent["providers"] = {"anthropic": claude}
     run(agent, tab=TAB)
-    assert chrome_link.OFF_SWITCH in claude.seen[0]["system"]
+    assert chrome_link.OFF_SWITCH in claude.seen[0]["messages"][-1]["note"]
     claude = Fake([reply("ok")])
     agent["providers"] = {"anthropic": claude}
     run(agent)  # not from the side panel: nothing about Chrome
-    assert chrome_link.OFF_SWITCH not in claude.seen[0]["system"]
+    assert claude.seen[0]["messages"][-1]["note"] == ""
 
 
 def test_other_model_hears_chrome_needs_claude(agent, monkeypatch):

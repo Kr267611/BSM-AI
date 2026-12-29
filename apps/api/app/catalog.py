@@ -170,7 +170,8 @@ def tier_candidates(tier: str) -> list[str]:
 
 
 def cost_inr(model: dict, input_tokens: int, output_tokens: int, cache_read: int = 0, cache_write: int = 0,
-             web_searches: int = 0) -> float:
+             web_searches: int = 0, cache_write_1h: int = 0) -> float:
+    """cache_write: everything written to the cache; cache_write_1h: the part of it that is kept for an hour."""
     from .config import USD_INR, WEB_SEARCH_USD
 
     cr = model.get("cache_read_usd")
@@ -179,6 +180,7 @@ def cost_inr(model: dict, input_tokens: int, output_tokens: int, cache_read: int
         input_tokens * model["input_usd"]
         + output_tokens * model["output_usd"]
         + cache_read * cr
-        + cache_write * model["input_usd"] * 1.25
+        + (cache_write - cache_write_1h) * model["input_usd"] * 1.25
+        + cache_write_1h * model["input_usd"] * 2
     ) / 1_000_000 + web_searches * WEB_SEARCH_USD
     return round(usd * USD_INR, 4)

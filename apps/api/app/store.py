@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS usage (id BIGSERIAL PRIMARY KEY, ts DOUBLE PRECISION,
     provider TEXT, purpose TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
     cost_inr DOUBLE PRECISION);
 ALTER TABLE usage ADD COLUMN IF NOT EXISTS cache_write_tokens INTEGER DEFAULT 0;
+ALTER TABLE usage ADD COLUMN IF NOT EXISTS cache_write_1h_tokens INTEGER DEFAULT 0;
 CREATE INDEX IF NOT EXISTS usage_ts_idx ON usage (ts);
 CREATE TABLE IF NOT EXISTS memory (id TEXT PRIMARY KEY, text TEXT, created_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS verified_queries (id TEXT PRIMARY KEY, question TEXT, sql TEXT, created_at DOUBLE PRECISION);
@@ -401,15 +402,18 @@ def add_message(conv_id: str, role: str, content: str, meta: dict | None = None)
 def record_usage(conv_id: str | None, model: str, provider: str, purpose: str, u, cost: float) -> None:
     execute(
         "INSERT INTO usage(ts, conversation_id, model, provider, purpose, input_tokens, output_tokens, cache_read_tokens,"
-        " cache_write_tokens, cost_inr) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        " cache_write_tokens, cache_write_1h_tokens, cost_inr) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
         (time.time(), conv_id, model, provider, purpose, u.input_tokens, u.output_tokens, u.cache_read_tokens,
-         u.cache_write_tokens, cost),
+         u.cache_write_tokens, u.cache_write_1h_tokens, cost),
     )
 
 
+def month_start() -> float:
+    return time.mktime(time.localtime()[:2] + (1, 0, 0, 0, 0, 0, -1))
+
+
 def month_spend_inr() -> float:
-    start = time.mktime(time.localtime()[:2] + (1, 0, 0, 0, 0, 0, -1))
-    r = rows("SELECT COALESCE(SUM(cost_inr),0) AS s FROM usage WHERE ts >= %s", (start,))
+    r = rows("SELECT COALESCE(SUM(cost_inr),0) AS s FROM usage WHERE ts >= %s", (month_start(),))
     return float(r[0]["s"])
 
 

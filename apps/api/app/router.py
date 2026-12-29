@@ -70,7 +70,8 @@ async def classify(text: str, conv_id: str | None, chosen: bool = False) -> dict
             ),
             timeout=ROUTER_TIMEOUT,
         )
-        cost = catalog.cost_inr(model, res.usage.input_tokens, res.usage.output_tokens, res.usage.cache_read_tokens)
+        cost = catalog.cost_inr(model, res.usage.input_tokens, res.usage.output_tokens, res.usage.cache_read_tokens,
+                                res.usage.cache_write_tokens, cache_write_1h=res.usage.cache_write_1h_tokens)
         store.record_usage(conv_id, model["id"], model["provider"], "router", res.usage, cost)
         match = re.search(r"\{.*\}", res.text, re.S)
         data = json.loads(match.group(0)) if match else {}

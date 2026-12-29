@@ -8,10 +8,11 @@ import pytest
 
 from app import config
 from app.llm import on_demand
-from app.llm.base import CHANGING, ToolSpec
+from app.llm.base import PERSONAL, ToolSpec
 from tests.test_claude_tools import provider, reply
 
 CACHE = {"type": "ephemeral"}
+HOUR = {"type": "ephemeral", "ttl": "1h"}
 SEARCH = {"type": "tool_search_tool_regex_20251119", "name": "tool_search_tool_regex"}
 OK = [{"type": "text", "text": "ok"}]
 
@@ -42,26 +43,19 @@ def send(system="rules", messages=None, tools=(), content=OK):
 
 def test_instructions_are_cached_for_every_chat():
     call, _ = send()
-    assert call["system"] == [{"type": "text", "text": "rules", "cache_control": CACHE}]
+    assert call["system"] == [{"type": "text", "text": "rules", "cache_control": HOUR}]
     assert call["cache_control"] == CACHE  # and the chat itself, as before
 
 
-def test_what_changes_with_the_question_comes_after_the_cached_part(monkeypatch):
+def test_what_is_about_one_person_comes_after_the_cached_part(monkeypatch):
     monkeypatch.setattr(config, "CLAUDE_WEB_SEARCH", True)
-    one, _ = send("rules" + CHANGING + "Open tab: orders")
-    two, _ = send("rules" + CHANGING + "Open tab: stock")
+    one, _ = send("rules" + PERSONAL + "User: Asha")
+    two, _ = send("rules" + PERSONAL + "User: Ravi")
     marked = [i for i, b in enumerate(one["system"]) if "cache_control" in b]
     assert len(marked) == 1
     cut = marked[0] + 1
     assert one["system"][:cut] == two["system"][:cut]
-    assert [b["text"] for b in one["system"][cut:]] == ["Open tab: orders"]
-
-
-def test_side_panel_tab_and_attached_sheets_are_marked_as_changing():
-    from app import orchestrator
-    text = orchestrator.with_changing("rules", "\nSheets: A", "\n\nTab: B")
-    assert text.partition(CHANGING) == ("rules", CHANGING, "Sheets: A\n\nTab: B")
-    assert orchestrator.with_changing("rules", "", "") == "rules"
+    assert [b["text"] for b in one["system"][cut:]] == ["User: Asha"]
 
 
 # ---- tools on demand ----------------------------------------------------------------------------------

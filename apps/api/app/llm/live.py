@@ -4,9 +4,12 @@ The call gets `on_text(piece)`: words to show, or "" as a sign of life (the mode
 
 import asyncio
 import time
+from contextvars import ContextVar
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 EVERY = 0.06  # seconds between two pieces: smooth to read, and the page does not redraw for every word
+# Called with (model, usage) for a live answer that ended early (Stop, too slow, broke off): it is billed all the same.
+LOST: ContextVar[Callable[[str, Any], None] | None] = ContextVar("lost_answer", default=None)
 
 
 async def pieces(ask: Callable[[Callable[[str], None]], Awaitable[Any]], idle: float,

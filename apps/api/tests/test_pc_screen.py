@@ -290,7 +290,7 @@ def test_claude_reply_keeps_toolset_name():
     data = {"content": [{"type": "tool_use", "id": "c1", "name": "left_click", "toolset_name": "computer",
                          "input": {"coordinate": [1, 2]}}], "stop_reason": "tool_use", "model": "claude-x"}
     totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
-              "cache_creation_input_tokens": 0, "web_search_requests": 0}
+              "cache_creation_input_tokens": 0, "web_search_requests": 0, "ephemeral_1h_input_tokens": 0}
     res = asyncio.run(anthropic_provider.AnthropicProvider.__new__(anthropic_provider.AnthropicProvider)
                       ._result("claude-x", data, totals, None))
     assert res.tool_calls[0].toolset == "computer"

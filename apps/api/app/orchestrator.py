@@ -23,13 +23,19 @@ from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SEC
                      SCREEN_MODEL)
 from .errors import ToolInputError
 from .llm import live
-from .llm.base import CHANGING, LLMError
+from .llm.base import PERSONAL, LLMError
 from .llm.registry import get_provider
 
 log = logging.getLogger(__name__)
 
 # Neutral conversation history per chat (in memory; LangGraph checkpoints replace this later).
 HISTORY: dict[str, list[dict]] = {}
+# The last model call of each chat: (when, tokens read). Says whether Claude's cache of the chat can still be there.
+LAST_CALL: dict[str, tuple[float, int]] = {}
+CACHE_SHORT, CACHE_LONG = 5 * 60, 60 * 60  # how long Claude keeps a chat (seconds)
+LONG_CHAT = 100_000  # tokens: from here a chat is shortened at its next question even while the cache is there
+OLD_RESULT = 1500  # characters that stay of a tool result two or more questions ago
+SHORTENED = "\n[... the rest was left out to save cost: run the tool again if you need it]"
 # Approvals waiting for a human: id -> Future resolved by POST /api/approvals/{id}
 PENDING: dict[str, tuple[asyncio.Future, str]] = {}  # approval id -> (decision, whose question it is)
 APPROVAL_TIMEOUT = 15 * 60
@@ -115,20 +121,53 @@ Business rules:
 - Overdue party: due_date ke 90+ din baad bhi outstanding.
 
 {_data_section()}
-{_own_drive_section(own_drive)}{_skills_section(bot)}{_bot_section(bot)}{_user_section(user_name)}
+{_own_drive_section(own_drive)}{_skills_section(bot)}{_bot_section(bot)}
 Company ki yaad rakhi baatein (sab ke liye):
 {memory}
-{personal_memory.prompt_section(user_email)}
-Verified queries (pehle inse milta-julta dekho):
-{verified}
 
+Verified queries (pehle inse milta-julta dekho):
+{verified}{PERSONAL}{_user_section(user_name)}{personal_memory.prompt_section(user_email)}
 Aaj ki date: {date.today().isoformat()}"""
 
 
-def with_changing(stable: str, *parts: str) -> str:
-    """The instructions, then what can differ with each question (CHANGING), so Claude's cache of the first part holds."""
-    changing = "".join(parts).strip()
-    return stable + CHANGING + changing if changing else stable
+def forget(conv_id: str) -> None:
+    """A deleted chat leaves the server's memory."""
+    HISTORY.pop(conv_id, None)
+    LAST_CALL.pop(conv_id, None)
+
+
+def _note_usage(conv_id: str, model: dict, u) -> float:
+    """Writes one model call to the usage table; returns its ₹."""
+    cost = catalog.cost_inr(model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
+                            u.web_searches, u.cache_write_1h_tokens)
+    store.record_usage(conv_id, model["id"], model["provider"], "agent", u, cost)
+    return cost
+
+
+def _new_note(history: list[dict], *parts: str) -> dict:
+    """{"note": ...} when the attached sheets or the open Chrome tab are not what this chat was last told, else {}."""
+    now = "\n\n".join(p.strip() for p in parts if p.strip())
+    told = next((m["note"] for m in reversed(history) if m.get("note") is not None), "")
+    return {} if now == told else {"note": now}
+
+
+def _shorten(history: list[dict]) -> None:
+    """Takes the weight out of a chat's earlier questions: their screenshots, and the long tool results of all but the
+    latest one (the next question may be about those). Every later step sends the whole chat along. The questions and
+    answers stay. Only for a moment when Claude reads the chat anew anyway, or when that pays off (see _run)."""
+    latest = max((i for i, m in enumerate(history) if m["role"] == "user"), default=0)
+    for i, m in enumerate(history):
+        if m["role"] != "tool":
+            continue
+        results = []
+        for r in m["results"]:
+            c = r["content"]
+            if isinstance(c, list):
+                c = [{"type": "text", "text": "[screenshot left out]"} if b.get("type") == "image" else b for b in c]
+            elif i < latest and len(c) > OLD_RESULT + len(SHORTENED):
+                c = c[:OLD_RESULT] + SHORTENED
+            results.append({**r, "content": c})
+        history[i] = {**m, "results": results}
 
 
 def clean_name(name: str | None) -> str:
@@ -305,6 +344,7 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     # any site that is not blocked, without the start card.
     chrome = chrome_link.new_session(tab, auto=auto)
     chrome_link.SESSION.set(chrome)
+    live.LOST.set(lambda lost, u: _note_usage(conv_id, catalog.find(lost) or model, u))
     started = time.monotonic()
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0
     models_used: list[str] = []
@@ -344,8 +384,13 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
 
     if history and history[-1].get("tool_calls"):
         history.pop()  # stopped while a tool ran: no model accepts tool calls without their results
-    history.append({"role": "user", "content": user_text + VOICE_NOTE if voice else user_text,
-                    **({"files": files} if files else {})})
+    asked_at, size = LAST_CALL.get(conv_id, (time.time(), 0))
+    away = time.time() - asked_at
+    if away > (CACHE_LONG if any(m.get("slow") for m in history) else CACHE_SHORT) or size > LONG_CHAT:
+        _shorten(history)
+    # A chat with breaks of some minutes is worth keeping for an hour; quick ones are cheaper with 5 minutes.
+    slow = {"slow": True} if history and CACHE_SHORT < away <= CACHE_LONG else {}
+    effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     active_tools = tools.enabled_tools(bot.get("plugins"), user_email)
     by_name = {t.spec.name: t for t in active_tools}
     base_system = system_prompt(bot, user_name, any(t.spec.name.startswith("mydrive_") for t in active_tools), user_email)
@@ -355,9 +400,9 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     elif chrome["tab"]:  # asked from the side panel, but no Chrome tools: the model says why instead of a bare "can't"
         why = await asyncio.to_thread(chrome_link.why_off, user_email, access.CURRENT.get(), bot.get("plugins"))
         tab_part = chrome_link.off_prompt(why)
-    base_system = with_changing(base_system, sheet_part, tab_part)
+    history.append({"role": "user", "content": user_text + VOICE_NOTE if voice else user_text, "effort": effort,
+                    **({"files": files} if files else {}), **_new_note(history, sheet_part, tab_part), **slow})
     claude_plugins = {t.plugin for t in active_tools if t.claude_only}  # hidden from other models
-    effort = "high" if route["complex"] else "low" if route["intent"] == "chat" else "medium"
     final_text = ""
     tried = {model["id"]}
     failed: list[str] = []  # "Model: why" for every model that did not answer
@@ -460,9 +505,8 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
             continue
 
         served = catalog.find(res.served_model) or model
-        cost = catalog.cost_inr(served, res.usage.input_tokens, res.usage.output_tokens,
-                                res.usage.cache_read_tokens, res.usage.cache_write_tokens, res.usage.web_searches)
-        store.record_usage(conv_id, served["id"], served["provider"], "agent", res.usage, cost)
+        cost = _note_usage(conv_id, served, res.usage)
+        LAST_CALL[conv_id] = (time.time(), res.usage.input_tokens + res.usage.cache_read_tokens + res.usage.cache_write_tokens)
         total_cost += cost
         total_in += res.usage.input_tokens + res.usage.cache_read_tokens
         total_out += res.usage.output_tokens

@@ -383,3 +383,50 @@ def test_stop_while_a_tool_runs_leaves_a_chat_every_model_accepts(agent, monkeyp
     run()
     assert [m["role"] for m in agent["pa"].messages[-1]][-1] == "user"
     assert not any(m.get("tool_calls") for m in agent["pa"].messages[-1])
+
+
+# ---- an answer that ends early is paid for too --------------------------------------------------------------------
+
+@pytest.fixture
+def lost():
+    from app.llm import live
+    got = []
+    token = live.LOST.set(lambda model, u: got.append((model, u.input_tokens, u.cache_read_tokens, u.cache_write_tokens, u.output_tokens)))
+    yield got
+    live.LOST.reset(token)
+
+
+def test_a_broken_off_answer_tells_what_it_cost(lost):
+    with pytest.raises(LLMError):
+        ask_live(claude([START, *block(0, {"type": "text", "text": ""}, *words("x" * 400))[:2]]))
+    assert lost == [("claude-opus-5-6", 12, 900, 3, 100)]  # words so far: about 4 characters a token
+
+
+def test_a_stopped_answer_tells_what_it_cost(lost):
+    p = claude([START, *block(0, {"type": "text", "text": ""}, *words("x" * 40)), *end()])
+
+    def stop(_):
+        raise asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(p.complete("claude-opus-5-6", "system", [{"role": "user", "content": "hello"}], [], on_text=stop))
+    assert len(lost) == 1 and lost[0][:4] == ("claude-opus-5-6", 12, 900, 3)
+
+
+def test_a_finished_answer_is_not_counted_twice(lost):
+    ask_live(claude([START, *block(0, {"type": "text", "text": ""}, *words("ok")), *end()]))
+    assert lost == []
+
+
+def test_the_agent_writes_a_lost_answer_down(agent, monkeypatch):
+    from app import catalog
+    from app.llm import live
+    noted = []
+    monkeypatch.setattr(store, "record_usage", lambda conv, model, provider, purpose, u, cost: noted.append((conv, model, purpose, cost)))
+
+    class Breaks(Live):
+        async def complete(self, *a, **k):
+            live.LOST.get()("claude-opus-5-6", Usage(input_tokens=1000, output_tokens=100))
+            raise LLMError("broke off")
+    agent["pa"], agent["pb"] = Breaks(), Live(["B", reply("B", model="model-b")])
+    run()
+    assert noted[0] == ("live-test", "claude-opus-5-6", "agent", catalog.cost_inr(catalog.find("claude-opus-5-6"), 1000, 100))

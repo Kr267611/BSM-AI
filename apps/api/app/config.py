@@ -44,6 +44,9 @@ CLAUDE_CODE_EXEC = os.getenv("CLAUDE_CODE_EXEC", "1").strip() != "0"
 CLAUDE_WEB_SEARCH = os.getenv("CLAUDE_WEB_SEARCH", "1").strip() != "0"
 # Rarely used tools (Chrome, phone, PC, Drive changes) are loaded only when Claude searches for them. "0" = send them all.
 CLAUDE_TOOL_SEARCH = os.getenv("CLAUDE_TOOL_SEARCH", "1").strip() != "0"
+# Claude keeps the instructions, and chats with breaks, for an hour instead of 5 minutes: writing that costs 2x the input
+# price instead of 1.25x, reading it 5% either way. "0" = always 5 minutes.
+CLAUDE_LONG_CACHE = os.getenv("CLAUDE_LONG_CACHE", "1").strip() != "0"
 WEB_SEARCH_USD = _f("WEB_SEARCH_USD", 0.01)  # per search
 SQL_ROW_LIMIT = 500
 ROWS_TO_MODEL = 40  # rows of a result the model sees; the UI gets the full preview

@@ -648,7 +648,7 @@ def delete_conversation(conv_id: str, request: Request, background: BackgroundTa
     store.execute("DELETE FROM messages WHERE conversation_id=%s", (conv_id,))
     store.execute("DELETE FROM conversations WHERE id=%s", (conv_id,))
     attached_sheets.forget(conv_id)
-    orchestrator.HISTORY.pop(conv_id, None)
+    orchestrator.forget(conv_id)
     return {"ok": True}
 
 
@@ -767,8 +767,43 @@ def set_routing(body: RoutingIn):
 
 # ---- usage & budget -------------------------------------------------------
 
+def _month_usage(everyone: bool) -> dict:
+    """What this month's ₹ were paid for, how much Claude read from its cache, and who spent it (with `everyone`)."""
+    since = store.month_start()
+    parts = {k: 0.0 for k in ("answers", "writing", "reading", "plain", "other")}
+    read = whole = 0
+    for r in store.rows(
+            "SELECT model, provider, purpose, SUM(cost_inr) AS cost, SUM(input_tokens) AS plain, SUM(output_tokens) AS answers, "
+            "SUM(COALESCE(cache_read_tokens,0)) AS reading, SUM(COALESCE(cache_write_tokens,0)) AS writing, "
+            "SUM(COALESCE(cache_write_1h_tokens,0)) AS writing_1h FROM usage WHERE ts >= %s GROUP BY model, provider, purpose", (since,)):
+        n = {k: int(r[k] or 0) for k in ("plain", "answers", "reading", "writing", "writing_1h")}
+        m = catalog.find(r["model"])
+        costs = {"plain": catalog.cost_inr(m, n["plain"], 0), "answers": catalog.cost_inr(m, 0, n["answers"]),
+                 "reading": catalog.cost_inr(m, 0, 0, n["reading"]),
+                 "writing": catalog.cost_inr(m, 0, 0, 0, n["writing"], 0, n["writing_1h"])} if m else {}
+        for k, v in costs.items():
+            parts[k] += v
+        parts["other"] += max(0.0, (r["cost"] or 0) - sum(costs.values()))  # web searches, and models no longer in the list
+        if r["provider"] == "anthropic" and r["purpose"] == "agent":
+            read += n["reading"]
+            whole += n["plain"] + n["reading"] + n["writing"]
+    people = None
+    if everyone:
+        asked = {r["person"]: r["n"] for r in store.rows(
+            "SELECT c.user_email AS person, COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+            "WHERE m.role = 'user' AND m.created_at >= %s GROUP BY c.user_email", (since,))}
+        # "" = chats with the setup password, deleted chats, and work in the background
+        people = [{"person": r["person"], "questions": asked.get(r["person"], 0), "cost_inr": round(r["cost"] or 0, 2)}
+                  for r in store.rows(
+                      "SELECT COALESCE(c.user_email, '') AS person, SUM(u.cost_inr) AS cost FROM usage u "
+                      "LEFT JOIN conversations c ON c.id = u.conversation_id WHERE u.ts >= %s GROUP BY 1 "
+                      "ORDER BY 2 DESC, 1 DESC", (since,))]
+    return {"parts": [{"key": k, "cost_inr": round(v, 2)} for k, v in parts.items() if round(v, 2) > 0],
+            "from_cache_pct": round(100 * read / whole) if whole else None, "people": people}
+
+
 @app.get("/api/usage")
-def usage():
+def usage(request: Request):
     total = store.rows("SELECT COALESCE(SUM(cost_inr),0) AS s, COUNT(*) AS calls FROM usage")[0]
     by_model = store.rows("SELECT model, provider, COUNT(*) AS calls, SUM(cost_inr) AS cost_inr, "
                           "SUM(input_tokens + COALESCE(cache_read_tokens,0) + COALESCE(cache_write_tokens,0)) AS input_tokens, SUM(output_tokens) AS output_tokens, "
@@ -786,7 +821,7 @@ def usage():
         "total_spent_inr": round(total["s"], 2), "calls": total["calls"], "questions": questions,
         "month_spent_inr": round(store.month_spend_inr(), 2),
         "monthly_budget_inr": MONTHLY_BUDGET_INR, "total_budget_inr": TOTAL_BUDGET_INR,
-        "by_model": by_model, "by_purpose": by_purpose, "days": days,
+        "by_model": by_model, "by_purpose": by_purpose, "days": days, "month": _month_usage(_person(request).admin),
     }
 
 

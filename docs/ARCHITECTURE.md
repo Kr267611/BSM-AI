@@ -125,10 +125,12 @@ This is the most important flow. Follow it once in the code and the rest of the 
      person picked a model, at most `ROUTER_TIMEOUT_SECONDS`).
    - **Pick model** (`router.pick_model`): intent → tier (`fast | main | power`) → first model in that tier's
      order that has a key and is not switched off on the Models page. Order lives in `catalog.TIER_ORDER`.
-   - **Build the system prompt** (`orchestrator.system_prompt`): language rules, company-data rules, business
-     rules, the warehouse data dictionary, the synced sheet tables, the person's own Drive note, the skills list,
-     the bot's instructions, the company notes (Memory page), the person's own memory (Your memory), verified
-     queries, today's date, attached sheets, Chrome tab.
+   - **Build the system prompt** (`orchestrator.system_prompt`): first what everyone with the same access shares:
+     language rules, company-data rules, business rules, the warehouse data dictionary, the synced sheet tables, the
+     own Drive note, the skills list, the bot's instructions, the company notes (Memory page) and verified queries;
+     then (`llm.base.PERSONAL`) the person's name, their own memory (Your memory) and today's date.
+   - **Note with the question** (`_new_note`): the attached sheets and the open Chrome tab go in front of the
+     question's words when they changed since the last question, never into the system prompt (section 7, cost).
    - **Tools** (`tools.enabled_tools`): only tools of plugins that are switched on (and in the bot's list),
      plus own-Drive tools if the person signed in with Google, plus their own Chrome/PC tools.
    - **Loop** (max `AGENT_MAX_STEPS`=15 steps, 600 s, ₹60 per question; bigger limits during screen control):
@@ -284,18 +286,34 @@ text filter takes their place; `/api/health` shows which one is in use (`sql_gua
   tools are hidden from non-Claude models (`Tool.claude_only`).
 - Effort: `low` for chat, `medium` normally, `high` when complex.
 - Claude's thinking blocks are valid only while the system prompt, tools and earlier messages stay the same. Ours can
-  change between two questions of one chat, so every Claude call sets `prefix_mismatch_behavior: "drop_block"`: the API
-  leaves out the old thinking instead of refusing the request, and the server logs a warning. This can cost some extra
-  output tokens. The lasting fix is to keep a chat's prompt and tools fixed and add changes as new messages.
-- What a short question costs on Claude is mostly the instructions and tool descriptions, so:
-  - The instructions end with their own cache mark, so every new chat of a person within 5 minutes reads them from the cache
-    (5% of the price). What differs per question (the Chrome tab, attached sheets) comes after it (`llm.base.CHANGING`).
+  still change between two questions of one chat (memory, access, the date), so every Claude call sets
+  `prefix_mismatch_behavior: "drop_block"`: the API leaves out the old thinking instead of refusing the request, and the
+  server logs a warning.
+- **The rule that keeps Claude cheap: a request must begin with the previous one, letter for letter.** Claude reads what it
+  has read before from its cache at 5% of the price; from the first difference on, everything is paid as new (125%, or 200%
+  when kept for an hour). `tests/test_claude_cache.py` runs whole questions and fails when something breaks this. So:
+  - Nothing that changes by itself goes into the system prompt. When a sheet was synced and how many rows it has comes with
+    the result of `sql_query` / `sql_describe` (`"sheets"`, `drive_sync.read_note`). The columns of all synced sheets
+    together get 24,000 characters there (`COLUMNS_CHARS`); tables beyond that are named, and `sql_describe` has their columns.
+  - What differs with the question (the Chrome tab, attached sheets) goes with the question, as its `note`.
+  - A question that needs another effort says so in a message of its own in front of it (`EFFORT_IN_CHAT`, beta
+    `mid-conversation-output-config-2026-07-01`); the request itself keeps the effort the chat started with
+    (`medium` or `high`). Not on Sonnet, whose fallback model refuses such messages: there effort stays on the request.
+  - The shared part of the instructions has its own cache mark and is kept for an hour (`CLAUDE_LONG_CACHE`), so one person's
+    question makes the next person's cheaper. A chat is kept 5 minutes, and for an hour once there was a break of 5 to 60
+    minutes in it (`slow`).
+  - Every step sends the whole chat again. When a chat's cache has run out anyway, or the chat is over 100,000 tokens
+    (`LONG_CHAT`), the next question first shortens it (`orchestrator._shorten`): older screenshots go, and tool results from
+    before the last question keep their first 1,500 characters. Questions and answers stay whole.
   - Rarely used tools (`llm/on_demand.py`: Chrome, phone, PC, connected servers, sheet and Drive changes) are sent as
     `defer_loading`: Claude sees one line per group and loads the tools with its tool search. A new tool is always loaded unless
     its name fits a group there. `CLAUDE_TOOL_SEARCH=0` sends every tool again.
 - Every model call writes tokens and ₹ to `usage` (`catalog.cost_inr`, `USD_INR`=88). The Usage page sums it.
 - An added photo costs about 4,000 tokens and a PDF page about 3,000, once at full price and then from the cache.
-- An answer that was stopped, or broke off, is not in `usage`: its tokens are only known at the end.
+- An answer that was stopped, was too slow or broke off is billed too: what was read is exact, what was written is estimated
+  from the words so far (`llm/live.LOST`). Calls that end before Claude's first sign of life are not counted.
+- The Usage page also splits this month's ₹ into reading for the first time, reading again, and writing, shows how much came
+  from the cache (80% or more is good), and shows admins the cost by person (never what they asked).
 - Limits per question: 15 steps, 10 minutes, ₹60 (PC screen, Chrome and phone screen sessions: 50 steps, 15 minutes,
   ₹150).
   Monthly limit `MONTHLY_BUDGET_INR` (₹16,000) blocks new questions when reached.
@@ -693,7 +711,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 |---|---|
 | Core | `DATABASE_URL`, `APP_PASSWORD`, `APP_SECRET`, `APP_TOKEN_DAYS`, `CORS_ORIGINS`, `COMPANY_NAME`, `APP_TZ`, `PUBLIC_API_URL`, `PUBLIC_WEB_URL` |
 | People | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS` |
-| Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `CLAUDE_TOOL_SEARCH`, `WEB_SEARCH_USD` |
+| Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `CLAUDE_TOOL_SEARCH`, `CLAUDE_LONG_CACHE`, `WEB_SEARCH_USD` |
 | Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_COST_INR_PER_RUN`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MAX_COST_INR`, `SCREEN_MODEL` (Claude model for screen-session steps, default `claude-sonnet-5-5`; empty = keep the question's model) |
 | Drive and MCP | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GDRIVE_FOLDER_ID`, `GDRIVE_SAMPLE`, `DRIVE_SYNC_MINUTES`, `MCP_ALLOW_HTTP` |
 | Search | `EMBEDDING_PROVIDER`, `EMBED_OPENAI_MODEL`, `EMBED_GEMINI_MODEL` (+ prices) |

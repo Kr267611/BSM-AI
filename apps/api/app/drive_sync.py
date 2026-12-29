@@ -358,22 +358,51 @@ async def loop() -> None:
 
 # ---- what the agent is told -----------------------------------------------
 
+# This goes with every question, so the columns of all sheets together get this much room; sql_describe has the rest.
+COLUMNS_CHARS = 24_000
+
+
+def _column_line(c: dict) -> str:
+    kind = "" if c["type"] == "TEXT" else f" {c['type']}"
+    plain = re.sub(r"[^a-z0-9]+", "_", str(c["header"]).lower()).strip("_")
+    told = not str(c["header"]).strip() or plain and re.fullmatch(rf"{re.escape(plain[:50])}(_\d+)?_?", c["name"])
+    return f"{c['name']}{kind}" + ("" if told else f" [\"{c['header']}\"]")
+
+
+def read_note(sql: str) -> dict:
+    """The synced sheet tables a query names: which sheet, how many rows, when it was read. Told with the result and not in
+    the instructions: a time that changes with every sync there makes Claude read all its chats again at full price."""
+    named = set(re.findall(r"\bsheet_\w+", sql.lower()))
+    if not named:
+        return {}
+    out = {}
+    for table, s in statuses().items():
+        if table in named and s.get("synced_at"):
+            when = datetime.fromtimestamp(s["synced_at"], ZoneInfo(APP_TZ)).strftime("%d/%m %H:%M")
+            out[table] = {"sheet": f"{s.get('spreadsheet')} / {s.get('tab')}", "rows": s.get("rows"), "read_at": when,
+                          **({"last_read_failed": s["error"][:150]} if s.get("error") else {})}
+    return out
+
+
 def prompt_section(hidden: set[str] = frozenset()) -> str:
-    """The synced sheets' tables and columns; `hidden` tables are left out."""
+    """The synced sheets' tables and columns; `hidden` tables are left out. The same text until a sheet's columns change."""
     st = statuses()
     if not st:
         return ""
-    lines = ["Google Sheet tables (warehouse schema; Google Drive se sync hoti hain):"]
+    lines = ["Google Sheet tables (warehouse schema; Google Drive se sync hoti hain). Columns sheet ke order mein; jahan type nahi "
+             "likha wo TEXT hai; [\"...\"] = sheet ki heading, jab naam se alag ho. Har table mein sheet_row INTEGER (sheet ki row "
+             "number) bhi hai. DATE/NUMERIC column mein jo cells us type ke nahi the wo <naam>_text column mein hote hain (sirf "
+             "zaroorat pe banta hai: sql_describe batata hai). Sheet kab padhi gayi aur kitni rows: har result ke 'sheets' mein."]
+    room = COLUMNS_CHARS
     for table, s in st.items():
         if not s.get("columns") or table in hidden:
             continue
-        when = datetime.fromtimestamp(s.get("synced_at", 0), ZoneInfo(APP_TZ)).strftime("%d/%m %H:%M")
-        cols = ", ".join(
-            f"{c['name']} {c['type']} [\"{c['header']}\", col {c['letter']}]"
-            + (f" (+{c['name']}_text: jo cells {c['type']} nahi the)" if c.get("text_copy") else "")
-            for c in s["columns"])
-        lines.append(f"- {table} <- '{s.get('spreadsheet')}' / tab '{s.get('tab')}' ({s.get('rows')} rows, sync {when}). "
-                     f"spreadsheet_id={s.get('spreadsheet_id')}. Columns: sheet_row INTEGER [sheet ki row number], {cols}")
+        cols = ", ".join(_column_line(c) for c in s["columns"])
+        room -= len(cols)
+        if room < 0:
+            cols = f"{len(s['columns'])}, pehle sql_describe se dekho"
+        lines.append(f"- {table} <- '{s.get('spreadsheet')}' / tab '{s.get('tab')}' (spreadsheet_id={s.get('spreadsheet_id')}). "
+                     f"Columns: {cols}")
     lines.append("Sheet mein likhna ho to sheet_edit_preview (sheet ka naam, rows aur column heading do), "
                  "phir uska plan_id sheet_edit_apply ko.")
     return "\n".join(lines)

@@ -41,10 +41,15 @@ Ye andaza hai. Asli number **Usage & budget** page pe dikhta hai, kyunki har mod
 
 ## Kharcha kam rakhne ke tareeke (code mein already hain)
 
-1. **Prompt caching** (Claude): tools + system prompt + history cache hote hain; dobara padhne pe input ka ~5% price.
+1. **Prompt caching** (Claude): tools + system prompt + history cache hote hain; dobara padhne pe input ka ~5% price. Cache
+   tabhi chalta hai jab request ki shuruaat pichli request jaisi hi ho, isliye sync ka time, khula Chrome tab aur attached
+   sheets system prompt mein nahi, sawaal ya result ke saath jaate hain (ARCHITECTURE.md, section 7). Andaza (code ka
+   simulation, asli bill nahi): 15 synced sheets, ek ghante mein 8 data sawaal Opus 5.6 pe pehle ₹125, ab ₹62.
 2. **Model ko capped data**: SQL result ki sirf 40 rows model ko jaati hain; poori table UI ko. Totals ke liye SQL mein SUM/COUNT.
 3. **Router**: chhote sawaal aur routing Haiku pe; baaki Opus 5.6 pe.
 4. **Effort**: chat pe `low`, normal pe `medium`, mushkil pe `high`.
+   **Purani baatein chhoti**: break ke baad (cache khatam hone par), ya bahut lambi chat mein, purane tool results chhote ho jaate hain.
+   Naye topic ke liye nayi chat sabse sasti hai.
 5. **Limits**: max 15 steps, 2 minute, ₹60 per sawaal, aur mahine ki limit (`MONTHLY_BUDGET_INR`) cross hote hi naye sawaal band.
 
 ## Safety

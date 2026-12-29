@@ -295,7 +295,7 @@ OFF_KEY = ("This Google account has no Chrome key, so the key in the panel was m
            "\"Connect this Chrome\". An older extension without that button: remove it and install the new one from "
            "Connectors, Chrome control.")
 NEEDS_CLAUDE = ("Chrome control works only on Claude models, so this model has no Chrome tools: ignore any Chrome "
-                "instructions above. If the user asks about their Chrome tab or for anything in Chrome, tell them to "
+                "instructions you see. If the user asks about their Chrome tab or for anything in Chrome, tell them to "
                 "choose a Claude model in the model picker.")
 
 

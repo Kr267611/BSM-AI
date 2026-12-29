@@ -19,7 +19,7 @@ from typing import Awaitable, Callable
 import psycopg
 from psycopg import sql as psql
 
-from . import access, attached_sheets, chrome_link, db, departments, drive_edit, fms_ask, fms_chat, fms_fix, fms_shelf, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
+from . import access, attached_sheets, chrome_link, db, departments, drive_edit, drive_sync, fms_ask, fms_chat, fms_fix, fms_shelf, google_login, gsheets, mcp_hub, mydrive, office_pc, personal_memory, rag, sheet_edit, store
 from .config import ROWS_TO_MODEL, SQL_ROW_LIMIT
 from .errors import ToolInputError
 from .llm.base import ToolSpec
@@ -81,8 +81,15 @@ def sql_describe(args: dict) -> dict:
     if not cols:
         raise ToolInputError(f"table '{table}' not found. Check the names with sql_list_tables.")
     _, sample, _ = db.run_readonly(f'SELECT * FROM "{table}" LIMIT 3', 3, level)
-    return {"table": table, "columns": [{"name": c["column_name"], "type": c["data_type"]} for c in cols],
-            "sample_rows": sample}
+    sheet = {c["name"]: {"heading": c["header"], "letter": c["letter"]}
+             for c in drive_sync.statuses().get(table, {}).get("columns", [])}
+    return {"table": table, "columns": [{"name": c["column_name"], "type": c["data_type"], **sheet.get(c["column_name"], {})}
+                                        for c in cols], "sample_rows": sample, **_sheets_read(table)}
+
+
+def _sheets_read(sql: str) -> dict:
+    note = drive_sync.read_note(sql)
+    return {"sheets": note} if note else {}
 
 
 def sql_query(args: dict) -> dict:
@@ -102,7 +109,7 @@ def sql_query(args: dict) -> dict:
         hint = getattr(getattr(e, "diag", None), "message_hint", None)
         raise ToolInputError(f"SQL error: {msg}" + (f" (hint: {hint})" if hint else "")) from e
     return {"columns": cols, "rows": data, "row_count": len(data), "truncated": truncated,
-            "ms": round((time.perf_counter() - started) * 1000, 1), "sql": sql}
+            "ms": round((time.perf_counter() - started) * 1000, 1), "sql": sql, **_sheets_read(sql)}
 
 
 def docs_search(args: dict) -> dict:
