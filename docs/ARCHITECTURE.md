@@ -119,7 +119,6 @@ This is the most important flow. Follow it once in the code and the rest of the 
 3. **`main.chat`** saves the user message (`store.add_message`), loads the chat's attached sheets, starts a run
    log (`tracing.Trace`) and returns a **Server-Sent Events** stream.
 4. **`orchestrator.run`** does the work and yields events:
-   - **Budget check**: stops if this month's spend (`usage` table) passed `MONTHLY_BUDGET_INR`.
    - **Route** (`router.classify`): sorts the question into `chat | data | docs | action`, plus `complex`.
      Word rules first; a cheap "fast" model only when it can help (never for short greetings, never when the
      person picked a model, at most `ROUTER_TIMEOUT_SECONDS`).
@@ -133,7 +132,7 @@ This is the most important flow. Follow it once in the code and the rest of the 
      question's words when they changed since the last question, never into the system prompt (section 7, cost).
    - **Tools** (`tools.enabled_tools`): only tools of plugins that are switched on (and in the bot's list),
      plus own-Drive tools if the person signed in with Google, plus their own Chrome/PC tools.
-   - **Loop** (max `AGENT_MAX_STEPS`=15 steps, 600 s, ₹60 per question; bigger limits during screen control):
+   - **Loop** (at most `AGENT_MAX_STEPS`=40 steps and 30 minutes; 100 steps during screen control):
      call the model → for each tool call: run it, or if the tool `needs_approval`, emit `approval_required`
      and **wait** (up to 15 minutes) for `POST /api/approvals/{id}`; time spent waiting does not count.
      In Permission mode Auto (see rule 1 in section 11) an allowed call emits `auto_approved` and runs at once →
@@ -314,9 +313,10 @@ text filter takes their place; `/api/health` shows which one is in use (`sql_gua
   from the words so far (`llm/live.LOST`). Calls that end before Claude's first sign of life are not counted.
 - The Usage page also splits this month's ₹ into reading for the first time, reading again, and writing, shows how much came
   from the cache (80% or more is good), and shows admins the cost by person (never what they asked).
-- Limits per question: 15 steps, 10 minutes, ₹60 (PC screen, Chrome and phone screen sessions: 50 steps, 15 minutes,
-  ₹150).
-  Monthly limit `MONTHLY_BUDGET_INR` (₹16,000) blocks new questions when reached.
+- **Money never stops an answer** (the company's decision; `tests/test_no_money_limit.py`): there is no limit per question, and
+  `MONTHLY_BUDGET_INR` / `TOTAL_BUDGET_INR` are only a plan the Usage page compares with. What still stops a question is going
+  round in circles: 40 steps or 30 minutes (100 steps in PC screen, Chrome and phone screen sessions). It then says so, and
+  "continue" carries on with everything found so far.
 - Rows sent to the model are capped at 40 per result (`ROWS_TO_MODEL`); the web app gets the full preview.
   Totals must come from SQL `SUM/COUNT`, never from the model adding numbers.
 
@@ -712,7 +712,7 @@ All are read in `config.py` or the module that uses them; `.env.example` has com
 | Core | `DATABASE_URL`, `APP_PASSWORD`, `APP_SECRET`, `APP_TOKEN_DAYS`, `CORS_ORIGINS`, `COMPANY_NAME`, `APP_TZ`, `PUBLIC_API_URL`, `PUBLIC_WEB_URL` |
 | People | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS` |
 | Models | `ANTHROPIC_API_KEY`, `XAI_API_KEY` + `GROK_MODEL`, `OPENAI_API_KEY` + `OPENAI_MAIN_MODEL`, `GEMINI_API_KEY` + `GEMINI_MAIN_MODEL` / `GEMINI_FAST_MODEL`, `GROQ_API_KEY` (+ model ids), `ZAI_API_KEY`, `OPENROUTER_API_KEY` + `OPENROUTER_FREE_MODELS`, `ROUTER_MODE`, `ROUTER_TIMEOUT_SECONDS`, `MODEL_TIMEOUT_SECONDS`, `CLAUDE_TIMEOUT_SECONDS`, `CLAUDE_CODE_EXEC`, `CLAUDE_WEB_SEARCH`, `CLAUDE_TOOL_SEARCH`, `CLAUDE_LONG_CACHE`, `WEB_SEARCH_USD` |
-| Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_COST_INR_PER_RUN`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MAX_COST_INR`, `SCREEN_MODEL` (Claude model for screen-session steps, default `claude-sonnet-5-5`; empty = keep the question's model) |
+| Limits | `MONTHLY_BUDGET_INR`, `TOTAL_BUDGET_INR`, `USD_INR`, `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `SCREEN_MAX_STEPS`, `SCREEN_MAX_SECONDS`, `SCREEN_MODEL` (Claude model for screen-session steps, default `claude-sonnet-5-5`; empty = keep the question's model) |
 | Drive and MCP | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GDRIVE_FOLDER_ID`, `GDRIVE_SAMPLE`, `DRIVE_SYNC_MINUTES`, `MCP_ALLOW_HTTP` |
 | Search | `EMBEDDING_PROVIDER`, `EMBED_OPENAI_MODEL`, `EMBED_GEMINI_MODEL` (+ prices) |
 | Voice | `VOICE_MODEL` (Groq Whisper); `FISH_API_KEY`, `FISH_VOICE_ID`, `FISH_MODEL`; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` (used when both keys are set) |

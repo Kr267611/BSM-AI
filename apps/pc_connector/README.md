@@ -65,7 +65,8 @@ How it works in chat:
 - Claude models only. The AI first shows its plan, and after **one approval** uses the screen for that question.
 - The chat shows a fresh picture of the screen. Click **Stop** to stop it.
 - If anyone at the PC moves the mouse, the AI stops for that question (it can still look, but not act).
-- Up to 50 steps, 15 minutes and ₹150 per question (every step sends a screenshot, so it costs more).
+- Up to 100 steps and 30 minutes per question; then it stops and asks, and "continue" goes on (every step sends a
+  screenshot, so it costs more).
 
 Rules (told to the AI, but they are not a lock, so keep an eye on it while it works):
 - The AI will not type passwords, OTPs or PINs: sign in yourself.

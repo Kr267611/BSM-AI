@@ -18,9 +18,8 @@ from datetime import date
 from typing import AsyncIterator
 
 from . import access, attached_sheets, catalog, chat_files, chrome_link, db, departments, drive_sync, google_login, gsheets, mcp_hub, office_pc, personal_memory, phone_screen, router, sheet_edit, store, tools
-from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_COST_INR_PER_RUN, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
-                     MONTHLY_BUDGET_INR, SCREEN_MAX_COST_INR, SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS,
-                     SCREEN_MODEL)
+from .config import (CLAUDE_TIMEOUT, COMPANY_NAME, MAX_SECONDS, MAX_STEPS, MODEL_TIMEOUT,
+                     SCREEN_MAX_SECONDS, SCREEN_MAX_STEPS, SCREEN_MODEL)
 from .errors import ToolInputError
 from .llm import live
 from .llm.base import PERSONAL, LLMError
@@ -36,6 +35,7 @@ CACHE_SHORT, CACHE_LONG = 5 * 60, 60 * 60  # how long Claude keeps a chat (secon
 LONG_CHAT = 100_000  # tokens: from here a chat is shortened at its next question even while the cache is there
 OLD_RESULT = 1500  # characters that stay of a tool result two or more questions ago
 SHORTENED = "\n[... the rest was left out to save cost: run the tool again if you need it]"
+GO_ON = 'Write "continue" and I go on from here.'
 # Approvals waiting for a human: id -> Future resolved by POST /api/approvals/{id}
 PENDING: dict[str, tuple[asyncio.Future, str]] = {}  # approval id -> (decision, whose question it is)
 APPROVAL_TIMEOUT = 15 * 60
@@ -349,10 +349,6 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
     total_cost, total_in, total_out, rows_read, steps = 0.0, 0, 0, 0, 0
     models_used: list[str] = []
 
-    if store.month_spend_inr() >= MONTHLY_BUDGET_INR:
-        yield {"type": "error", "message": f"This month's AI budget (₹{MONTHLY_BUDGET_INR:,.0f}) is used up. Raise the limit on the Usage page."}
-        return
-
     only_claude = {"claude_only": True} if files else {}
     if files and model_choice != "auto":
         chosen = catalog.find(model_choice)
@@ -436,15 +432,11 @@ async def _run(conv_id: str, user_text: str, model_choice: str, bot_id: str | No
         long_run = on_screen or bool(chrome["device"]) or bool((phone_screen.SESSION.get() or {}).get("device"))
         step_limit = SCREEN_MAX_STEPS if long_run else MAX_STEPS
         time_limit = SCREEN_MAX_SECONDS if long_run else MAX_SECONDS
-        cost_limit = SCREEN_MAX_COST_INR if long_run else MAX_COST_INR_PER_RUN
         if steps >= step_limit:
-            final_text = f"I reached the limit of {step_limit} steps. Please ask a smaller question."
+            final_text = f"I have taken {step_limit} steps on this, so I stopped to check with you. {GO_ON}"
             break
         if time.monotonic() - started > time_limit:
-            final_text = f"The time limit ({time_limit / 60:.0f} minutes) was reached. Please ask a smaller question."
-            break
-        if total_cost > cost_limit:
-            final_text = f"This question went over the ₹{cost_limit:.0f} cost limit, so it stopped."
+            final_text = f"I have worked on this for {time_limit / 60:.0f} minutes, so I stopped to check with you. {GO_ON}"
             break
 
         steps += 1

@@ -34,8 +34,8 @@ Claude ke price Anthropic ki list price hain. Grok ka price xAI ki docs se (11 D
 
 - ₹2,00,000 / 12 mahine ≈ **₹16,000 har mahine** (≈ $180 @ ₹88).
 - Ek data sawaal (4 steps, **Opus 5.6**, caching ke saath) ≈ **₹6–12**. Sonnet 5.6 pe ≈ ₹3–6. Router call (Haiku) ≈ ₹0.01.
-- 50 sawaal roz × 30 = 1,500 sawaal/mahina, Opus 5.6 main pe ≈ **₹9,000–18,000/mahina**. Ye ₹16,000 ki mahine ki limit ke kareeb hai.
-- Agar Usage page pe kharcha limit ke paas dikhe: Models page pe "Data ke sawaal" ko Sonnet pe karne ke liye dono Opus (5.6 aur 5.5) ko band karo (ya main tier ka order badlo). Isse kharcha lagbhag aadha ho jaata hai.
+- 50 sawaal roz × 30 = 1,500 sawaal/mahina, Opus 5.6 main pe ≈ **₹9,000–18,000/mahina**. Ye ₹16,000 ke mahine ke plan ke kareeb hai.
+- Agar Usage page pe kharcha plan se zyada dikhe: Models page pe "Data ke sawaal" ko Sonnet pe karne ke liye dono Opus (5.6 aur 5.5) ko band karo (ya main tier ka order badlo). Isse kharcha lagbhag aadha ho jaata hai.
 
 Ye andaza hai. Asli number **Usage & budget** page pe dikhta hai, kyunki har model call ka token aur kharcha `usage` table mein likha jaata hai.
 
@@ -50,7 +50,9 @@ Ye andaza hai. Asli number **Usage & budget** page pe dikhta hai, kyunki har mod
 4. **Effort**: chat pe `low`, normal pe `medium`, mushkil pe `high`.
    **Purani baatein chhoti**: break ke baad (cache khatam hone par), ya bahut lambi chat mein, purane tool results chhote ho jaate hain.
    Naye topic ke liye nayi chat sabse sasti hai.
-5. **Limits**: max 15 steps, 2 minute, ₹60 per sawaal, aur mahine ki limit (`MONTHLY_BUDGET_INR`) cross hote hi naye sawaal band.
+5. **Paise ki koi rok nahi** (company ka faisla, 29 Dec 2026): `MONTHLY_BUDGET_INR` sirf Usage page pe tulna ke liye hai, uske paar
+   bhi AI jawab deta rehta hai. Ek sawaal 40 steps ya 30 minute pe ruk ke poochta hai ("continue" likho to aage badhta hai),
+   taaki AI gol-gol na ghoomta rahe.
 
 ## Safety
 

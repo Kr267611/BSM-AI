@@ -28,7 +28,7 @@ export default function UsagePage() {
   return (
     <Page
       title="Usage & budget"
-      intro="AI cost is counted on every model call. The 12-month AI budget is ₹2 lakh, about ₹16,000 a month. Once the monthly limit is crossed, the AI stops taking new questions."
+      intro="AI cost is counted on every model call. The budget is only a plan to compare with: the AI keeps answering when it is crossed."
     >
       {error && <ErrorNote text={`Could not load usage: ${error}`} />}
       {u && (
@@ -89,7 +89,7 @@ export default function UsagePage() {
 }
 
 function Meter({ label, spent, budget }: { label: string; spent: number; budget: number }) {
-  const pct = budget ? Math.min(100, (spent / budget) * 100) : 0;
+  const pct = budget ? (spent / budget) * 100 : 0;
   const state = pct >= 90 ? "bad" : pct >= 70 ? "attn" : "ok";
   return (
     <div className="rounded-xl border border-line bg-surface px-5 py-4">
@@ -97,11 +97,11 @@ function Meter({ label, spent, budget }: { label: string; spent: number; budget:
       <p className="mt-1 text-[28px] font-semibold tracking-tight">
         {inr(spent)} <span className="text-[16px] font-normal text-ink-3">/ {inr(budget, 0)}</span>
       </p>
-      <div className="mt-3 h-2 rounded-full bg-paper" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={`${label}: ${pct.toFixed(1)}% spent`}>
-        <div className="h-2 rounded-full" style={{ width: `${Math.max(pct, 0.8)}%`, background: `var(--${state})` }} />
+      <div className="mt-3 h-2 rounded-full bg-paper" role="meter" aria-valuenow={Math.min(100, Math.round(pct))} aria-valuemin={0} aria-valuemax={100} aria-label={`${label}: ${pct.toFixed(1)}% spent`}>
+        <div className="h-2 rounded-full" style={{ width: `${Math.min(100, Math.max(pct, 0.8))}%`, background: `var(--${state})` }} />
       </div>
       <p className="mt-1.5 text-[12.5px] text-ink-3">
-        {pct.toFixed(1)}% used{state !== "ok" ? (state === "bad" ? ", near the limit" : ", keep an eye on it") : ""}
+        {pct.toFixed(1)}% of the plan{pct > 100 ? ", over it" : state === "bad" ? ", almost all of it" : ""}
       </p>
     </div>
   );

@@ -22,19 +22,19 @@ def _f(name: str, default: float) -> float:
 
 
 USD_INR = _f("USD_INR", 88)
+# A plan to compare the spend with on the Usage page. It never stops an answer: money is no reason to refuse or cut short.
 TOTAL_BUDGET_INR = _f("TOTAL_BUDGET_INR", 200_000)
 MONTHLY_BUDGET_INR = _f("MONTHLY_BUDGET_INR", 16_000)
-MAX_STEPS = int(_f("AGENT_MAX_STEPS", 15))
-MAX_SECONDS = _f("AGENT_MAX_SECONDS", 600)  # one question; time waiting for an approval does not count
+# These two only stop a question that would go round in circles; "continue" then carries on from there.
+MAX_STEPS = int(_f("AGENT_MAX_STEPS", 40))
+MAX_SECONDS = _f("AGENT_MAX_SECONDS", 1800)  # one question; time waiting for an approval does not count
 # One model call gets this long; then the next model takes over (so a hung model never stalls a question).
 MODEL_TIMEOUT = _f("MODEL_TIMEOUT_SECONDS", 45)
 # Claude with thinking, code execution or web search can work for minutes inside one call
 CLAUDE_TIMEOUT = _f("CLAUDE_TIMEOUT_SECONDS", 300)
-MAX_COST_INR_PER_RUN = _f("AGENT_MAX_COST_INR_PER_RUN", 60)
 # While an office PC screen session runs (every step carries a screenshot, so it needs more room)
-SCREEN_MAX_STEPS = int(_f("SCREEN_MAX_STEPS", 50))
-SCREEN_MAX_SECONDS = _f("SCREEN_MAX_SECONDS", 900)
-SCREEN_MAX_COST_INR = _f("SCREEN_MAX_COST_INR", 150)
+SCREEN_MAX_STEPS = int(_f("SCREEN_MAX_STEPS", 100))
+SCREEN_MAX_SECONDS = _f("SCREEN_MAX_SECONDS", 1800)
 # Once a screen session starts, its steps run on this Claude model (each step carries a screenshot, so a
 # cheaper model saves the most there). Empty keeps the question's own model. A model the person picked stays.
 SCREEN_MODEL = os.getenv("SCREEN_MODEL", "claude-sonnet-5-5").strip()

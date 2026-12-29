@@ -228,7 +228,7 @@ class AnthropicProvider:
         in_chat = _chat_effort(messages) if model in EFFORT_IN_CHAT else None
         kwargs = dict(
             model=model,
-            max_tokens=16000,
+            max_tokens=32000 if on_text else 16000,  # room for a long report; the SDK wants more than this streamed
             system=system_blocks,
             cache_control=_cache_mark(any(m.get("slow") for m in messages)),  # the chat so far, for its next question
             thinking=THINKING,
