@@ -39,7 +39,7 @@ def test_reads_header_and_systems():
         "row": 4, "name": "Sample Order FMS", "department": "Production", "status": "Roll out", "format": "FMS",
         "pc": "Asha", "hod": "Mohan", "owner": "Ravi",
         "links": [{"kind": "Sheet", "url": SHEET.format("sheet-order-0001")}, {"kind": "Looker", "url": LOOKER}],
-        "spreadsheet_id": "sheet-order-0001",
+        "spreadsheet_id": "sheet-order-0001", "scored": False,
     }
 
 
@@ -115,6 +115,67 @@ def test_cells_from_google_grid_data():
          c("@file", "https://d.example"), c("")],
         [],
     ]
+
+
+def score(sheet, cell="H4", tab="Data Feeder", text="-8.33"):
+    """A score cell of the list: the company takes it from the system's own score tab."""
+    return {**c(text), "formula": f'=IMPORTRANGE("{SHEET.format(sheet)}", "{tab}!{cell}")'}
+
+
+def listed(*cells, fmt="Checklist"):
+    head = [c("System Name"), c("Department"), c("Format"), c("File"), c("Not done"), c("Not on time"), c("Total")]
+    return fm.read([head, [c("Sample Checklist"), c("Accounts"), c(fmt), *cells]])["systems"][0]
+
+
+def test_the_sheet_that_the_companys_score_reads_is_the_systems_sheet():
+    """The link in the list is often still the old, closed file."""
+    s = listed(c("Checklist v6.1", SHEET.format("sheet-closed-61")), score("sheet-in-use-62"), score("sheet-in-use-62", "H5"))
+    assert (s["spreadsheet_id"], s["scored"]) == ("sheet-in-use-62", True)
+    assert [fm.sheet_id(x["url"]) for x in s["links"]] == ["sheet-in-use-62", "sheet-closed-61"]
+    two = listed(c("FMS, FMS v1", SHEET.format("sheet-closed-01"), SHEET.format("sheet-in-use-02")), score("sheet-in-use-02"))
+    assert two["spreadsheet_id"] == "sheet-in-use-02"
+    assert [fm.sheet_id(x["url"]) for x in two["links"]] == ["sheet-in-use-02", "sheet-closed-01"]
+
+
+def test_only_a_score_tab_names_the_sheet():
+    link = c("Checklist", SHEET.format("sheet-in-use-62"))
+    s = listed(link, score("sheet-of-holidays", tab="Holidays"), {**c("5"), "formula": "=B2-C2"})
+    assert (s["spreadsheet_id"], s["scored"], len(s["links"])) == ("sheet-in-use-62", False, 1)
+    assert listed(link, score("sheet-other-0001"), fmt="Other")["spreadsheet_id"] == ""  # not scored
+    assert listed(c(""), score("sheet-in-use-62", tab="'Data Feeder1'"))["spreadsheet_id"] == "sheet-in-use-62"
+    raw = {**c("5"), "formula": '=IFERROR(importrange( "sheet-by-its-id-0123456789" ; "DATA FEEDER!F4"),0)'}
+    assert listed(link, raw)["spreadsheet_id"] == "sheet-by-its-id-0123456789"
+
+
+def test_when_the_score_cells_read_two_sheets_the_one_most_of_them_read_counts():
+    s = listed(c(""), score("sheet-old-00001"), score("sheet-in-use-62", "H5"), score("sheet-in-use-62", "F4"))
+    assert s["spreadsheet_id"] == "sheet-in-use-62"
+
+
+ROW = {"values": [{"formattedValue": "-8.33", "userEnteredValue": {"formulaValue": '=IMPORTRANGE("sheet-in-use-62","Data Feeder!H4")'}},
+                  {"formattedValue": "5", "userEnteredValue": {"formulaValue": "=A1+1"}}, {"formattedValue": "x", "userEnteredValue": {"stringValue": "x"}}]}
+CELLS = [{**c("-8.33"), "formula": '=IMPORTRANGE("sheet-in-use-62","Data Feeder!H4")'}, c("5"), c("x")]
+
+
+def test_both_ways_to_read_the_list_keep_the_score_formulas(monkeypatch):
+    from app import mydrive
+    from mcp_servers import gdrive
+    assert fm.cells_from_grid_data([ROW]) == [CELLS]
+    asked = []
+
+    def get(url, params):
+        asked.append(params["fields"])
+        return {"sheets": [{"properties": {"title": "System Details"}, "data": [{"rowData": [ROW]}]}]}
+    monkeypatch.setattr(mydrive, "_file_id", lambda x: x)
+    monkeypatch.setattr(mydrive, "_get", get)
+    assert mydrive._sheet_cells("list", "System Details") == [CELLS] and "userEnteredValue(formulaValue)" in asked[-1]
+
+    class Folder:
+        grid_data = staticmethod(lambda sid, tab: [ROW])
+        sheet_meta = staticmethod(lambda sid: {"tabs": [{"tab": "System Details"}]})
+    monkeypatch.setattr(gdrive, "B", Folder)
+    monkeypatch.setattr(gdrive, "_file", lambda sid, kind: {"name": "List", "id": sid})
+    assert gdrive.sheet_links("list")["rows"] == [CELLS]
 
 
 def test_plain_text_url_counts_as_link():

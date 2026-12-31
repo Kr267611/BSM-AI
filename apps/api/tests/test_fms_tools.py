@@ -174,7 +174,7 @@ def test_fms_bot_upgraded_to_the_fms_tools():
 
 def test_one_week_scores_also_say_the_score_at_week_close(fms):
     fms_lock.lock(date(2026, 11, 30), "Roll out")
-    db.execute("UPDATE warehouse.dept_stage_jobs SET actual_date='2026-12-09' WHERE actual_date IS NULL")
+    db.execute("UPDATE warehouse.dept_stage_jobs SET actual_date='2026-12-06' WHERE actual_date IS NULL")  # typed in after the lock
     s = fms_chat.fms_scores({"department": "Production"})
     assert (s["score"]["score_pct"], s["at_week_close"]["score_pct"]) == (-37.5, -62.5)
     assert fms_chat.fms_scores({"system": "Order FMS"})["at_week_close"]["score_pct"] == -62.5

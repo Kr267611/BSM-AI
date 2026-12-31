@@ -9,8 +9,8 @@ import re
 
 SCORE_TAB = re.compile(r"^\s*data\s*feeder", re.I)  # the company's own scores, with their jobs copied from the work tabs
 SCORE_HEAD = re.compile(r"^\s*current\s+week\s+planned\b", re.I)  # a heading of that tab, whatever its name is
-SCAN_ROWS = 12  # the formulas that copy the jobs stand in one of the first rows
-SCAN = f"A1:Z{SCAN_ROWS}"
+SCAN_ROWS = 12  # the scores stand in the first rows
+SCAN = "A1:Z40"  # the formulas that copy the jobs stand below them, in the first row of the list
 REF = re.compile(r"(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!\$?([A-Z]{1,3})\$?\d*:\$?([A-Z]{1,3})\$?\d*")
 SELECT = re.compile(r"\"\s*select\s+(.*?)\s+where\b", re.I | re.S)
 COLUMN = re.compile(r"^(?:Col(\d+)|([A-Z]{1,3}))$", re.I)

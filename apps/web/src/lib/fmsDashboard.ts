@@ -158,7 +158,7 @@ export function jobKey(job: { row_key: string; row_no: number }) {
 
 export type Side = { planned: number; done: number; on_time: number; score_pct: number | null };
 /** One sheet's own score tab against BSM AI's counts for the same days. together: how many systems are in that sheet;
- *  until_end: work done after the last day is not counted. */
+ *  until_end: work done after the last day is not counted, as in BSM AI's scores; false: this sheet counts it too. */
 export type Match = { state: "same" | "differs" | "none"; tab: string; at: number; start?: string | null; end?: string | null;
   sheet?: Side | null; ours?: Side | null; reasons?: string[]; together?: number; until_end?: boolean };
 export type Matches = { same: number; none: number; waiting: number; differs: (Match & { system: string; system_id: string; department: string; department_id: string })[] };

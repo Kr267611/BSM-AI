@@ -87,6 +87,17 @@ def test_the_score_tab_is_known_by_what_it_holds_too():
     assert [g["tab"] for g in good] == ["FMS"] and close == {"System score": "it is the company's own score tab."}
 
 
+def test_formulas_far_down_in_the_score_tab_are_read_too(monkeypatch):
+    """Two processes side by side, each with its own block of scores on top: the copied jobs begin in row 17."""
+    grid = [[]] * 16 + [["", feeds(("Shortlisting", "C", "D"))]]
+
+    async def call(server, tool, args, timeout):
+        return {"ranges": [{"formulas": grid[:int(r.rpartition("Z")[2])]} for r in args["ranges"]]}
+    monkeypatch.setattr(dp.mcp_hub, "call", call)
+    got = asyncio.run(dp._company_counts({"spreadsheet_id": "x", "source": "shared"}, ["Data Feeder", "Shortlisting"], {}))
+    assert got == {"Shortlisting": [(2, 3)]}
+
+
 # ---- in the app ------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -183,10 +194,10 @@ def test_formulas_are_read_from_both_kinds_of_sheets(monkeypatch):
     monkeypatch.setattr(dp.mcp_hub, "call", call)
     want = {"Data Feeder": [["=A1"]]}
     assert asyncio.run(dp._formulas({"spreadsheet_id": "SA", "source": "shared"}, ["Data Feeder"])) == want
-    assert calls == [["'Data Feeder'!A1:Z12"]]
+    assert calls == [["'Data Feeder'!A1:Z40"]]
 
     def fake(url, params, raw):
-        assert params["valueRenderOption"] == "FORMULA" and params["ranges"] == ["'Data Feeder'!A1:Z12"]
+        assert params["valueRenderOption"] == "FORMULA" and params["ranges"] == ["'Data Feeder'!A1:Z40"]
         return {"valueRanges": [{"values": [["=A1"]]}]}
     token = mydrive.FAKE.set(fake)
     try:

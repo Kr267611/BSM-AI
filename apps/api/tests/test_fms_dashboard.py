@@ -120,12 +120,29 @@ def test_the_score_is_the_other_tabs_score_with_the_change_and_the_trend(panel):
 
 
 @pytest.mark.db
+def test_work_done_after_the_last_day_counts_as_pending_everywhere_on_the_page(panel):
+    """The company's own score does the same: for 30 Nov - 6 Dec, a job done on 8 December was not done."""
+    panel.add("Order FMS", date(2026, 12, 4), date(2026, 12, 8))
+    panel.add("Order FMS", date(2026, 11, 27), date(2026, 12, 2))  # the week before, done in this one
+    out = board(panel)
+    t = out["total"]
+    assert (t["planned"], t["done"], t["late"], t["pending"], t["minus"], t["late_now"]) == (19, 13, 2, 6, 8, 7)
+    assert t["before"] == -66.67 and t["score_pct"] == dp.by_system(1)["total"]["score_pct"] == -36.84
+    assert [(w["planned"], w["done"], w["pending"], w["score_pct"]) for w in out["trend"]][-2:] == [(3, 1, 2, -66.67), (19, 13, 6, -36.84)]
+    counts = {"done": 13, "delayed": 2, "pending": 6, "minus": 8, "on_time": 11, "late": 7}
+    assert {k: len(listed(panel, k, weeks=1)) for k in counts} == counts
+    assert "2026-12-08" in {j["actual"] for j in listed(panel, "pending", weeks=1)}
+    both = board(panel, start="2026-11-27", end="2026-12-08")["total"]  # days that hold both dates: two more done late
+    assert (both["planned"], both["late"]) == (21, 4)
+
+
+@pytest.mark.db
 def test_longer_periods_compare_with_as_many_weeks_before(panel):
     panel.add("Order FMS", date(2026, 10, 27), None, n=1)  # in the four weeks before the last four
     out = board(panel, weeks=4)
     assert out["start"] == "2026-11-09" and out["total"]["planned"] == 20 and out["total"]["before"] == -100.0
     assert out["total"]["score_pct"] == dp.by_system(4)["total"]["score_pct"]
-    assert board(panel, weeks=8)["total"]["before"] == -75.0  # 1 September: one open, one done late
+    assert board(panel, weeks=8)["total"]["before"] == -100.0  # 1 September: one open, one with the wrong year
 
 
 @pytest.mark.db
@@ -333,7 +350,7 @@ def test_dates_picked_by_hand_give_the_same_numbers_as_the_week_they_cover(panel
 def test_any_first_and_last_day_compared_with_as_many_days_before(panel):
     out = board(panel, start="2026-12-02", end="2026-12-10")  # Wednesday to today
     assert (out["total"]["planned"], out["total"]["done"], out["total"]["pending"]) == (4, 2, 2)
-    assert out["total"]["before"] == -35.0  # 23 Nov - 1 Dec: 20 planned, 14 done, 12 on time
+    assert out["total"]["before"] == -40.0  # 23 Nov - 1 Dec: 20 planned, 12 on time; the two done on 3 December were not done yet
     assert out["trend"][-1]["week"] == "2026-11-30"  # the last full week in it
     assert board(panel, start="2026-12-01", end="2026-12-01")["total"]["planned"] == 18
     late = board(panel, start="2026-10-01", end="2026-10-07")

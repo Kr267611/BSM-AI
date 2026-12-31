@@ -460,7 +460,7 @@ function Words() {
     <details className="mt-2 text-[13px] text-ink-3">
       <summary className="inline-block cursor-pointer py-1 hover:text-ink">What the numbers mean</summary>
       <p className="mt-1 max-w-[80ch]">
-        <b className="font-medium text-ink-2">Planned</b>: jobs with a Plan date in the period. <b className="font-medium text-ink-2">Actual</b>: those that are done, either <b className="font-medium text-ink-2">On time</b> or <b className="font-medium text-ink-2">Delayed</b> (done after the Plan date). <b className="font-medium text-ink-2">Pending</b>: those not done yet. <b className="font-medium text-ink-2">Overdue</b>: every open job whose Plan date has passed, also from older weeks; the other tabs call it Late now. The score is 0 at best: a pending job costs full, a delayed one half.
+        <b className="font-medium text-ink-2">Planned</b>: jobs with a Plan date in the period. <b className="font-medium text-ink-2">Actual</b>: those done by the last day of the period, either <b className="font-medium text-ink-2">On time</b> or <b className="font-medium text-ink-2">Delayed</b> (done after the Plan date). <b className="font-medium text-ink-2">Pending</b>: those not done by that day, even when they are done now. <b className="font-medium text-ink-2">Overdue</b>: every open job whose Plan date has passed, also from older weeks; the other tabs call it Late now. The score is 0 at best: a pending job costs full, a delayed one half.
       </p>
     </details>
   );

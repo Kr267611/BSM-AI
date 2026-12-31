@@ -66,7 +66,10 @@ def test_locked_score_stays_when_the_sheet_changes(fms):
     assert card["score"]["score_pct"] == -62.5
     assert card["locked"]["score_pct"] == -62.5 and card["locked"]["unread"] == 0
     fms.now = datetime(2026, 12, 9, 12, 0)
-    fms.grid[6][10] = "08/12/2026"  # S2 of the first row is done, four days late
+    fms.grid[6][10] = "08/12/2026"  # S2 of the first row is done after the week: for that week it stays not done
+    run(dp.refresh_all())
+    assert dp.overview()["departments"][0]["score"]["score_pct"] == -62.5
+    fms.grid[6][10] = "06/12/2026"  # done on its last day, two days late, but typed in after the lock
     run(dp.refresh_all())
     card = dp.overview()["departments"][0]
     assert card["score"]["score_pct"] == -50.0

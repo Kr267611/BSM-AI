@@ -39,8 +39,22 @@ def test_zero_planned_gives_none():
 
 
 def test_late_actual_counts_done_not_on_time():
-    s = ds.score([job(WEEK, WEEK + timedelta(days=10))], WEEK)
-    assert (s["planned"], s["done"], s["done_on_time"]) == (1, 1, 0)
+    s = ds.score([job(WEEK, WEEK + timedelta(days=6))], WEEK)
+    assert (s["planned"], s["done"], s["done_on_time"], s["score_pct"]) == (1, 1, 0, -50.0)
+
+
+def test_work_done_after_the_last_day_is_not_done_for_those_days():
+    """As the company's own score counts it: G4 = Actual filled and not after the To date."""
+    sunday = WEEK + timedelta(days=6)
+    late = [job(WEEK, sunday + timedelta(days=1)), job(sunday, date(2027, 12, 13))]  # the second: a year typed wrong
+    s = ds.score(late, WEEK)
+    assert (s["planned"], s["done"], s["late"], s["pending"], s["score_pct"]) == (2, 0, 0, 2, -100.0)
+    assert ds.score_range(late, WEEK, sunday + timedelta(days=1))["late"] == 1  # one day longer: done late
+
+
+def test_a_doers_own_scoring_sheet_counts_late_work_whenever_it_was_done():
+    s = ds.score_range([job(WEEK, WEEK + timedelta(days=10)), job(WEEK)], WEEK, WEEK + timedelta(days=6), whenever=True)
+    assert (s["planned"], s["done"], s["late"], s["pending"]) == (2, 1, 1, 1)
 
 
 def test_week_window_excludes_next_monday():

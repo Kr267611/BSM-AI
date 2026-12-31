@@ -1,9 +1,10 @@
 """Weekly MIS score from FMS stage-jobs (the company's formula, skills/fms.md). Pure: no database, no Google.
 
 A stage-job is one stage of one FMS row that has a Plan date. For a week:
-  Planned = stage-jobs whose Plan falls in the week; Done = of those, Actual filled; on time = Actual <= Plan;
-  Late = Done - on time (done after Plan); Pending = Planned - Done.
+  Planned = stage-jobs whose Plan falls in the week; Done = of those, Actual filled and not after the week's last day;
+  on time = Actual <= Plan; Late = Done - on time (done after Plan); Pending = Planned - Done.
   Score = -(Pending + Late / 2) / Planned x 100   (same as the company's Task Count / MIS Summary sheets)
+Work done after the last day is pending for that week, as in the score tab ("Data Feeder") of the company's sheets.
 0 is perfect, -100 is nothing done. Groups (doer, system, department) pool their jobs; they never average.
 Each job is counted once, so a job still pending is not counted again on later days.
 """
@@ -49,13 +50,14 @@ def two_scores(planned: int, done: int, on_time: int) -> tuple[float | None, flo
     return share(done, planned), share(on_time, done)
 
 
-def score_range(jobs: Iterable[StageJob], start: date, end: date) -> dict:
-    """Score for stage-jobs whose Plan is between start and end, both days included (like a sheet's From/To)."""
+def score_range(jobs: Iterable[StageJob], start: date, end: date, *, whenever: bool = False) -> dict:
+    """Score for stage-jobs whose Plan is between start and end, both days included (like a sheet's From/To).
+    `whenever`: work done after `end` counts as late instead of pending, as in a doer's own scoring sheet."""
     planned = done = on_time = 0
     for j in jobs:
         if start <= j.plan <= end:
             planned += 1
-            if j.actual is not None:
+            if j.actual is not None and (whenever or j.actual <= end):
                 done += 1
                 on_time += j.actual <= j.plan
     return {"planned": planned, "done": done, "done_on_time": on_time, "late": done - on_time,

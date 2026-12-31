@@ -91,7 +91,10 @@ MIS Summary, Performance-daily) yahi formula lagati hain:
 
 **Score = -(Pending + Late / 2) / Planned x 100**
 
-- **Planned** = jin kaamon ka Plan date us range mein padta hai. **Done** (Actual) = unme se jinka Actual bhara hai.
+- **Planned** = jin kaamon ka Plan date us range mein padta hai. **Done** (Actual) = unme se jinka Actual bhara hai aur range ke
+  aakhri din tak ka hai. Range ke baad hua kaam us range ke liye Pending hi hai ("Data Feeder" tab bhi aise hi ginta hai), isliye
+  pichhle hafte ka kaam aaj karne se pichhle hafte ka score nahi sudharta. (Sirf doer ki apni Task Count / Performance-Daily
+  sheet late kaam ko ginti hai, chahe kabhi bhi hua ho.)
 - **On time** = Actual <= Plan. **Late** = Done - On time (kaam hua, par Plan ke baad). **Pending** = Planned - Done.
 - Late kaam aadha minus, pending kaam poora minus. Same baat: ((On time + Late / 2) / Planned - 1) x 100.
 - Examples (Task Count tab): Planned 140, Done 130, Late 30, Pending 10 -> -(10 + 15) / 140 x 100 = **-17.86**.

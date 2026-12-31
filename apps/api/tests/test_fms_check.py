@@ -106,6 +106,17 @@ def test_check_matches_when_counts_equal(setup):
 
 
 @pytest.mark.db
+def test_a_doers_sheet_counts_work_done_after_its_last_day_as_late(setup):
+    """Its daily rows ask only whether Actual is after the Plan date, unlike a system's own score tab."""
+    setup["grids"]["SA"] = [list(r) for r in LAYOUT_A]
+    setup["grids"]["SA"][8][5] = "18/12/2026"  # the open job, done three days after the sheet's To date
+    asyncio.run(dp.refresh_system(setup["system"]["id"]))
+    setup["grids"]["TC"] = task_count(order_row=(3, 3, 2, 1, 0, -33.33))
+    order = next(r for r in check()["rows"] if r["name"] == "Order FMS")
+    assert order["match"] is True and order["ours"]["score_pct"] == -33.33
+
+
+@pytest.mark.db
 def test_check_mismatch_when_one_count_differs(setup):
     setup["grids"]["TC"] = task_count(order_row=(6, 4, 2, 2, 2, -50))  # same score, other counts
     order = next(r for r in check()["rows"] if r["name"] == "Order FMS")

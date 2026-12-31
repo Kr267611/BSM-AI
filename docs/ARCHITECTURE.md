@@ -331,13 +331,19 @@ For a date range (a week on the Score tab; the sheet's own From–To on the Accu
 
 ```
 Planned = stage-jobs whose Plan date is in the range
-Done    = of those, Actual is filled        On time = Actual <= Plan
+Done    = of those, Actual is filled and not after the range's last day
+                                            On time = Actual <= Plan
 Late    = Done - On time                    Pending = Planned - Done
 Score   = -(Pending + Late / 2) / Planned x 100     rounded half-up to 2 places
           0 is perfect, -100 is nothing done.  Never add up daily rows: each job counts once.
 ```
 
-This is the company's own formula (their "Task Count" / MIS sheets) and is written down for the model in
+Work done after the last day is pending for those days, as in the company's own "Data Feeder" tab (its count of Actual has "up to
+the last day"), so a week does not get better when its work is done in the next one. "Overdue", "Most delayed" and what waits now go by
+what is done by today. Only the Accuracy check counts late work whenever it was done (`score_range(..., whenever=True)`): the doers'
+own scoring sheets do.
+
+This is the company's own formula (their "Data Feeder", "Task Count" and MIS sheets) and is written down for the model in
 `skills/fms.md`. Code: `dept_score.py` (pure), `fms_layout.py` (reading sheets), `departments.py` (storing).
 
 **FMS panel** (`/fms`, people with the FMS module, only their departments), eleven tabs:
@@ -377,6 +383,10 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Systems**: import the department/system list (CSV: Department, System, Format, Link, Status). A sheet
   system ("FMS" or "Checklist" in Format) shows *Setup pending* until someone with Edit confirms its layout; then it is
   *Connected* and is read every 15 minutes. Systems with status other than "Roll out" are not scored.
+- **Which sheet a system has** (`fms_master.scored_sheet`): in the company's system list the score of each system is taken from a sheet
+  with `IMPORTRANGE("<sheet>", "Data Feeder!H4")`. That sheet is the system's, and comes first among its links: the link in the list
+  is often still the old, closed file. Without such a formula it is the first linked sheet. A connected system moves to the new
+  sheet and is set up again by itself (`departments._follow_list`), unless a person chose its sheet.
 - **Whose login**: a sheet that is not in the shared folder is read with the Google login of the person who connected it
   (`added_by`). When that login ends (Google took it back, or a restart without `APP_SECRET`), the state is *Sign in again*
   (`LOGIN_LOST`) and the page names the person. Their next Google sign-in reads all of it again (`login_back`).
@@ -393,7 +403,8 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
 - **Several tabs, one system** (`fms_tabs.py`, `docs/superpowers/specs/2026-12-28-fms-by-itself-design.md`): tabs with other
   stages or other jobs count together. `judge` leaves out the company's score tab "Data Feeder", copies, a tab with the same jobs
   once more, and last year's list of the same work, and notes why. When two tabs share some jobs both count, their layout says
-  `once`, and `count_once` drops the second copy of each shared job at every read. The first tab is in
+  `once`, and `count_once` drops the second copy of each shared job at every read. When the score tab is the only tab with
+  stages, a person is asked; it lists its jobs twice, and only the first list counts (`_listed_once`). The first tab is in
   `dept_systems.tab` / `layout`, the others in the layout's `more`: always go through `departments.counted(system)`. Each job
   keeps its `tab`; a read takes all counted tabs or none.
 - **Tabs that are not decided yet**: `proposal` of a connected system is not empty when nobody has decided about its tabs: it was
@@ -469,7 +480,7 @@ This is the company's own formula (their "Task Count" / MIS sheets) and is writt
   log and Undo as other sheet edits (`sheet_edit.save_plan`, `apply`). Dates are written as 2026-12-05, which every sheet reads the
   same. A sheet of the shared folder also needs the Company data module. A sheet read with an admin's own login is written only
   with the login of the person who asks (and their Drive changes module), so Google decides whether they may.
-- **Locked weeks**: the live score follows the sheet, so a past week changes when late jobs get done. At the first full
+- **Locked weeks**: the live score follows the sheet, so a past week changes when a date is typed in later or rows change. At the first full
   refresh after 10:00 on the first day of the next week `fms_lock.lock` copies that week's scores; they never change
   again. The Score tab shows "At week close X, now Y". This happens only on the first two days of the week: a week missed
   then, or a department connected later, is not made up. After a change of the first weekday, the old locked weeks are

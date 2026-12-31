@@ -81,7 +81,7 @@ def draft(system_name: str, department: str, tab: str, layout: dict, values: lis
               "- \"Sx pending - doer\": the job is waiting at that stage. \"CLOSED at Sx - status\": the job is closed.",
               "- \"CHECK STATUS\" means the Rules tab has no row for that Stage + Status (the sheet owner adds it)."]
     lines += ["", "## How the score is worked out", "",
-              "- Planned = jobs whose Plan date is in the date range; Actual filled = Done; Actual <= Plan = on time.",
+              "- Planned = jobs whose Plan date is in the date range; Done = Actual filled, up to the range's last day; Actual <= Plan = on time.",
               "- Late = Done - on time; Pending = Planned - Done.",
               "- Score = -(Pending + Late / 2) / Planned x 100 (0 is best, -100 means nothing was done).",
               "- Score over several days: do not add up daily rows; count each job once.",

@@ -302,6 +302,31 @@ def test_only_the_score_tab_has_stages_is_asked_about(hiring):
     assert seen(hiring)["proposal"]["to_check"] == ["the only tab with stages is Data Feeder, the company's own score tab"]
 
 
+DEC = 46357  # 1 December 2026 as Google gives it
+FEEDER = [["", "", "", "", "Planned", "Actual", "", "", "Planned", "Actual"], [],
+          *[["", "", "", "", *([DEC + i + .5, "" if i % 2 else DEC + i + .6] if i < 8 else ["", ""]), "", "",
+             *([DEC + i - 1, "" if i % 2 == 0 else DEC + i - 1] if i else ["", ""])] for i in range(9)]]  # the second list is a row lower
+
+
+def test_a_score_tab_lists_every_job_twice_and_it_counts_once():
+    """"Data Feeder" has the jobs as copied and once more as plain days, for its formulas."""
+    p = fms_tabs.part("Data Feeder", FEEDER, "Delegation")
+    assert len(p["layout"]["stages"]) == 1 and len(p["jobs"]) == 8
+    other = [[*r[:8], *([r[8] + 30, ""] if i > 2 else r[8:])] for i, r in enumerate(FEEDER)]
+    assert len(fms_tabs.part("Data Feeder", other, "Two lists")["jobs"]) == 16  # not the same jobs
+    assert len(fms_tabs.part("FMS", FEEDER, "A work tab")["jobs"]) == 16  # two steps planned for the same day
+
+
+@pytest.mark.db
+def test_a_newer_reader_does_not_bring_the_second_list_back(hiring):
+    hiring.books["sheet-hiring-01"] = {"Data Feeder": FEEDER}
+    asyncio.run(dp.connect_all())
+    asyncio.run(dp.accept(saved()["id"]))
+    assert counts() == {"Data Feeder": 8}
+    db.execute("UPDATE dept_systems SET layout=%s WHERE id=%s", (json.dumps({**json.loads(saved()["layout"]), "reader": 1}), saved()["id"]))
+    assert asyncio.run(dp.refresh_system(saved()["id"]))["ok"] and counts() == {"Data Feeder": 8}
+
+
 @pytest.mark.db
 def test_two_systems_of_one_sheet_are_not_shared_out_by_guess(hiring):
     hiring.grid["rows"].append(row("Joining FMS", "HR", "Roll out", "FMS", "sheet-hiring-01"))

@@ -1,18 +1,27 @@
 """FMS panel: the company's own system list (a sheet like "System Creation FMS", tab "System Details"), read as is.
 Pure: no database, no Google. Input is a grid of cells, each {"text": str, "links": [url, ...]}, because the
-links to a system's sheet, Looker or AppSheet sit inside the cells as hyperlinks, not as text.
+links to a system's sheet, Looker or AppSheet sit inside the cells as hyperlinks, not as text. A cell that takes its value
+from another sheet also has its "formula".
 
 The header row is found by its labels (System Name, Department, Current Status, Format, PC, PS/HOD, Owner); rows
 above it (the sheet's own counts) are ignored. Every link in a system's row is kept, in column order.
+
+A system's sheet is the one its score in the list is taken from (IMPORTRANGE of a "Data Feeder" cell): the link beside it is
+often still the old, closed file, or names two files. Without such a score it is the first linked sheet.
 """
 
 import re
+from collections import Counter
+
+from . import fms_feeder
 
 NO_DEPARTMENT = "No department"
 SHEET_FORMATS = ("fms", "checklist")  # these live in a Google Sheet BSM AI can score; others stay links
 
 _SHEET_ID = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]{6,})")
 _URL = re.compile(r"https?://[^\s,;]+")
+_TAKEN = re.compile(r"""importrange\(\s*"([^"]+)"\s*[,;]\s*"([^"]+)!""", re.I)  # IMPORTRANGE("<link or id>", "<tab>!H4")
+SHEET_URL = "https://docs.google.com/spreadsheets/d/{}/edit"
 STATUS_GROUPS = ("roll_out", "alignment", "hold", "closed", "none")
 
 
@@ -102,6 +111,13 @@ def _header(grid: list[list[dict]]) -> tuple[int, dict[str, int]]:
     raise ValueError("The system list has no heading row with 'System Name' and 'Department'")
 
 
+def scored_sheet(row: list[dict]) -> str:
+    """The sheet whose score tab this row's score comes from (most of its score cells, when they do not agree); "" for none."""
+    found = Counter(sheet_id(where) or where for cell in row for where, tab in _TAKEN.findall(cell.get("formula") or "")
+                    if fms_feeder.is_score_name(tab.strip().strip("'")))
+    return found.most_common(1)[0][0] if found else ""
+
+
 def read(grid: list[list[dict]]) -> dict:
     h, cols = _header(grid)
     systems, skipped, seen = [], [], {}
@@ -127,12 +143,18 @@ def read(grid: list[list[dict]]) -> dict:
                 u = u.strip()
                 if u and u not in urls:
                     urls.append(u)
-        links = [{"kind": link_kind(u), "url": u} for u in urls]
         fmt = get("format")
-        sheet = next((i for u in urls if (i := sheet_id(u))), "") if is_sheet_format(fmt) else ""
+        sheet, scored = "", ""
+        if is_sheet_format(fmt):
+            scored = scored_sheet(row)
+            if scored:  # the sheet in use comes first, for the panel too
+                mine = [u for u in urls if sheet_id(u) == scored] or [SHEET_URL.format(scored)]
+                urls = mine + [u for u in urls if u not in mine]
+            sheet = next((i for u in urls if (i := sheet_id(u))), "")
+        links = [{"kind": link_kind(u), "url": u} for u in urls]
         systems.append({"row": r + 1, "name": name, "department": dept, "status": status_text(get("status")),
                         "format": fmt, "pc": get("pc"), "hod": get("hod"), "owner": get("owner"),
-                        "links": links, "spreadsheet_id": sheet})
+                        "links": links, "spreadsheet_id": sheet, "scored": bool(scored)})
     return {"header_row": h + 1, "systems": systems, "skipped": skipped}
 
 
@@ -149,7 +171,7 @@ def summary(systems: list[dict]) -> list[dict]:
 
 
 def cells_from_grid_data(row_data: list[dict]) -> list[list[dict]]:
-    """Google Sheets API rowData (spreadsheets.get with includeGridData) -> cells with their links."""
+    """Google Sheets API rowData (spreadsheets.get with includeGridData) -> cells with their links and IMPORTRANGE formulas."""
     out = []
     for row in row_data:
         cells = []
@@ -161,6 +183,8 @@ def cells_from_grid_data(row_data: list[dict]) -> list[list[dict]]:
                         for run in v.get("chipRuns") or [])]:
                 if u and u not in links:
                     links.append(u)
-            cells.append({"text": _text(v.get("formattedValue")), "links": links})
+            formula = (v.get("userEnteredValue") or {}).get("formulaValue") or ""
+            cells.append({"text": _text(v.get("formattedValue")), "links": links,
+                          **({"formula": formula} if "importrange" in formula.lower() else {})})
         out.append(cells)
     return out

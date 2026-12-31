@@ -22,10 +22,10 @@ MAX_JOBS = 300    # jobs behind a count
 MAX_DAYS = 366    # the longest period picked by hand
 NO_PERSON = ("juda", "sirf_link", "band")  # states that wait for nobody
 JOBS = "warehouse.dept_stage_jobs j"
-# The counts of the period: which of its jobs each one is.
-COUNTS = {"planned": "TRUE", "done": "j.actual_date IS NOT NULL", "on_time": "j.actual_date <= j.plan_date",
-          "delayed": "j.actual_date > j.plan_date", "pending": "j.actual_date IS NULL",
-          "minus": "(j.actual_date IS NULL OR j.actual_date > j.plan_date)"}  # what costs score: pending in full, delayed by half
+# The counts of the period: which of its jobs each one is. {end}: its last day; work done after it is pending (dept_score).
+COUNTS = {"planned": "TRUE", "done": "j.actual_date <= {end}", "on_time": "j.actual_date <= LEAST(j.plan_date, {end})",
+          "delayed": "(j.actual_date > j.plan_date AND j.actual_date <= {end})", "pending": "(j.actual_date IS NULL OR j.actual_date > {end})",
+          "minus": "(j.actual_date IS NULL OR j.actual_date > LEAST(j.plan_date, {end}))"}  # what costs score: pending in full, delayed by half
 
 
 class Scope:
@@ -95,11 +95,14 @@ def _period(weeks: int, first: date | None, last: date | None, today: date) -> t
     return ds.week_start(last + timedelta(days=1), dp.get_settings()["week_start"]) - timedelta(days=7), first, last
 
 
-def _history(scope: Scope, start: date, end: date) -> list[dict]:
-    """Planned / done / on time per system and week from `start`: many weeks, so counted in the database."""
-    return db.rows("SELECT j.department_id, j.system_id, (j.plan_date - %s::date) / 7 AS week, count(*) AS planned, count(j.actual_date) AS done, "
-                   f"count(*) FILTER (WHERE j.actual_date <= j.plan_date) AS on_time FROM {JOBS} "
-                   f"WHERE {scope.where} AND j.plan_date BETWEEN %s AND %s GROUP BY 1, 2, 3", (start, *scope.args, start, end))
+def _history(scope: Scope, start: date, end: date, *, weekly: bool = False) -> list[dict]:
+    """Planned / done / on time per system: many weeks, so counted in the database. `weekly`: also per week from `start`,
+    each with what was done by its own last day."""
+    week, until = ("(j.plan_date - p.first) / 7", "(p.first + (j.plan_date - p.first) / 7 * 7 + 6)") if weekly else ("0", "p.last")
+    return db.rows(f"SELECT j.department_id, j.system_id, {week} AS week, count(*) AS planned, "
+                   f"count(*) FILTER (WHERE {COUNTS['done'].format(end=until)}) AS done, count(*) FILTER (WHERE {COUNTS['on_time'].format(end=until)}) AS on_time "
+                   f"FROM (SELECT %s::date AS first, %s::date AS last) p, {JOBS} WHERE {scope.where} AND j.plan_date BETWEEN p.first AND p.last GROUP BY 1, 2, 3",
+                   (start, end, *scope.args))
 
 
 def _pooled(rows: list[dict]) -> dict:
@@ -123,7 +126,7 @@ def build(weeks: int = 1, department: str = "", system: str = "", doer: str = ""
 
     earlier = _history(scope, start - (end - start) - timedelta(days=1), start - timedelta(days=1))  # as many days before
     since = head - timedelta(days=7 * (TREND_WEEKS - 1))
-    weekly = _history(scope, since, head + timedelta(days=6))
+    weekly = _history(scope, since, head + timedelta(days=6), weekly=True)
 
     def line(jobs: list[StageJob], old: list[dict] | None = None) -> dict:
         """One row's numbers; with `old`, its counts of as many days before, also the change."""
@@ -332,7 +335,8 @@ def jobs(what: str, weeks: int = 1, department: str = "", system: str = "", doer
     _, start, end = _period(weeks, first, last, today)
     order = "j.plan_date"
     if what in COUNTS:
-        where, args = f"j.plan_date BETWEEN %s AND %s AND {COUNTS[what]}", [start, end, today]
+        where = f"j.plan_date BETWEEN %s AND %s AND {COUNTS[what].format(end='%s::date')}"
+        args = [start, *[end] * (where.count("%s") - 1), today]
         order = "COALESCE(j.actual_date, %s) - j.plan_date DESC, j.plan_date"
     elif what in ("late", *fms_weak.AGES):
         least, most = fms_weak.AGES.get(what, (1, None))

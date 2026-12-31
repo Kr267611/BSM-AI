@@ -1,8 +1,8 @@
 """Locked weeks: a week's scores saved once, soon after the week ends, and never changed again.
 
-The live scores (departments.recompute) follow the sheet: a job done late improves its old week, and a row removed from
-the sheet leaves it. The locked copy keeps what the panel showed at week close. Only the last full week is ever locked;
-making up older weeks later would pass today's numbers off as old ones.
+The live scores (departments.recompute) follow the sheet: an Actual date typed in later improves its old week when the work was
+done inside that week, and a row changed or removed changes it too. The locked copy keeps what the panel showed at week close.
+Only the last full week is ever locked; making up older weeks later would pass today's numbers off as old ones.
 """
 
 import time

@@ -176,10 +176,11 @@ class GoogleBackend:
         return data.get("values", [])
 
     def grid_data(self, sid: str, tab: str) -> list[dict]:
-        """A tab's rowData with each cell's text and links (hyperlinks, rich-text links, smart chips)."""
+        """A tab's rowData with each cell's text, formula and links (hyperlinks, rich-text links, smart chips)."""
         data = self._send("GET", f"{SHEETS}/{sid}", params={
             "ranges": _quote_tab(tab), "includeGridData": "true",
-            "fields": "sheets(data(rowData(values(formattedValue,hyperlink,textFormatRuns(startIndex,format(link(uri))),"
+            "fields": "sheets(data(rowData(values(formattedValue,userEnteredValue(formulaValue),hyperlink,"
+                      "textFormatRuns(startIndex,format(link(uri))),"
                       "chipRuns(chip(richLinkProperties(uri)))))))"}).json()
         sheets = data.get("sheets") or [{}]
         return ((sheets[0].get("data") or [{}])[0]).get("rowData", [])
@@ -624,7 +625,8 @@ def sheet_info(spreadsheet_id: str) -> dict:
 @server.tool(annotations=READ)
 def sheet_links(spreadsheet_id: str, tab: str = "") -> dict:
     """Sheet ke ek tab ki saari cells ka text aur unme lage links (hyperlink, smart chip). Jaise system list jisme
-    har system ki sheet / Looker / AppSheet ka link cell mein laga hota hai."""
+    har system ki sheet / Looker / AppSheet ka link cell mein laga hota hai. Jo cell dusri sheet se value leta hai
+    (IMPORTRANGE), uska formula bhi."""
     f = _file(spreadsheet_id, GSHEET)
     tabs = [t["tab"] for t in B.sheet_meta(spreadsheet_id)["tabs"]]
     tab = tab or tabs[0]
@@ -639,7 +641,9 @@ def sheet_links(spreadsheet_id: str, tab: str = "") -> dict:
                                  *((r.get("format") or {}).get("link", {}).get("uri") for r in v.get("textFormatRuns") or []),
                                  *(((r.get("chip") or {}).get("richLinkProperties") or {}).get("uri")
                                    for r in v.get("chipRuns") or [])] if u]
-            cells.append({"text": str(v.get("formattedValue") or "").strip(), "links": list(dict.fromkeys(links))})
+            formula = (v.get("userEnteredValue") or {}).get("formulaValue") or ""
+            cells.append({"text": str(v.get("formattedValue") or "").strip(), "links": list(dict.fromkeys(links)),
+                          **({"formula": formula} if "importrange" in formula.lower() else {})})
         rows.append(cells)
     return {"spreadsheet": f["name"], "spreadsheet_id": f["id"], "tab": chosen, "rows": rows}
 

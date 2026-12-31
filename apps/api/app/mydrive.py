@@ -261,7 +261,8 @@ def _sheet_values(file_id: str, tab: str, raw: bool = False) -> tuple[str, list[
 
 
 def _sheet_cells(file_id: str, tab: str) -> list[list[dict]]:
-    """A tab's cells with their links (hyperlinks, rich-text links, smart chips), for the FMS panel's system list."""
+    """A tab's cells with their links (hyperlinks, rich-text links, smart chips) and IMPORTRANGE formulas, for the FMS panel's
+    system list."""
     from . import fms_master
     file_id = _file_id(file_id)
     info = _get(f"{SHEETS}/{file_id}", {"fields": "sheets.properties.title"})
@@ -271,7 +272,8 @@ def _sheet_cells(file_id: str, tab: str) -> list[list[dict]]:
         raise ToolInputError(f"Tab '{tab}' not found. Tabs: {', '.join(tabs)}")
     data = _get(f"{SHEETS}/{file_id}", {
         "ranges": "'" + chosen.replace("'", "''") + "'", "includeGridData": "true",
-        "fields": "sheets(data(rowData(values(formattedValue,hyperlink,textFormatRuns(startIndex,format(link(uri))),"
+        "fields": "sheets(data(rowData(values(formattedValue,userEnteredValue(formulaValue),hyperlink,"
+                  "textFormatRuns(startIndex,format(link(uri))),"
                   "chipRuns(chip(richLinkProperties(uri)))))))"})
     sheets = data.get("sheets") or [{}]
     return fms_master.cells_from_grid_data(((sheets[0].get("data") or [{}])[0]).get("rowData", []))

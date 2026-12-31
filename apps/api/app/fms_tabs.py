@@ -46,10 +46,22 @@ def marks(values: list[list], layout: dict) -> dict[int, tuple[str, ...]]:
     return {i: tuple(t for t in r if seen[t] <= RARE)[:MARKS] for i, r in rows.items()}
 
 
+def _listed_once(layout: dict, jobs: list) -> tuple[dict, list]:
+    """A score tab lists its jobs twice, as copied and as plain days (not always in the same rows): only the first list counts."""
+    lists: dict[str, Counter] = {}
+    for s in layout["stages"]:
+        own = Counter((j.plan, j.actual) for j in jobs if j.stage == s["name"])
+        if not own or all((own & other).total() < SAME * own.total() for other in lists.values()):
+            lists[s["name"]] = own
+    return {**layout, "stages": [s for s in layout["stages"] if s["name"] in lists]}, [j for j in jobs if j.stage in lists]
+
+
 def part(tab: str, values: list[list], system: str) -> dict:
     """One tab read in full: its stages, its jobs, and what tells its rows apart. ValueError when it has no stages."""
     layout = fms_layout.detect(values, title=tab)
     jobs, unparsed = fms_layout.extract(values, layout, system)
+    if SCORE_TAB.match(tab):
+        layout, jobs = _listed_once(layout, jobs)
     return {"tab": tab, "layout": layout, "jobs": jobs, "unparsed": unparsed, "unread": fms_layout.unread(values, layout),
             "rows": len(values), "header": [str(c) for c in values[layout["header_row"] - 1]], "marks": marks(values, layout)}
 

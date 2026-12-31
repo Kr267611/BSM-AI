@@ -247,7 +247,7 @@ def test_a_system_moved_to_another_department_keeps_its_doers_contacts(api):
     ok(save(api, doer="Store Team", phone="9000000002"))
     ok(save(api, doer="Store Team", phone="9000000003", dept=api.store))
     db.execute("UPDATE dept_systems SET from_master=1 WHERE name='Order FMS'")
-    dp._apply_master([{"name": "Order FMS", "department": "Store", "links": [], "status": "Roll out", "spreadsheet_id": "SA",
+    dp._apply_master([{"name": "Order FMS", "department": "Store", "links": [], "status": "Roll out", "spreadsheet_id": "SA", "scored": False,
                        "format": "FMS", "pc": "", "hod": "", "owner": ""}], ADMIN)
     saved = fms_doers.contacts(api.store["id"])
     assert (saved["crm team"]["phone"], saved["crm team"]["email"]) == ("919876543210", STAFF)

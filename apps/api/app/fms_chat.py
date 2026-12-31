@@ -304,7 +304,7 @@ def fms_scoring(args: dict) -> dict:
     mine = _mine()
     s = departments.get_settings()
     out = {
-        "formula": f"Score = {FORMULA}, rounded to 2 places like the sheets; 0 is best, -100 is nothing done.",
+        "formula": f"Score = {FORMULA}, rounded to 2 places like the sheets; 0 is best, -100 is nothing done. Work done after the last day of the period is pending for that period.",
         "stage_job": "Each stage of each sheet row with a Plan date is one stage-job, counted in the week of its Plan date.",
         "planned": "Stage-jobs whose Plan date is in the period.",
         "done_on_time": "Actual date on or before the Plan date.",

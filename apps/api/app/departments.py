@@ -801,7 +801,7 @@ async def _relearn(s: dict) -> dict:
         layout = {**old, "reader": fms_layout.READER}
         with suppress(ValueError):  # no stages any more: the read itself says that the layout changed
             new = fms_layout.detect(heads[tab], title=tab)
-            if fms_layout.check(heads[tab], old) and fms_layout.pairs(old) <= fms_layout.pairs(new):
+            if not fms_feeder.is_score_name(tab) and fms_layout.check(heads[tab], old) and fms_layout.pairs(old) <= fms_layout.pairs(new):
                 told = {(x["plan_col"], x["actual_col"]): x for x in old["stages"] if x.get("answered")}  # a person's word stays
                 new = {**new, "stages": [told.get((x["plan_col"], x["actual_col"]), x) for x in new["stages"]],
                        "signature": {**new["signature"], **(old["signature"] if told else {})}, **{k: old[k] for k in ("people", "once") if old.get(k)}}
@@ -973,7 +973,7 @@ async def run_check(*, sheet_id: str, source: str, tab: str, doer: str, email: s
         if system and not flag:
             jobs_ = jobs_in_range(system["department_id"], sc["date_from"], sc["date_to"], doer=doer,
                                   system=system["id"])
-            ours = _ours(ds.score_range(jobs_, sc["date_from"], sc["date_to"]))
+            ours = _ours(ds.score_range(jobs_, sc["date_from"], sc["date_to"], whenever=True))
             match = all(ours[k] == sheet[k] for k in fms_check.COUNTS)
             row.update(ours=ours, match=match)
             depts.add(system["department_id"])
@@ -1064,6 +1064,20 @@ def _status_of(text: str) -> str:
     return ROLL_OUT if fms_master.status_text(text) == "Roll out" else fms_master.status_text(text)
 
 
+def _follow_list(c: dict, it: dict) -> bool:
+    """Take a connected system off the old file when the list's own score comes from another one now, so that its stages are
+    looked for there. Only while it uses the sheet the list gave last time: one that a person chose stays."""
+    before = next(iter(linked_sheets(c)), "")
+    if not (c["layout"] and it["scored"] and c["spreadsheet_id"] == before != it["spreadsheet_id"]):
+        return False
+    if not db.rows("UPDATE dept_systems SET layout='', tab='', tabs='', proposal='', health='', last_error='', last_read_at=NULL "
+                   "WHERE id=%s AND spreadsheet_id=%s AND layout=%s RETURNING id", (c["id"], before, c["layout"])):
+        return False  # an admin sets it up at this very moment
+    db.execute("DELETE FROM warehouse.dept_stage_jobs WHERE system_id=%s", (c["id"],))  # not this system's work any more
+    db.execute("DELETE FROM dept_methods WHERE system_id=%s", (c["id"],))
+    return True
+
+
 def _apply_master(items: list[dict], added_by: str) -> dict:
     """Add or update every system of the list. Never deletes: a system no longer listed is only marked."""
     from . import fms_doers  # it uses this module
@@ -1087,6 +1101,8 @@ def _apply_master(items: list[dict], added_by: str) -> dict:
             cur = cur if len(cur) == 1 else []
         if cur:
             c = cur[0]
+            if _follow_list(c, it):
+                touched.add(c["department_id"])
             # A system that is set up keeps its sheet, also when an admin sets it up at this very moment (hence the CASEs).
             db.execute("UPDATE dept_systems SET department_id=%(dept)s, name=%(name)s, format=%(format)s, status=%(status)s, "
                        "pc=%(pc)s, hod=%(hod)s, owner=%(owner)s, links=%(links)s, from_master=1, in_master=1, "

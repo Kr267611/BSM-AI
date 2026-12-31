@@ -90,7 +90,7 @@ export function SystemMatch({ match, system, edit, onChecked }: { match: Match |
         {m?.ours && (
           <div className="mt-3">
             <Both match={m} />
-            {m.until_end && <p className="mt-2 text-[13px] text-ink-3">Work done after the last of these days is not counted here, so the score above can be a little better.</p>}
+            {m.until_end === false && <p className="mt-2 text-[13px] text-ink-3">This sheet also counts work done after the last of these days, and both numbers here do so. BSM AI’s own scores count it as pending, so they can be a little lower.</p>}
           </div>
         )}
         {m && <Reasons match={m} />}

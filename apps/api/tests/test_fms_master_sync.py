@@ -1,6 +1,7 @@
 """FMS panel fed by the company's system list sheet: sync, auto-detected stages, one-click accept.
 Fake readers only (sample grids, sample names); nothing talks to Google."""
 import asyncio
+import json
 from datetime import date
 
 import pytest
@@ -172,6 +173,57 @@ def test_accept_without_proposal_is_400(env):
     connect(env)
     _, s = systems(env)
     assert env.post(f"/api/fms/systems/{s['Order FMS']['id']}/accept", headers=H(ADMIN)).status_code == 400
+
+
+def scored_row(sheet, *linked):
+    """Order FMS with `linked` files, and a score cell that reads `sheet`."""
+    r = row("Order FMS", "Production", "Roll out", "FMS", "x")
+    r[7] = c("file", *(SHEET.format(x) for x in linked))
+    return [*r, {**c("-50"), "formula": f'=IMPORTRANGE("{SHEET.format(sheet)}","Data Feeder!H4")'}]
+
+
+def order(api):
+    return systems(api)[1]["Order FMS"]
+
+
+def test_a_system_read_from_the_old_file_moves_to_the_one_the_companys_score_reads(env):
+    """Connected when only the link was looked at: the link still names a closed file, so the checklist looked empty."""
+    env.grid["rows"][2] = scored_row("sheet-order-01", "sheet-order-01")
+    connect(env)
+    asyncio.run(dp.by_itself())
+    assert order(env)["state"] == "juda" and db.rows("SELECT count(*) AS n FROM warehouse.dept_stage_jobs")[0]["n"] == 4
+    sid = order(env)["id"]
+    old = json.dumps([{"kind": "Sheet", "url": SHEET.format("sheet-closed-61")}])
+    db.execute("UPDATE dept_systems SET spreadsheet_id='sheet-closed-61', links=%s, link=%s WHERE id=%s", (old, SHEET.format("sheet-closed-61"), sid))
+
+    asyncio.run(dp.sync_master())
+    s = order(env)
+    assert (s["id"], s["spreadsheet_id"], s["state"], s["link"]) == (sid, "sheet-order-01", "setup_baaki", SHEET.format("sheet-order-01"))
+    assert db.rows("SELECT 1 FROM warehouse.dept_stage_jobs") == []  # the closed file's jobs are not this system's work
+    assert db.rows("SELECT 1 FROM warehouse.dept_weekly_scores WHERE planned > 0") == []
+    asyncio.run(dp.by_itself())
+    assert order(env)["state"] == "juda" and db.rows("SELECT count(*) AS n FROM warehouse.dept_stage_jobs")[0]["n"] == 4
+
+
+def test_the_sheet_a_person_chose_stays_whatever_the_list_says(env):
+    env.grid["rows"][2] = scored_row("sheet-order-01", "sheet-closed-61")
+    connect(env)
+    asyncio.run(dp.by_itself())
+    db.execute("UPDATE dept_systems SET spreadsheet_id='sheet-by-hand-1' WHERE id=%s", (order(env)["id"],))
+    asyncio.run(dp.sync_master())
+    assert (order(env)["spreadsheet_id"], order(env)["state"]) == ("sheet-by-hand-1", "juda")
+    env.grid["rows"][2] = scored_row("sheet-next-year", "sheet-closed-61")
+    asyncio.run(dp.sync_master())
+    assert (order(env)["spreadsheet_id"], order(env)["state"]) == ("sheet-by-hand-1", "juda")
+
+
+def test_a_new_file_in_the_score_formula_is_followed(env):
+    env.grid["rows"][2] = scored_row("sheet-order-01", "sheet-order-01")
+    connect(env)
+    asyncio.run(dp.by_itself())
+    env.grid["rows"][2] = scored_row("sheet-next-year", "sheet-order-01")
+    asyncio.run(dp.sync_master())
+    assert (order(env)["spreadsheet_id"], order(env)["state"]) == ("sheet-next-year", "setup_baaki")
 
 
 def test_set_up_system_keeps_its_sheet_on_resync(env):
