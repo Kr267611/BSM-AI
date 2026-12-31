@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import date, timedelta
 
-from . import db, departments as dp, dept_score as ds, fms_match, fms_method, fms_weak
+from . import db, departments as dp, dept_score as ds, fms_match, fms_method, fms_people, fms_weak
 from .dept_score import StageJob
 
 TREND_WEEKS = 8
@@ -45,6 +45,8 @@ class Scope:
         self.doer = " ".join(doer.split())
         if self.doer and not self.department:
             raise ValueError("Pick the doer's department")
+        if self.doer:  # a link may have another way to write the name
+            self.doer = fms_people.find([self.department], self.doer).get(self.department, self.doer)
         self.level = "doer" if self.doer else "system" if self.system else "department" if self.department else "all"
         self.ids = [d for d in self.names if not self.department or d == self.department]
         self.systems = [s for s in self.every if s["department_id"] in self.ids and (not self.system or s is self.system)]

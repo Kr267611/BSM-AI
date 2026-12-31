@@ -226,6 +226,8 @@ lines only); nobody else can.
 | | `fms_dashboard.py` | The FMS dashboard: one answer with score, work of today, stuck work, and the state of every system |
 | | `fms_chat.py` | The FMS Bot's chat tools (Ask FMS): systems, scores over 1-8 weeks, weak spots, scoring rules, a sheet's live rows with formulas, refresh |
 | | `fms_lock.py` | Locked weeks: a week's scores saved once after it ends (`dept_locked_scores`) |
+| | `fms_employees.py` | The company's employee list from an Excel file, whom a text in a sheet names, and which employee that is; pure |
+| | `fms_people.py` | Keeps the employee list, ties every doer of the sheets to an employee and gives a person one name in the jobs; what people said about it |
 | | `fms_doers.py` | Doer list (WhatsApp number, login email, HOD) and My score (a person's own jobs by their login email) |
 | | `fms_remind.py` | Ready WhatsApp messages for doers and HODs with late jobs, and who opened them; sends nothing itself |
 | | `fms_report.py` | Weekly report: built once when a week is locked, read per person's departments |
@@ -259,7 +261,7 @@ lines only); nobody else can.
 | Search | `doc_files`, `doc_chunks` (text + pgvector embedding) |
 | Devices | `pc_devices`, `chrome_devices` (only SHA-256 hashes of keys) |
 | Quality | `runs`, `eval_runs` |
-| Departments | `departments`, `dept_systems`, `dept_methods` (how each system works), `dept_answers` (people's answers about each sheet), `dept_books` (every tab of each Google Sheet as BSM AI understood it), `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers`, `dept_heads`, `dept_reminders`, `dept_reports` |
+| Departments | `departments`, `dept_systems`, `dept_methods` (how each system works), `dept_answers` (people's answers about each sheet), `dept_books` (every tab of each Google Sheet as BSM AI understood it), `dept_checks`, `dept_doer_alias`, `dept_locked_scores`, `dept_doers` (who each doer is, a row per text in the sheets), `fms_employees` (the employee list), `dept_heads`, `dept_reminders`, `dept_reports` |
 
 **`warehouse` = business data the agent may query** with SQL:
 
@@ -455,7 +457,7 @@ This is the company's own formula (their "Data Feeder", "Task Count" and MIS she
   with planned, done, late, pending, score, late now, average delay (days, over the period's jobs behind their plan) and
   the open job waiting longest (any week); pooled totals per department and for all; and `without`, every rolled-out
   system that has no numbers, with the reason.
-- **Doer-wise** (`?tab=bydoer`, `GET /api/fms/by-doer?weeks=1|4|8`, `fms_weak.by_doer`): every doer (a name inside one
+- **Doer-wise** (`?tab=bydoer`, `GET /api/fms/by-doer?weeks=1|4|8`, `fms_weak.by_doer`): every doer (a person inside one
   department) in one list, best score first, with the same columns and the score in each of their systems. Doers with fewer
   than 5 planned jobs are not ranked: they are listed apart (`few`), and jobs without a doer name are counted (`no_name`).
 - **Weak spots** (`?tab=weak`, `GET /api/fms/weak-spots?weeks=1|4|8`): over the last 1, 4 or 8 full weeks, the systems
@@ -465,7 +467,7 @@ This is the company's own formula (their "Data Feeder", "Task Count" and MIS she
   opens its jobs (`/api/departments/{id}/jobs` takes `weeks` and `stage`).
 - **Ask FMS** (`?tab=ask`, people with Chat too): the FMS Bot's chat inside the panel (`<Chat bot="fms" />`, the URL
   does not change). Its tools (`fms_chat.py`, in `tools.FMS_TOOLS`) give the panel's own numbers for the person's
-  departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, every system or every doer side by side, or the jobs),
+  departments only: `fms_systems`, `fms_scores` (department, system, doer or stage over 1-8 weeks, every system or every doer side by side, the jobs, or the names tied to no employee),
   `fms_weak_spots` (weakest and best doers department-wise, or the weak doers of one `system`), `fms_scoring` (formula, settings, a system's skill),
   `fms_sheet_tab` (any tab of a system's sheet, also while its setup is pending or when it is not scored; `sheet` picks
   one of several linked sheets, which open with the admin's login only for people who see every department: the list of tabs with headings, rows,
@@ -485,7 +487,15 @@ This is the company's own formula (their "Data Feeder", "Task Count" and MIS she
   again. The Score tab shows "At week close X, now Y". This happens only on the first two days of the week: a week missed
   then, or a department connected later, is not made up. After a change of the first weekday, the old locked weeks are
   shown for the new weeks with nearly the same days, and those days are not locked a second time.
-- **Doers** and **Reminders** (FMS edit only, they hold phone numbers): employee IDs, numbers and emails per doer and department; every
+- **Who each doer is** (Doers tab, `fms_employees.py`, `fms_people.py`, spec `docs/superpowers/specs/2026-12-31-fms-employees-design.md`):
+  someone with FMS edit for all departments adds the employee list (`POST /api/fms/employees`, .xlsx or .csv; code, name, team, designation and
+  phone are kept, not the birth date). After every read `fms_people.settle` ties each name of the sheets to an employee and joins the ways to write
+  one person: `dept_stage_jobs.doer` holds the one name that is shown and scored, `written` the sheet's own text where it differs. BSM AI ties a name
+  by itself only when something besides the name fits (the department, the title Master, a surer sheet). The others are listed under "Who is this?"
+  (`GET /api/fms/people`), and one pick holds for all sheets (`POST /api/fms/people`; "" = not in the list, `apart` = not the person of the same name).
+  Everything that takes a doer's name also takes another way to write it, the full name or the employee ID (`fms_people.find`). Locked weeks stay as saved;
+  a person locked under two names is added up when they are read (`fms_lock.rows`).
+- **Doers** and **Reminders** (FMS edit only, they hold phone numbers): employee IDs, numbers (the employee list's, unless another is typed) and emails per doer and department; every
   day a ready message per doer with late jobs, and one for the HOD with jobs 3 or more days late. A person opens it in
   WhatsApp (`wa.me` link) and presses Send. The wording can be changed on the Reminders tab.
 - **Weekly report**: saved with the lock, in locked numbers; copy it or share it on WhatsApp.

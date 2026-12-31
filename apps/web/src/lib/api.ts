@@ -347,7 +347,12 @@ export async function uploadChatFile(file: Blob, name: string, thumb: string, si
   const form = new FormData();
   form.append("file", file, name);
   if (thumb) form.append("thumb", thumb);
-  const res = await fetch(`${API_URL}/api/chat-files`, { method: "POST", headers: authHeaders(), body: form, signal, cache: "no-store" });
+  return postForm<ChatFile>("/api/chat-files", form, signal);
+}
+
+/** Sends a form with a file. Throws with the server's words. */
+export async function postForm<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, { method: "POST", headers: authHeaders(), body: form, signal, cache: "no-store" });
   keepFreshToken(res);
   if (!res.ok) {
     handleUnauthorized(res);
@@ -357,7 +362,7 @@ export async function uploadChatFile(file: Blob, name: string, thumb: string, si
     } catch {}
     throw new Error(String(detail));
   }
-  return (await res.json()) as ChatFile;
+  return (await res.json()) as T;
 }
 
 /** POST /api/chat and read the Server-Sent Events stream. */

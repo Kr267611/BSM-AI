@@ -8,7 +8,7 @@ Only the last full week is ever locked; making up older weeks later would pass t
 import time
 from datetime import date, datetime, timedelta
 
-from . import db, dept_score as ds
+from . import db, dept_score as ds, fms_people
 
 LOCK_HOUR = 10  # on the first day of the next week: the last day's entries can still be filled in before this
 LOCK_DAYS = 2   # and only on the first two days: a score taken later is not the one at week close
@@ -62,7 +62,17 @@ def near(week: date) -> date:
 
 
 def rows(week: date) -> list[dict]:
-    return db.rows("SELECT * FROM dept_locked_scores WHERE week_start=%s", (week,))
+    """The saved scores of a week. A person locked under several names has one score here: the counts together (fms_people)."""
+    names, out = fms_people.joined(), {}
+    for r in db.rows("SELECT * FROM dept_locked_scores WHERE week_start=%s", (week,)):
+        doer = names.get((r["department_id"], ds.normal_doer(r["doer"])), r["doer"])
+        k = (r["department_id"], r["system_id"], ds.normal_doer(doer))
+        if one := out.get(k):
+            one.update({c: one[c] + r[c] for c in ("planned", "done", "done_on_time", "late", "pending")})
+            one["score_pct"] = ds.company_score(one["planned"], one["done"], one["done_on_time"])
+        else:
+            out[k] = {**r, "doer": doer}
+    return list(out.values())
 
 
 def locked(week: date) -> dict[tuple[str, str, str], dict]:

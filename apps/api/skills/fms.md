@@ -84,6 +84,14 @@ Rules tab mein jo status nahi hai wo kahan jaata hai, aur jis stage ka Actual co
 - Jawab ka andaza mat lagao; jo user bole wahi save karo. Ek baar mein ek stage poochho, apna andaza bata ke.
 - Jawab system ki skill mein "Questions answered by people" mein milte hain. Wahan aur sheet mein farak ho to log ka jawab sahi maano.
 
+## Doer kaun hai (employee list)
+
+Company ki employee list FMS page > Doers mein hai. BSM AI har naam ko ek employee se jodta hai: "RAMESHBHAI", "Ramesh Sir" aur "PC - Ramesh" ek hi
+insaan, ek hi score. fms_scores mein doer ka naam kisi bhi tarah likho, poora naam ya employee ID bhi chalega.
+- Kaunse naam kisi employee se nahi jude: **fms_scores show='names'**. Andaza mat lagao ki kaun hai; user ko Doers tab pe chunne ko kaho.
+- Role ("HOD") ya ek cell mein do naam ("Asha / Ramesh") ka score kisi ek insaan ka nahi hota. Sheet mein ek hi naam likhna sahi hai.
+- **warehouse.dept_stage_jobs** mein doer = wahi ek naam; written = sheet ka apna likha naam, jab alag ho.
+
 ## MIS score (company ka formula)
 
 Ek hi score, negative mein (0 = perfect, -100 = kuch nahi hua). Company ki scoring sheets (Task Count,

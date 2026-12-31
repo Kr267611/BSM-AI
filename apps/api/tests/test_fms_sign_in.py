@@ -186,7 +186,7 @@ def test_the_company_list_is_read_again_too(client, google, monkeypatch):
     assert run(dp.sync_master())["ok"] is False
     assert dp.master()["last_error"] == dp.LOGIN_LOST
     sign_in(client, google)
-    assert soon(lambda: "Order FMS" in states()) and dp.master()["last_error"] == ""
+    assert soon(lambda: "Order FMS" in states() and dp.master()["last_error"] == "")
 
 
 def test_the_panel_says_whose_login_is_needed(client, google, monkeypatch):

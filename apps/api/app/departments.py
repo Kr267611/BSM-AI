@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
-from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_match, fms_method, fms_questions, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
+from . import access, db, dept_score as ds, fms_check, fms_feeder, fms_weak, fms_import, fms_layout, fms_lock, fms_master, fms_match, fms_method, fms_people, fms_questions, fms_skill, fms_tabs, google_login, mcp_hub, mydrive, store
 from .config import APP_TZ
 
 log = logging.getLogger("bsm.departments")
@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS dept_doer_alias (department_id TEXT, alias TEXT, doer
     PRIMARY KEY (department_id, alias));
 CREATE TABLE IF NOT EXISTS warehouse.dept_stage_jobs (system_id TEXT, department_id TEXT, department TEXT,
     system TEXT, row_no INTEGER, row_key TEXT, stage TEXT, doer TEXT, plan_date DATE, actual_date DATE);
-ALTER TABLE warehouse.dept_stage_jobs ADD COLUMN IF NOT EXISTS tab TEXT NOT NULL DEFAULT '';
+ALTER TABLE warehouse.dept_stage_jobs ADD COLUMN IF NOT EXISTS tab TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS written TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_dept_idx ON warehouse.dept_stage_jobs (department_id);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_system_idx ON warehouse.dept_stage_jobs (system_id);
 CREATE INDEX IF NOT EXISTS dept_stage_jobs_plan_idx ON warehouse.dept_stage_jobs (plan_date);
@@ -108,7 +109,7 @@ def init() -> None:
         con.execute("""UPDATE dept_systems SET proposal='' WHERE proposal LIKE '%in with Google again%'
                        AND proposal NOT LIKE '%"login"%' AND layout=''""")
     from . import fms_answers, fms_doers, fms_remind, fms_report, fms_shelf  # they use this module
-    for part in (fms_answers, fms_doers, fms_remind, fms_report, fms_shelf):
+    for part in (fms_answers, fms_doers, fms_people, fms_remind, fms_report, fms_shelf):
         part.init()
 
 
@@ -744,20 +745,22 @@ async def preview(spreadsheet_id: str, tab: str, source: str, email: str, system
 # Reading a sheet has two parts. Waiting for Google happens on the server's main line, which answers every request
 # meanwhile. Everything else (cells to jobs, saving, scores) runs in a worker thread, or it would keep everybody waiting.
 _JOB_COLS = "system_id, row_no, row_key, stage, doer, plan_date, actual_date, tab"  # in StageJob's order
-_ALL_COLS = "department_id, department, system, " + _JOB_COLS
+_ALL_COLS = "department_id, department, system, " + _JOB_COLS + ", written"  # the doer as the sheet writes it, where the shown name differs
 _READ_FROM = ("department_id", "status", "kind", "source", "spreadsheet_id", "tab", "layout")
 
 
 def _write_jobs(system: dict, jobs: list[ds.StageJob]) -> bool:
     """Save the jobs read from a system's sheet; nothing is written when they are the saved ones. One writer per system
     at a time. False: the system was removed, closed, moved or set up again since `system` was loaded, so nothing is saved."""
+    names = fms_people.joined([system["department_id"]])
     with db.connection() as con, con.transaction():
         now = con.execute("SELECT s.*, d.name AS department FROM dept_systems s JOIN departments d ON d.id = s.department_id "
                           "WHERE s.id=%s FOR UPDATE OF s", (system["id"],)).fetchone()
         if not now or any(now[k] != system[k] for k in _READ_FROM):
             return False
-        new = [(now["department_id"], now["department"], now["name"], now["id"], j.row_no, j.row_key, j.stage, j.doer, j.plan,
-                j.actual, j.tab) for j in jobs]
+        dept = system["department_id"]
+        new = [(dept, now["department"], now["name"], now["id"], j.row_no, j.row_key, j.stage, doer, j.plan, j.actual, j.tab, written)
+               for j in jobs for doer, written in [fms_people.as_shown(dept, j.doer, names)]]
         with con.cursor(row_factory=tuple_row) as cur:
             old = cur.execute(f"SELECT {_ALL_COLS} FROM warehouse.dept_stage_jobs WHERE system_id=%s", (system["id"],)).fetchall()
             if Counter(old) == Counter(new):
@@ -853,6 +856,13 @@ def _save_read(s: dict, read: list[dict]) -> dict:
     return {"ok": True, "jobs": len(jobs), "unparsed": unparsed}
 
 
+def settle_people(*also: str) -> None:
+    """Work out again who each doer is (fms_people), and score the departments where that changed something, and `also` these."""
+    for dept_id in fms_people.settle() | set(also):
+        with suppress(KeyError):  # removed meanwhile
+            recompute(dept_id)
+
+
 async def refresh_system(system_id: str, read: list[dict] | None = None, rescore: bool = True) -> dict:
     """Read a system's sheet again (or take what _read_tabs just `read`) and score its department; `rescore` False: the
     caller does that."""
@@ -873,7 +883,7 @@ async def refresh_system(system_id: str, read: list[dict] | None = None, rescore
         db.execute("UPDATE dept_systems SET last_error=%s WHERE id=%s", (msg[:300], system_id))
         return {"ok": False, "error": msg[:300]}
     if rescore and not out.get("skipped"):
-        await asyncio.to_thread(recompute, s["department_id"])
+        await asyncio.to_thread(settle_people, s["department_id"])
     return out
 
 
@@ -886,6 +896,7 @@ async def _read_all(systems: list[dict]) -> dict:
                 out[s["id"]] = await refresh_system(s["id"], rescore=False)
         with suppress(KeyError):
             await asyncio.to_thread(recompute, dept_id)
+    await asyncio.to_thread(settle_people)
     return out
 
 
@@ -1007,10 +1018,10 @@ def check_jobs(system_id: str, doer: str, start: date, end: date, today: date | 
     """BSM AI's stage-jobs behind one accuracy-check cell, to compare with the sheet by hand."""
     today = today or _today()
     s = _system(system_id)
-    want = ds.normal_doer(doer) if doer else None
+    is_it = fms_people.is_doer([s["department_id"]], doer)
     rows = db.rows(f"{_JOB_ROWS}j.system_id=%s AND j.plan_date BETWEEN %s AND %s "
                    "ORDER BY j.row_no, j.stage", (s["id"], start, end))
-    return [_job_out(r, today) for r in rows if not want or ds.normal_doer(r["doer"]) == want]
+    return [_job_out(r, today) for r in rows if is_it(r["department_id"], r["doer"])]
 
 
 # ---- the company's system list (master sheet) ----------------------------------------------
@@ -1638,8 +1649,8 @@ def _stage_pairs(dept_ids: list[str], start: date, end: date, today: date | None
 def jobs_in_range(dept_id: str, start: date, end: date, doer: str | None = None,
                   system: str | None = None) -> list[ds.StageJob]:
     """A department's stage-jobs planned from start to end (both included), optionally one doer / one system id."""
-    want = ds.normal_doer(doer) if doer else None
-    return [j for _, j in _stage_pairs([dept_id], start, end, system_id=system) if not want or ds.normal_doer(j.doer) == want]
+    is_it = fms_people.is_doer([dept_id], doer)
+    return [j for d, j in _stage_pairs([dept_id], start, end, system_id=system) if is_it(d, j.doer)]
 
 
 def _weeks(today: date | None = None) -> list[date]:
@@ -1823,8 +1834,8 @@ def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, we
         where.append("j.actual_date IS NULL AND j.plan_date < %s")
         args.append(today)
     rows = db.rows(_JOB_ROWS + " AND ".join(where), tuple(args))
-    want = ds.normal_doer(doer) if doer else None
-    out = [_job_out(r, today) for r in rows if not want or ds.normal_doer(r["doer"]) == want]
+    is_it = fms_people.is_doer([dept_id], doer)
+    out = [_job_out(r, today) for r in rows if is_it(dept_id, r["doer"])]
     return sorted(out, key=lambda j: (-j["delay_days"], j["system"], j["row_no"], j["stage"]))
 
 
@@ -1848,8 +1859,8 @@ def period_scores(dept_ids: list[str], weeks: int = 1, week: str | date | None =
     today = today or _today()
     settings = get_settings()
     _, start, end = period(weeks, week, today)
-    want = ds.normal_doer(doer) if doer else ""
-    every = [j for _, j in _stage_pairs(dept_ids, start, end, today, system_id) if not want or ds.normal_doer(j.doer) == want]
+    is_it = fms_people.is_doer(dept_ids, doer)
+    every = [j for d, j in _stage_pairs(dept_ids, start, end, today, system_id) if is_it(d, j.doer)]
     inside = [j for j in every if start <= j.plan <= end]
     names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM dept_systems")}
 

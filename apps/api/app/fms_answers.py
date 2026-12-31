@@ -5,7 +5,7 @@ import asyncio
 import json
 import time
 
-from . import db, departments, dept_score as ds, fms_doers, fms_questions as fq, store
+from . import db, departments, dept_score as ds, fms_doers, fms_people, fms_questions as fq, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dept_answers (system_id TEXT NOT NULL, key TEXT NOT NULL, tab TEXT NOT NULL DEFAULT '',
@@ -45,9 +45,10 @@ def _known(system_ids: list[str]) -> dict[str, dict]:
 
 
 def _with_id(department_ids: list[str]) -> dict[str, set[str]]:
-    """The doers with an employee ID, by department."""
+    """The doers with an employee ID, or of whom a person said that they have none, by department."""
     out: dict[str, set[str]] = {}
-    for r in db.rows("SELECT department_id, doer_key FROM dept_doers WHERE emp_id<>'' AND department_id = ANY(%s)", (department_ids,)):
+    for r in db.rows("SELECT department_id, doer_key FROM dept_doers WHERE (emp_id<>'' OR emp_by=%s) AND department_id = ANY(%s)",
+                     (fms_people.NOBODY, department_ids)):
         out.setdefault(r["department_id"], set()).add(r["doer_key"])
     return out
 
@@ -199,7 +200,10 @@ def _save(system_id: str, answers: list[dict], by: str) -> tuple[dict, bool]:
     looked = json.loads(_known([system_id])[system_id]["cols"] or "{}")
     after = settle(before, [{"tab": t, "fits": True, "columns": x["columns"]} for t, x in looked.items()])
     write_skill(system_id)
-    return after, _counted_by(before) != _counted_by(after)
+    again = _counted_by(before) != _counted_by(after)
+    if not again and any(q["kind"] == fq.PERSON for q in new):  # a new ID can make two names one person
+        departments.settle_people()
+    return after, again
 
 
 def _counted_by(s: dict) -> list:

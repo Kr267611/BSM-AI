@@ -8,7 +8,7 @@ numbers as the FMS panel, never other departments. (The dept_ SQL tables stay fo
 import json
 from datetime import date
 
-from . import access, departments, dept_score as ds, drive_edit, fms_book, fms_layout, fms_lock, fms_weak, mydrive, sheet_edit, store
+from . import access, departments, dept_score as ds, drive_edit, fms_book, fms_layout, fms_lock, fms_people, fms_weak, mydrive, sheet_edit, store
 from .errors import ToolInputError
 
 MAX_JOBS = 100
@@ -137,6 +137,8 @@ DESCRIPTION = (
     "the systems with the longest waits, 'without_numbers' the systems that have no score and why. "
     "show='doers': every doer of all departments (or one) in one list, best score first, with avg_delay, 'worst' and "
     "weakest_system; default 4 weeks. Those in 'too_few_jobs' have too little work to be called good or weak. "
+    "'doer' may be any way to write the name, the full name or the employee ID; with a department, 'employee' says who it is. "
+    "show='names': the doers of the sheets that are tied to nobody in the employee list, and why. "
     "show='jobs': the single stage-jobs behind a number (filter system, doer, stage, late_only, week/weeks; row_no is the "
     f"row in the sheet's 'tab'). Score = {FORMULA}; 0 is best. at_week_close (one week only) is the score saved when that week ended.")
 SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
@@ -144,7 +146,7 @@ SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "system": _SYSTEM,
     "doer": {"type": "string"},
     "stage": {"type": "string", "description": "jobs: one stage, e.g. S1 - CRR"},
-    "show": {"type": "string", "enum": ["summary", "systems", "doers", "jobs"]},
+    "show": {"type": "string", "enum": ["summary", "systems", "doers", "jobs", "names"]},
     "week": _WEEK,
     "weeks": _WEEKS,
     "late_only": {"type": "boolean", "description": "jobs: only jobs that are late right now"}}}
@@ -194,12 +196,27 @@ def _doer_by_doer(mine: list[dict], week: str | None, weeks: int) -> dict:
             "jobs_without_a_name": sum(out["no_name"].values())}
 
 
+WHY = {"person": "not sure who this is", "role": "a role, not a person", "several": "more than one person in one cell",
+       "gone": "the employee ID is no longer in the list"}
+
+
+def _not_known(some: list[dict]) -> dict:
+    """fms_people.overview for the bot: without codes."""
+    out = fms_people.overview({d["id"] for d in some})
+    return {"employee_list": {k: out["list"][k] for k in ("count", "file")} if out["list"] else "Not added yet (FMS panel, Doers tab)",
+            "doers": out["doers"], "tied_to_an_employee": out["tied"], "names_not_known": len(out["open"]),
+            "not_known": [{"names": o["names"], "why": WHY[o["kind"]], "departments": sorted({p["department"] for p in o["places"]}), "jobs": o["jobs"],
+                           "may_be": [f"{e['name']} ({e['team']}, {e['designation']})" for e in o["options"][:3]]} for o in out["open"][:MAX_DOERS * 2]]}
+
+
 def fms_scores(args: dict) -> dict:
     mine = _mine()
     week, weeks = _week(args), _weeks(args)
-    if args.get("show") in ("systems", "doers"):
+    if args.get("show") in ("systems", "doers", "names"):
         want = str(args.get("department") or "").strip()
         some = [_pick(mine, want, "department")] if want else mine
+        if args["show"] == "names":
+            return _not_known(some)
         if args["show"] == "systems":
             return _side_by_side(some, week, weeks)
         return _doer_by_doer(some, week, weeks if args.get("weeks") else 4)
@@ -215,10 +232,12 @@ def fms_scores(args: dict) -> dict:
         for d in mine:
             p = departments.period_scores([d["id"]], weeks, week, doer=doer)
             row = {"department": d["name"], "grade": p["grade"], "late_now": p["late_now"], **p["score"]}
-            closed = _at_close(week, weeks, d["id"], doer=doer)
+            closed = _at_close(week, weeks, d["id"], doer=doer and fms_people.find([d["id"]], doer).get(d["id"], doer))
             out.append({**row, "at_week_close": closed["score_pct"]} if closed else row)
         p = departments.period(weeks, week, departments._today())
         return {"weeks": weeks, "start": p[1].isoformat(), "end": p[2].isoformat(), "departments": out}
+    if doer:
+        doer = fms_people.find([dept["id"]], doer).get(dept["id"], doer)
     try:
         if args.get("show") == "jobs":
             start = None
@@ -233,6 +252,7 @@ def fms_scores(args: dict) -> dict:
         raise ToolInputError(str(e)) from e
     closed = _at_close(week, weeks, dept["id"], system["id"] if system else "", doer)
     return {"department": dept["name"], "system": system["name"] if system else None, "doer": doer, **p,
+            **({"employee": who} if doer and (who := fms_people.employee_of(dept["id"], doer)) else {}),
             **({"at_week_close": closed} if closed else {})}
 
 

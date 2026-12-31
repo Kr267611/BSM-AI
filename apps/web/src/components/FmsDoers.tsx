@@ -1,24 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import EmployeeList from "@/components/EmployeeList";
 import { ErrorNote, Section, btnGhost, btnPrimary, inputCls } from "@/components/Page";
 import { errText } from "@/components/DepartmentScore";
 import { api, post, put } from "@/lib/api";
+import type { Employee } from "@/lib/fmsPeople";
 import { phoneLabel } from "@/lib/followUp";
 
-type Doer = { doer: string; phone: string; email: string; emp_id: string; late_now: number; in_sheet: boolean };
+/** also: other ways the sheets write this person; sure: BSM AI found the employee by itself. */
+type Doer = { doer: string; phone: string; email: string; emp_id: string; employee: Employee | null; also: string[]; sure: boolean; late_now: number; in_sheet: boolean };
 type Dept = { id: string; name: string; head: { name: string; phone: string }; doers: Doer[] };
 type Pasted = { saved: number; problems: { line: number; doer: string; reason: string }[] };
 
-/** The Doers tab: each doer's WhatsApp number (for reminders) and login email (for their own score), and each HOD. */
-export default function FmsDoers() {
+/** The Doers tab: which employee each doer is, their WhatsApp number (for reminders) and login email (for their own score), and each HOD. */
+export default function FmsDoers({ companyWide }: { companyWide: boolean }) {
   const [data, setData] = useState<Dept[] | null>(null);
   const [error, setError] = useState("");
-  const [version, setVersion] = useState(0); // raised with the new values, so the rows start again from them after a paste
+  const [version, setVersion] = useState(0); // raised when a doer was changed here: the employee list counts again
 
-  const load = useCallback((pasted = false) => {
-    api<{ departments: Dept[] }>("/api/fms/doers").then((d) => { setData(d.departments); setError(""); if (pasted) setVersion((v) => v + 1); }).catch((e) => setError(errText(e)));
+  const load = useCallback(() => {
+    api<{ departments: Dept[] }>("/api/fms/doers").then((d) => { setData(d.departments); setError(""); }).catch((e) => setError(errText(e)));
   }, []);
+  const changed = () => { load(); setVersion((v) => v + 1); };
   useEffect(() => load(), [load]);
 
   const all = data?.flatMap((d) => d.doers.filter((x) => x.in_sheet)) ?? [];
@@ -27,14 +31,15 @@ export default function FmsDoers() {
   return (
     <div>
       <p className="mb-4 max-w-2xl text-[14px] text-ink-2">
-        The names come from the FMS sheets. A doer is a person with an employee ID. Add also the WhatsApp number for reminders, and the email they sign in with so they
-        can see their own score (they also need a login on the Access page).
+        The names come from the FMS sheets, and the employee list says who each one is. Add also the email they sign in with so they can see their own score (they also
+        need a login on the Access page), and a WhatsApp number for reminders where the list has none.
         {data && all.length > 0 && <b className="font-semibold"> {withNumber} of {all.length} have a number.</b>}
       </p>
       {error && <ErrorNote text={error} />}
-      {data && data.length > 0 && <PasteBox onDone={() => load(true)} />}
+      {data && data.length > 0 && <EmployeeList mayAdd={companyWide} version={version} onChanged={changed} />}
+      {data && data.length > 0 && <PasteBox onDone={changed} />}
       {data?.map((d) => (
-        <Section key={`${d.id}|${version}`} title={d.name}>
+        <Section key={d.id} title={d.name}>
           <HeadRow dept={d} onSaved={load} />
           {d.doers.length === 0 ? (
             <p className="mt-3 text-[14px] text-ink-3">No doers yet. They appear once a system of this department is connected.</p>
@@ -45,7 +50,7 @@ export default function FmsDoers() {
                   <tr><th className="px-3 py-2 font-medium">Doer</th><th className="px-3 py-2 font-medium">Late now</th>
                     <th className="px-3 py-2 font-medium">Employee ID</th><th className="px-3 py-2 font-medium">WhatsApp number</th><th className="px-3 py-2 font-medium">Login email</th><th className="px-3 py-2" /></tr>
                 </thead>
-                <tbody>{d.doers.map((x) => <DoerRow key={x.doer} dept={d.id} row={x} onSaved={load} />)}</tbody>
+                <tbody>{d.doers.map((x) => <DoerRow key={[x.doer, x.emp_id, x.phone, x.email].join("|")} dept={d.id} row={x} onSaved={changed} />)}</tbody>
               </table>
             </div>
           )}
@@ -110,11 +115,33 @@ function DoerRow({ dept, row, onSaved }: { dept: string; row: Doer; onSaved: () 
       setBusy(false);
     }
   }
+  async function apart(name: string) {
+    setBusy(true);
+    try {
+      await post("/api/fms/people", { doers: [{ department_id: dept, doer: name }], apart: true });
+      onSaved();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const key = (e: React.KeyboardEvent) => { if (e.key === "Enter" && changed) save(); };
 
   return (
     <tr className="border-b border-line last:border-0">
-      <td className="px-3 py-2 font-medium">{row.doer}{!row.in_sheet && <div className="text-[12.5px] font-normal text-ink-3">not in any sheet now</div>}</td>
+      <td className="max-w-[320px] px-3 py-2 font-medium">
+        {row.doer}
+        <div className="text-[12.5px] font-normal text-ink-3">
+          {row.employee && <p className="text-ink-2">{[row.employee.name, row.employee.team, row.employee.designation].filter(Boolean).join(" · ")}</p>}
+          {row.also.length > 0 && (
+            <p>Also written {row.also.map((name, i) => (
+              <span key={name}>{i > 0 && ", "}{name} <button disabled={busy} className="text-accent hover:underline" aria-label={`${name} is not ${row.doer}`} onClick={() => apart(name)}>not the same?</button></span>
+            ))}</p>
+          )}
+          {!row.in_sheet && <p>not in any sheet now</p>}
+        </div>
+      </td>
       <td className={`px-3 py-2 tabular-nums ${row.late_now ? "font-semibold text-bad" : "text-ink-3"}`}>{row.late_now}</td>
       <td className="w-32 px-3 py-2">
         <input aria-label={`Employee ID of ${row.doer}`} className={inputCls} value={empId} onChange={(e) => setEmpId(e.target.value)} onKeyDown={key} />

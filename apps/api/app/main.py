@@ -17,9 +17,9 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 import psycopg
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_answers, fms_dashboard, fms_doers, fms_import, fms_remind, fms_report, fms_shelf, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
+from . import access, access_rules, attached_sheets, auth, catalog, chat_files, chrome_link, db, departments, drive_edit, drive_sync, evals, fms_answers, fms_dashboard, fms_doers, fms_employees, fms_import, fms_people, fms_remind, fms_report, fms_shelf, google_login, gsheets, langfuse, mcp_hub, office_pc, orchestrator, pc_link, personal_memory, rag, seed, sheet_edit, store, tools, tracing, voice
 from .errors import ToolInputError
 from .llm.base import LLMError
 from .llm.registry import get_provider
@@ -1269,6 +1269,60 @@ def fms_doer_save(body: DoerIn, request: Request):
 @app.post("/api/fms/doers/import")
 def fms_doer_paste(body: FmsImportIn, request: Request):
     return _dept_call(fms_doers.paste, body.text, _only(request), _user(request))
+
+
+class DoerName(BaseModel):
+    department_id: str
+    doer: str = Field(max_length=300)
+
+
+class WhoIsIn(BaseModel):
+    doers: list[DoerName] = Field(min_length=1, max_length=200)
+    code: str = ""       # the employee; "" = nobody of the list
+    apart: bool = False  # not the person of the same name
+
+
+@app.get("/api/fms/people")
+def fms_people_overview(request: Request):
+    """The employee list, how many doers are tied to an employee, and the names that are not."""
+    return fms_people.overview(_only(request))
+
+
+@app.post("/api/fms/people")
+def fms_people_say(body: WhoIsIn, request: Request):
+    """Says which employee doers are, and scores again."""
+    for d in body.doers:
+        _department_access(request, d.department_id)
+    _dept_call(fms_people.say, [(d.department_id, d.doer) for d in body.doers], body.code, _user(request), body.apart)
+    departments.settle_people()
+    return fms_people.overview(_only(request))
+
+
+@app.get("/api/fms/employees")
+def fms_employee_search(q: str = ""):
+    return {"employees": fms_people.search(q[:100])}
+
+
+@app.post("/api/fms/employees")
+async def fms_employee_list(request: Request):
+    """The company's employee list (form field `file`, .xlsx or .csv) in place of the one there."""
+    _all_departments(request)
+    size = request.headers.get("content-length", "")
+    if not size.isdigit():
+        raise HTTPException(411, "The size of the file is missing.")
+    if int(size) > fms_employees.MAX_BYTES + 10_000:  # refused before it is read; the rest is the form around the file
+        raise HTTPException(413, f"This file is over {fms_employees.MAX_BYTES // 1_000_000} MB.")
+    async with request.form(max_files=1, max_fields=1) as form:
+        file = form.get("file")
+        if file is None or isinstance(file, str):
+            raise HTTPException(400, "No file received.")
+        data, name = await file.read(), file.filename or ""
+
+    def take() -> dict:
+        out = _dept_call(fms_people.save_list, name, data, _user(request))
+        departments.settle_people()
+        return out
+    return await asyncio.to_thread(take)
 
 
 @app.put("/api/fms/heads")

@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 
-from . import db, departments, dept_score as ds, fms_doers, store
+from . import db, departments, dept_score as ds, fms_doers, fms_people, store
 
 HEAD_DAYS = 3    # a job this many days late also goes to the HOD
 MAX_LINES = 10   # jobs written out in one message
@@ -116,7 +116,7 @@ def opened(dept_id: str, kind: str, name: str, by: str) -> None:
     departments._department(dept_id)
     if kind not in DEFAULT_TEXT:
         raise ValueError("kind must be doer or head")
-    key = ds.normal_doer(name) if kind == "doer" else ""
+    key = ds.normal_doer(fms_people.find([dept_id], name).get(dept_id, name)) if kind == "doer" else ""
     db.execute("INSERT INTO dept_reminders VALUES (%s,%s,%s,%s,%s,%s,%s)",
                (uuid.uuid4().hex[:12], dept_id, kind, key, departments._today(), by, time.time()))
 

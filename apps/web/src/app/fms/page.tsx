@@ -105,7 +105,7 @@ function FmsPanel() {
           {tab === "score" && <DepartmentScore />}
           {tab === "weak" && <WeakSpots />}
           {tab === "reminders" && <FmsReminders onDoers={() => router.replace("/fms?tab=doers")} />}
-          {tab === "doers" && <FmsDoers />}
+          {tab === "doers" && <FmsDoers companyWide={mayRunCompanyWide(me)} />}
           {tab === "report" && <FmsReport />}
           {tab === "ask" && <Chat bot="fms" first={question} onFirst={() => setQuestion("")} />}
           {tab === "check" && <CheckTab />}
