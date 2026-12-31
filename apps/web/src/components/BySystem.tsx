@@ -26,7 +26,7 @@ const SHOWN = 10;
 
 /** The System-wise tab of the FMS panel: every connected system side by side, and those without numbers. */
 export default function BySystem() {
-  const [weeks, setWeeks] = useState<number>(1);
+  const [weeks, setWeeks] = useState<number>(0); // this month, as the dashboard: monthly tasks hardly show in one week
   const { data, fresh, error, load } = useKept<Data>(`/api/fms/by-system?weeks=${weeks}`);
   const [dept, setDept] = useState("");
   const [sort, setSort] = useState<Sort>({ key: "score_pct", down: false });
@@ -39,7 +39,7 @@ export default function BySystem() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <PeriodPicker weeks={weeks} onChange={setWeeks} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} updating={!fresh && !error} />
+        <PeriodPicker weeks={weeks} onChange={setWeeks} month={{ on: weeks === 0, onPick: () => setWeeks(0) }} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} updating={!fresh && !error} />
         {data && <DepartmentSelect departments={data.departments} value={dept} onChange={setDept} className={inputCls.replace("w-full", "w-auto")} />}
       </div>
       {!data ? <Waiting what="systems" error={error} retry={load} /> : error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}

@@ -132,6 +132,9 @@ MIS Summary, Performance-daily) yahi formula lagati hain:
     system = '' aur doer bhara : us doer ka poore department mein total.
 - Score ke peeche ke kaam **warehouse.dept_stage_jobs** mein: department, system, row_no (sheet ki row), row_key,
   stage, doer, plan_date, actual_date (NULL = nahi hua). "Kyun gira?" pe yahin se late kaam ki list do.
+- **Mahine ka score** (jaise "December ka score", ya checklist jisme mahine wale kaam hain): fms_scores mein weeks=0 (week = us mahine ka koi din; khaali =
+  ye mahina, kal tak). Company ki apni score sheet bhi yahi din ginti hai. Ek hafte mein aisi checklist ke 2-3 kaam hi aate hain, to batao ki ye sirf
+  ek hafta hai. Aaj ke plan wale kaam kal se gine jaate hain.
 - "Is hafte" ka matlab pichhla poora hafta (week_start = pichhle hafte ka Somvar) jab tak user chal raha hafta na
   maange. Page pe bhi yahi dikhta hai, isliye jawab page se milega.
 - Ye tables unhi ke liye hain jinke paas FMS ke saare departments ka access hai. Kuch departments wale ke liye fms_scores tool hai. Access na ho to saaf bolo aur kaho ki admin se poochhein.

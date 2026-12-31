@@ -25,7 +25,7 @@ const th = "px-3 py-2 text-left font-medium";
 const td = "px-3 py-2 tabular-nums";
 const link = "tabular-nums hover:underline";
 
-/** The Weak spots tab of the FMS panel: the weakest systems, stages and doers over 1, 4 or 8 weeks. */
+/** The Weak spots tab of the FMS panel: the weakest systems, stages and doers over this month or 1, 4 or 8 weeks. */
 export default function WeakSpots() {
   const [weeks, setWeeks] = useState<number>(4);
   const { data, fresh, error, load } = useKept<WeakData>(`/api/fms/weak-spots?weeks=${weeks}`);
@@ -42,7 +42,7 @@ export default function WeakSpots() {
           Where FMS work falls behind: the systems, stages and doers with the lowest score, lowest first. Same formula as
           the Score tab, with every job in the period counted together.
         </p>
-        <PeriodPicker weeks={weeks} onChange={setWeeks} range={period} updating={!fresh && !error} />
+        <PeriodPicker weeks={weeks} onChange={setWeeks} month={{ on: weeks === 0, onPick: () => setWeeks(0) }} range={period} updating={!fresh && !error} />
       </div>
       {!data ? <Waiting what="weak spots" error={error} retry={load} /> : error && <div className="mb-4"><ErrorNote text={`These are the last numbers. New ones did not come: ${error}`} /></div>}
       {data && (

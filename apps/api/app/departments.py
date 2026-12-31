@@ -1816,7 +1816,7 @@ def department_detail(dept_id: str, week: str | None = None, today: date | None 
 
 def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, week: str | date | None = None,
          late: bool = False, today: date | None = None, *, weeks: int = 1, stage: str | None = None) -> list[dict]:
-    """A department's stage-jobs, optionally one system, doer, stage, `weeks` weeks from `week`, or late now."""
+    """A department's stage-jobs, optionally one system, doer, stage, `weeks` weeks from `week` (or its MONTH), or late now."""
     today = today or _today()
     _department(dept_id)
     where, args = ["j.department_id=%s"], [dept_id]
@@ -1826,7 +1826,10 @@ def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, we
     if stage:
         where.append("j.stage=%s")
         args.append(stage)
-    if week:
+    if weeks == MONTH:
+        where.append("j.plan_date BETWEEN %s AND %s")
+        args += period(MONTH, week, today)[1:]
+    elif week:
         start = date.fromisoformat(week) if isinstance(week, str) else week
         where.append("j.plan_date >= %s AND j.plan_date < %s")
         args += [start, start + timedelta(days=7 * max(1, weeks))]
@@ -1842,12 +1845,22 @@ def jobs(dept_id: str, system_id: str | None = None, doer: str | None = None, we
 # ---- weak spots: the weakest systems, stages and doers over a period ------------------------
 
 WEAK_WEEKS = range(1, WEEKS_KEPT + 1)
+MONTH = 0  # in place of a number of weeks: the days the company's own score covers
 
 
 def period(weeks: int, week: str | date | None, today: date) -> tuple[date, date, date]:
-    """(last week, first day, last day) of `weeks` full weeks ending with `week` (default: last full week)."""
+    """(last full week, first day, last day) of `weeks` full weeks ending with `week` (default: last full week). MONTH: the month
+    of the day `week` (default: this month), up to yesterday."""
+    if weeks == MONTH:
+        first, last = fms_match.month_to_date(today)
+        if week:
+            first = (date.fromisoformat(week) if isinstance(week, str) else week).replace(day=1)
+            last = min(last, (first + timedelta(days=31)).replace(day=1) - timedelta(days=1))
+        if last < first:
+            raise ValueError("No day of this month is over yet")
+        return ds.week_start(last + timedelta(days=1), get_settings()["week_start"]) - timedelta(days=7), first, last
     if weeks not in WEAK_WEEKS:
-        raise ValueError(f"Pick 1 to {WEEKS_KEPT} weeks")
+        raise ValueError(f"Pick 1 to {WEEKS_KEPT} weeks, or 0 for the month")
     head = _headline(week, today)
     return head, head - timedelta(days=7 * (weeks - 1)), head + timedelta(days=6)
 
@@ -1950,7 +1963,7 @@ def by_doer(weeks: int = 4, week: str | date | None = None, only: set[str] | Non
 
 def weak_spots(weeks: int = 4, week: str | None = None, only: set[str] | None = None, today: date | None = None,
                min_jobs: int = fms_weak.MIN_JOBS) -> dict:
-    """`weeks` full weeks ending with `week` (default: last full week), for the departments in `only` (None = all)."""
+    """The days of period(), for the departments in `only` (None = all)."""
     today = today or _today()
     settings = get_settings()
     head, start, end = period(weeks, week, today)

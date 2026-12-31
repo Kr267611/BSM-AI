@@ -19,8 +19,9 @@ STATES = {"juda": "Connected", "setup_baaki": "Setup pending", "sirf_link": "Lin
           "band": "Not rolled out"}
 FORMULA = "-(Pending + Late / 2) / Planned x 100"
 
-_WEEKS = {"type": "integer", "minimum": 1, "maximum": departments.WEEKS_KEPT,
-          "description": "How many full weeks, ending with 'week' (default 1)"}
+_WEEKS = {"type": "integer", "minimum": departments.MONTH, "maximum": departments.WEEKS_KEPT,
+          "description": "How many full weeks, ending with 'week' (default 1). 0 = the whole month of the day 'week' (default this "
+                         "month), up to yesterday: the days the company's own score covers, and right for monthly tasks"}
 _WEEK = {"type": "string", "description": "YYYY-MM-DD, any day of the last week wanted; empty = last full week"}
 _SYSTEM = {"type": "string", "description": "System (sheet) name, e.g. Order FMS"}
 _SHEET = {"type": "integer", "minimum": 1, "description": "Which linked sheet, if the system has several (default its own)"}
@@ -69,13 +70,16 @@ def _week(args: dict) -> str | None:
     return week
 
 
-def _weeks(args: dict) -> int:
+def _weeks(args: dict, default: int = 1) -> int:
+    given = args.get("weeks")
     try:
-        weeks = int(args.get("weeks") or 1)
+        weeks = default if given in (None, "") else int(given)
     except (TypeError, ValueError) as e:
         raise ToolInputError("weeks must be a number") from e
-    if weeks not in departments.WEAK_WEEKS:
-        raise ToolInputError(f"Pick 1 to {departments.WEEKS_KEPT} weeks")
+    try:
+        departments.period(weeks, _week(args), departments._today())
+    except ValueError as e:
+        raise ToolInputError(str(e)) from e
     return weeks
 
 
@@ -219,7 +223,7 @@ def fms_scores(args: dict) -> dict:
             return _not_known(some)
         if args["show"] == "systems":
             return _side_by_side(some, week, weeks)
-        return _doer_by_doer(some, week, weeks if args.get("weeks") else 4)
+        return _doer_by_doer(some, week, _weeks(args, 4))
     doer = str(args.get("doer") or "").strip() or None
     system = _system(args, mine) if str(args.get("system") or "").strip() else None
     want = str(args.get("department") or "").strip()
@@ -241,7 +245,7 @@ def fms_scores(args: dict) -> dict:
     try:
         if args.get("show") == "jobs":
             start = None
-            if week or args.get("weeks"):
+            if week or args.get("weeks") not in (None, ""):
                 start = departments.period(weeks, week, departments._today())[1]
             rows = departments.jobs(dept["id"], system["id"] if system else None, doer, start,
                                     bool(args.get("late_only")), weeks=weeks, stage=args.get("stage") or None)
@@ -265,7 +269,7 @@ WEAK_DESCRIPTION = (
     "Asked who is weak in one system: give 'system'; then you get that system's doers, weakest first, its stages, and "
     "apart from them the doers with too few jobs to judge.")
 WEAK_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
-    "weeks": {**_WEEKS, "description": "How many full weeks (default 4)"}, "week": _WEEK,
+    "weeks": {**_WEEKS, "description": "How many full weeks (default 4); 0 = this month up to yesterday"}, "week": _WEEK,
     "department": {"type": "string", "description": "Only this department"},
     "system": {**_SYSTEM, "description": "Only this system: its weak doers and stages"},
     "min_jobs": {"type": "integer", "minimum": 1, "description": "Least planned jobs for a doer to be listed (default 5)"}}}
@@ -290,7 +294,7 @@ def fms_weak_spots(args: dict) -> dict:
     mine = _mine()
     if str(args.get("department") or "").strip():
         mine = [_pick(mine, str(args["department"]), "department")]
-    weeks = _weeks({"weeks": args.get("weeks") or 4})
+    weeks = _weeks(args, 4)
     try:
         min_jobs = max(1, int(args.get("min_jobs") or fms_weak.MIN_JOBS))
         if str(args.get("system") or "").strip():

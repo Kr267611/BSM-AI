@@ -17,6 +17,10 @@ test("one week is the default and is not sent", () => {
   assert.equal(jobsUrl({ title: "x", dept: "d1", week: "2026-11-30", weeks: 1 }), "/api/departments/d1/jobs?week=2026-11-30");
 });
 
+test("this month is sent as 0 weeks, with its first day", () => {
+  assert.equal(jobsUrl({ title: "x", dept: "d1", week: "2026-12-01", weeks: 0 }), "/api/departments/d1/jobs?week=2026-12-01&weeks=0");
+});
+
 test("period names", () => {
   assert.deepEqual(PERIODS, [1, 4, 8]);
   assert.equal(periodName(1), "Last week");

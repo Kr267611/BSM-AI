@@ -235,7 +235,7 @@ def test_weak_spots_over_one_and_four_weeks(sheets):
     assert four["system_doers"] == [] and four["few"] > 0  # every doer has fewer than 5 jobs
     assert dp.weak_spots(only=set())["systems"] == []
     assert dp.weak_spots(only={d["id"]})["systems"] != []
-    for bad in (0, 9):
+    for bad in (-1, 9):
         with pytest.raises(ValueError):
             dp.weak_spots(weeks=bad)
 

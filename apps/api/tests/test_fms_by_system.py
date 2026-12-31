@@ -9,7 +9,7 @@ import fms_fakes
 from test_fms_layout import LAYOUT_A
 from test_fms_master_sync import ADMIN, H, HEAD, SHEET, USER, c, connect, env, row, systems  # noqa: F401 - env: fixture
 
-from app import access, db, departments as dp, fms_chat, fms_weak
+from app import access, db, departments as dp, fms_chat, fms_dashboard, fms_weak
 from app.access import Person
 from app.dept_score import StageJob
 from app.errors import ToolInputError
@@ -235,6 +235,33 @@ def test_by_system_gives_numbers_and_names_those_without(many):
     assert left["New FMS"] == "Stages found, but not connected yet: nothing is planned in it yet: BSM AI looks again every day."
     assert "No stages" in left["Plain Sheet FMS"] and "does not open" in left["Closed FMS"]
     assert "Other" in left["Score File"] and "no Google Sheet" in left["Visit Log"]
+
+
+@pytest.mark.db
+def test_this_month_has_the_days_and_the_numbers_of_the_dashboard(many, monkeypatch):
+    """A checklist with monthly tasks has two in a week and over twenty in its month; the company scores the month."""
+    asyncio.run(dp.connect_all())
+    monkeypatch.setattr(dp, "_today", lambda: date(2026, 12, 20))
+    out = many.get("/api/fms/by-system", params={"weeks": 0}, headers=H(ADMIN)).json()
+    assert (out["weeks"], out["start"], out["end"]) == (0, "2026-12-01", "2026-12-19")
+    o, board = out["systems"][0], fms_dashboard.build(0)
+    assert o["planned"] > 0 and (board["start"], board["end"]) == (out["start"], out["end"])
+    assert {k: o[k] for k in ("planned", "done", "late", "score_pct")} == {k: board["total"][k] for k in ("planned", "done", "late", "score_pct")}
+    jobs = many.get(f"/api/departments/{o['department_id']}/jobs", params={"system": o["system_id"], "week": out["start"], "weeks": 0}, headers=H(ADMIN)).json()
+    assert len(jobs) == o["planned"]  # the count opens just its own jobs
+    for tab in ("by-doer", "weak-spots"):
+        got = many.get(f"/api/fms/{tab}", params={"weeks": 0}, headers=H(ADMIN)).json()
+        assert (got["weeks"], got["start"], got["end"]) == (0, "2026-12-01", "2026-12-19")
+
+
+def test_a_month_ends_yesterday_or_on_its_last_day(monkeypatch):
+    monkeypatch.setattr(dp, "get_settings", lambda: dp.DEFAULT_SETTINGS)
+    days = lambda week, today: dp.period(0, week, today)[1:]  # noqa: E731
+    assert days(None, date(2026, 12, 31)) == (date(2026, 12, 1), date(2026, 12, 30))
+    assert days(None, date(2027, 1, 1)) == (date(2026, 12, 1), date(2026, 12, 31))  # nothing of January is over yet
+    assert days("2026-11-20", date(2026, 12, 31)) == (date(2026, 11, 1), date(2026, 11, 30))
+    with pytest.raises(ValueError, match="No day of this month is over yet"):
+        dp.period(0, "2027-02-01", date(2026, 12, 31))
 
 
 @pytest.mark.db

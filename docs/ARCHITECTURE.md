@@ -453,14 +453,15 @@ This is the company's own formula (their "Data Feeder", "Task Count" and MIS she
   in `fms_sheet_tab`. In the panel it is the section "Every tab of this sheet" of a system's box (`GET` / `POST /api/fms/systems/{id}/book`, POST
   reads again now), in the chat `fms_sheet_map`.
 - **Score**: weekly department scores, trend, latest jobs.
-- **System-wise** (`?tab=bysystem`, `GET /api/fms/by-system?weeks=1|4|8`, `fms_weak.side`): one row per connected system
+- **System-wise** (`?tab=bysystem`, `GET /api/fms/by-system?weeks=0|1|4|8`, `fms_weak.side`; 0 = this month up to yesterday, as on the
+  dashboard, `departments.period`, and what the tab opens with: a checklist of monthly tasks has hardly any in one week): one row per connected system
   with planned, done, late, pending, score, late now, average delay (days, over the period's jobs behind their plan) and
   the open job waiting longest (any week); pooled totals per department and for all; and `without`, every rolled-out
   system that has no numbers, with the reason.
-- **Doer-wise** (`?tab=bydoer`, `GET /api/fms/by-doer?weeks=1|4|8`, `fms_weak.by_doer`): every doer (a person inside one
+- **Doer-wise** (`?tab=bydoer`, `GET /api/fms/by-doer?weeks=0|1|4|8`, `fms_weak.by_doer`): every doer (a person inside one
   department) in one list, best score first, with the same columns and the score in each of their systems. Doers with fewer
   than 5 planned jobs are not ranked: they are listed apart (`few`), and jobs without a doer name are counted (`no_name`).
-- **Weak spots** (`?tab=weak`, `GET /api/fms/weak-spots?weeks=1|4|8`): over the last 1, 4 or 8 full weeks, the systems
+- **Weak spots** (`?tab=weak`, `GET /api/fms/weak-spots?weeks=0|1|4|8`): over this month or the last 1, 4 or 8 full weeks, the systems
   lowest score first (with late-now count and weakest stage), each doer in each system, and each department's doers
   with their score per system. All counts are pooled over the period and computed on request from
   `dept_stage_jobs` (`fms_weak.breakdown`); doers with fewer than 5 jobs are left out of the doer lists. Every count

@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import date, timedelta
 
-from . import db, departments as dp, dept_score as ds, fms_match, fms_method, fms_people, fms_weak
+from . import db, departments as dp, dept_score as ds, fms_method, fms_people, fms_weak
 from .dept_score import StageJob
 
 TREND_WEEKS = 8
@@ -81,11 +81,9 @@ class Scope:
 
 def _period(weeks: int, first: date | None, last: date | None, today: date) -> tuple[date, date, date]:
     """(last full week, first day, last day) of `weeks` full weeks, or of the days picked by hand. weeks 0: the days the company
-    scores, this month to yesterday."""
+    scores, this month to yesterday (departments.MONTH)."""
     if not first and not last:
-        if weeks:
-            return dp.period(weeks, None, today)
-        first, last = fms_match.month_to_date(today)
+        return dp.period(weeks, None, today)
     if not first or not last:
         raise ValueError("Pick both a first and a last day")
     if first > last:

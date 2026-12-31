@@ -46,7 +46,7 @@ export default function ByDoer() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <PeriodPicker weeks={weeks} onChange={setWeeks} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} updating={!fresh && !error} />
+        <PeriodPicker weeks={weeks} onChange={setWeeks} month={{ on: weeks === 0, onPick: () => setWeeks(0) }} range={data ? `${day(data.start)} – ${day(data.end)}` : ""} updating={!fresh && !error} />
         {data && (
           <div className="flex flex-wrap gap-2">
             <input className={small} type="search" placeholder="Search doer" aria-label="Search doer" value={find} onChange={(e) => setFind(e.target.value)} />

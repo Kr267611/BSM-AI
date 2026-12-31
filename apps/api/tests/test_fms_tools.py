@@ -93,6 +93,20 @@ def test_scores_for_a_system_over_several_weeks(fms):
         assert "Spare" not in str(e.value) or "weeks" in str(e.value)
 
 
+def test_the_month_is_asked_with_no_weeks(fms):
+    """What a person sees who filters the sheet by its month, up to yesterday."""
+    first, last = dp.period(0, None, dp._today())[1:]
+    for args in ({"system": "Order FMS"}, {"department": "Production"}, {}, {"show": "systems"}, {"show": "doers"}):
+        out = fms_chat.fms_scores({**args, "weeks": 0})
+        assert (out["weeks"], out["start"], out["end"]) == (0, first.isoformat(), last.isoformat()), args
+    want = fms_chat.fms_scores({"system": "Order FMS", "weeks": 0})["score"]["planned"]
+    assert fms_chat.fms_scores({"system": "Order FMS", "show": "jobs", "weeks": 0})["jobs"] == want > 0
+    assert fms_chat.fms_weak_spots({"weeks": 0})["start"] == first.isoformat()
+    for args in ({}, {"show": "systems"}, {"show": "doers"}, {"system": "Order FMS"}):
+        with pytest.raises(ToolInputError, match="No day of this month is over yet"):
+            fms_chat.fms_scores({**args, "weeks": 0, "week": "2099-01-01"})
+
+
 def test_weak_spots_gives_weakest_and_best(fms):
     out = fms_chat.fms_weak_spots({"weeks": 1, "min_jobs": 1})
     assert [s["system"] for s in out["systems"]] == ["Order FMS"]
